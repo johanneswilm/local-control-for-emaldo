@@ -448,9 +448,10 @@ pub struct OptimizerConfig {
     pub pv_routing: bool,
     /// Wear cost per kWh of battery throughput (EUR/kWh), so the DP planner
     /// does not cycle the pack for amounts too small to beat degradation.
-    /// Default 0.04: a ~13 kEUR 15 kWh bank over ~6,000 full cycles (~10.5
-    /// years of daily cycling) is ~0.046/kWh, discounted to end-of-life
-    /// capacity; use 0 to ignore wear.
+    /// A planning threshold: the DP skips a cycle unless it earns this much
+    /// per kWh. Default 0.013 (~0.1 DKK): over a year of 15-min data it saved
+    /// the most for any real wear up to ~0.03 EUR per kWh moved; 0.04 only
+    /// pays above that. Use 0 to ignore wear.
     #[serde(default)]
     pub wear_eur_per_kwh: f64,
     /// Plan for this many percent more house load than forecast (0 = plan on
@@ -481,7 +482,7 @@ impl Default for OptimizerConfig {
             ev_no_discharge: true,
             sell_from_battery: false,
             pv_routing: false,
-            wear_eur_per_kwh: 0.04,
+            wear_eur_per_kwh: 0.013,
             load_margin_percent: 0.0,
         }
     }
