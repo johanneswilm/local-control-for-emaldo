@@ -14,6 +14,8 @@ let timer = null;
 let HIST = [];
 const app = {};
 let CFG = null;
+let PLANNERS = [];        // GET /api/v1/planners: id, label, declared settings
+let PLANNER_VALUES = {};  // policy.optimizer.planner_settings being edited
 
 // ---------------------------------------------------------------- plumbing
 
@@ -1404,7 +1406,8 @@ function fillSettingsFields(CFG) {
   $("cfg_tariff_vat_import").checked = tf.vat_on_import !== false;
   $("cfg_tariff_export_fee").value = tf.export_fee_eur_kwh ?? 0;
   $("cfg_tariff_export_floor").value = tf.export_floor_eur_kwh ?? 0;
-  $("cfg_planner").value = op.planner || "greedy";
+  PLANNER_VALUES = JSON.parse(JSON.stringify(op.planner_settings || {}));
+  loadPlanners(op.planner || "greedy");
   $("cfg_wear").value = op.wear_eur_per_kwh ?? 0;
   $("cfg_load_margin").value = op.load_margin_percent ?? 0;
   $("cfg_ev_no_discharge").checked = op.ev_no_discharge !== false;
@@ -1495,6 +1498,7 @@ function brightnessControls() {
 
 async function saveSettings() {
   if (!CFG) return;
+  readPlannerSettings();
   const c = JSON.parse(JSON.stringify(CFG));
   const b = (id) => $(id).value === "true";
   const n = (id, d) => { const v = parseFloat($(id).value); return isNaN(v) ? d : v; };
@@ -1526,6 +1530,7 @@ async function saveSettings() {
     planner: $("cfg_planner").value,
     wear_eur_per_kwh: n("cfg_wear", 0),
     load_margin_percent: n("cfg_load_margin", 0),
+    planner_settings: PLANNER_VALUES,
     reserve_margin_percent: n("cfg_opt_margin", 0),
     ev_no_discharge: $("cfg_ev_no_discharge").checked,
     sell_from_battery: $("cfg_sell_from_battery").checked,
@@ -1586,6 +1591,76 @@ function applyTariffPreset() {
   msg("cfg_msg", "filled in typical " + $("cfg_tariff_preset").selectedOptions[0].text + " values — check them against your bill and save", "");
 }
 
+// Registered planners beyond the built-in options, and the settings the
+// selected one declares (Planner::settings in lce-planner-api).
+async function loadPlanners(selected) {
+  const sel = $("cfg_planner");
+  const r = await call("/api/v1/planners");
+  if (r.ok && r.j && Array.isArray(r.j.planners)) {
+    PLANNERS = r.j.planners;
+    for (const p of PLANNERS) {
+      if (![...sel.options].some((o) => o.value === p.id)) sel.add(new Option(p.label, p.id));
+    }
+  }
+  sel.value = selected;
+  renderPlannerSettings();
+}
+
+// Keep what was typed for the planner on show when switching or saving.
+function readPlannerSettings() {
+  const box = $("cfg_planner_settings");
+  const id = box && box.dataset.planner;
+  if (!id || box.style.display === "none") return;
+  const vals = {};
+  box.querySelectorAll("[data-key]").forEach((el) => {
+    if (el.type === "checkbox") vals[el.dataset.key] = el.checked;
+    else if (el.type === "number") { const v = parseFloat(el.value); if (!isNaN(v)) vals[el.dataset.key] = v; }
+    else vals[el.dataset.key] = el.value;
+  });
+  PLANNER_VALUES[id] = vals;
+}
+
+function renderPlannerSettings() {
+  const box = $("cfg_planner_settings");
+  if (!box) return;
+  const id = $("cfg_planner").value;
+  const p = PLANNERS.find((x) => x.id === id);
+  const specs = (p && p.settings) || [];
+  const vals = PLANNER_VALUES[id] || {};
+  box.innerHTML = "";
+  box.dataset.planner = id;
+  box.style.display = specs.length ? "" : "none";
+  for (const s of specs) {
+    const v = vals[s.key] !== undefined ? vals[s.key] : s.default;
+    const cell = document.createElement("div");
+    if (s.advanced) cell.setAttribute("data-adv", "");
+    const lab = document.createElement("label");
+    if (s.help) lab.title = s.help;
+    let input;
+    if (s.kind === "bool") {
+      input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = v === true;
+      lab.append(input, " " + s.label);
+      cell.append(lab);
+    } else {
+      lab.textContent = s.label + (s.unit ? " (" + s.unit + ")" : "");
+      if (s.kind === "choice") {
+        input = document.createElement("select");
+        for (const o of s.options || []) input.add(new Option(o.label, o.value));
+      } else {
+        input = document.createElement("input");
+        input.type = "number";
+        for (const a of ["min", "max", "step"]) if (s[a] != null) input[a] = s[a];
+      }
+      input.value = v;
+      cell.append(lab, input);
+    }
+    input.dataset.key = s.key;
+    box.append(cell);
+  }
+}
+
 function updateDkRow() {
   const area = ($("cfg_prices_area").value || "").toUpperCase();
   const dk = area.startsWith("DK");
@@ -1605,6 +1680,7 @@ function wireDriverSettings() {
   });
   $("add-string").addEventListener("click", () => renderSolarStrings([...readSolarStrings(), { name: "", panels: 0, panel_wp: 0, tilt_deg: 30, azimuth_deg: 180, bifacial: false }]));
   $("save-settings").addEventListener("click", saveSettings);
+  $("cfg_planner").addEventListener("change", () => { readPlannerSettings(); renderPlannerSettings(); });
   $("reload-config").addEventListener("click", loadConfig);
   if ($("cfg_prices_area")) $("cfg_prices_area").addEventListener("input", updateDkRow);
   if ($("cfg_tariff_preset")) $("cfg_tariff_preset").addEventListener("change", applyTariffPreset);
