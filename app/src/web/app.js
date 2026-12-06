@@ -1099,6 +1099,7 @@ function fillSettingsFields(CFG) {
   $("cfg_tariff_export_floor").value = tf.export_floor_eur_kwh ?? 0;
   $("cfg_planner").value = op.planner || "greedy";
   $("cfg_wear").value = op.wear_eur_per_kwh ?? 0;
+  $("cfg_load_margin").value = op.load_margin_percent ?? 0;
   $("cfg_ev_no_discharge").checked = op.ev_no_discharge !== false;
   const sellSaved = !!op.sell_from_battery;
   $("cfg_sell_from_battery").checked = sellSaved;
@@ -1214,6 +1215,7 @@ async function saveSettings() {
     round_trip_eff: n("cfg_opt_eta", 0.9), max_soc_percent: n("cfg_opt_max", 100),
     planner: $("cfg_planner").value,
     wear_eur_per_kwh: n("cfg_wear", 0),
+    load_margin_percent: n("cfg_load_margin", 0),
     reserve_margin_percent: n("cfg_opt_margin", 0),
     ev_no_discharge: $("cfg_ev_no_discharge").checked,
     sell_from_battery: $("cfg_sell_from_battery").checked,
