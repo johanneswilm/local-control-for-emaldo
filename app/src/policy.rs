@@ -153,6 +153,7 @@ impl Engine {
         let mut plan_cache: Option<(PlanKey, crate::optimizer::Plan)> = None;
         // Last tick's balancing-window state, for the open/close events.
         let mut bal_prev = false;
+        let mut pv_wake = PvWake::default();
         loop {
             std::thread::sleep(Duration::from_secs(5));
             ticks_since_send = ticks_since_send.saturating_add(1);
@@ -358,6 +359,18 @@ impl Engine {
                         && have_battery
                         && !prewake;
                 }
+                let sun_up = self
+                    .src
+                    .site()
+                    .map(|s| crate::solar::sun_position(now as i64, s.latitude, s.longitude).0 < 85.0)
+                    .unwrap_or(false);
+                let (w, r) = match pv_wake.decide(&cfg.sleep, want_sleep, sun_up, now, st.pv.power_w) {
+                    Some(why) => {
+                        want_sleep = false;
+                        (wake_setpoint(&cfg, &st), why)
+                    }
+                    None => (w, r),
+                };
                 setpoint_w = w;
                 reason = r;
                 self.telem.update(|s| s.policy.plan = plan);
@@ -642,6 +655,18 @@ fn plain_summary(
     if reason.starts_with("sleep:") {
         return "Sleeping: the inverters are switched off, so the battery loses no energy at all. It wakes for the next planned slot.".into();
     }
+    if reason.starts_with("wake: hourly") {
+        return "The plan sleeps here, but the sun is up: the inverters are awake for a moment to check the PV.".into();
+    }
+    if reason.starts_with("wake: sun up") {
+        return "The plan sleeps here, but the sun is up, so the inverters stay on to store any PV.".into();
+    }
+    if reason.starts_with("wake: PV") {
+        return format!(
+            "The plan expected no sun, but the PV is producing: the inverters stay on and store the surplus ({}).",
+            power(setpoint_w)
+        );
+    }
     if reason.starts_with("absolute-min defence") {
         return format!(
             "The battery is at its protected minimum ({soc:.0}%). It is held there with {} from the grid so it cannot drain any further.",
@@ -778,6 +803,67 @@ fn follow_house(
         }
         _ => w,
     }
+}
+
+/// Daylight wake-up from a planned sleep (`policy.sleep.daylight`). Asleep,
+/// the PV cannot be measured, so "probe" wakes the inverters for
+/// `probe_secs` at the start of each hour while the sun is up; PV of at
+/// least `wake_pv_w` keeps them awake until it falls below half of that.
+#[derive(Debug, Default)]
+struct PvWake {
+    probe_hour: u64,
+    probe_until: u64,
+    on_pv: bool,
+}
+
+impl PvWake {
+    /// `Some(reason)` when the inverters should stay awake through a
+    /// planned sleep.
+    fn decide(
+        &mut self,
+        cfg: &crate::config::SleepConfig,
+        planned_sleep: bool,
+        sun_up: bool,
+        now: u64,
+        pv_w: f64,
+    ) -> Option<String> {
+        if !planned_sleep || !sun_up || cfg.daylight == "sleep" {
+            self.on_pv = false;
+            return None;
+        }
+        if cfg.daylight == "awake" {
+            return Some("wake: sun up, sleep only after dark".into());
+        }
+        if self.on_pv {
+            if pv_w >= cfg.wake_pv_w / 2.0 {
+                return Some(format!("wake: PV {pv_w:.0} W, storing the surplus"));
+            }
+            self.on_pv = false;
+            return None;
+        }
+        if now / 3600 != self.probe_hour {
+            self.probe_hour = now / 3600;
+            self.probe_until = now + cfg.probe_secs;
+        }
+        if now < self.probe_until {
+            if pv_w >= cfg.wake_pv_w {
+                self.on_pv = true;
+                return Some(format!("wake: PV {pv_w:.0} W, storing the surplus"));
+            }
+            return Some("wake: hourly PV probe".into());
+        }
+        None
+    }
+}
+
+/// Awake through a planned sleep: store the measured PV surplus, up to the
+/// charge limit and below `max_soc_percent`; never discharge.
+fn wake_setpoint(policy: &crate::config::PolicyConfig, st: &crate::telemetry::State) -> i32 {
+    if st.battery.soc_percent >= policy.optimizer.max_soc_percent {
+        return 0;
+    }
+    let house = st.grid.net_w - st.battery.power_w;
+    ((-house).max(0.0).round() as i32).min(policy.charge_limit_w.max(0))
 }
 
 /// Run the cost-aware optimizer and return (setpoint W, reason, plan).
@@ -1516,6 +1602,56 @@ mod tests {
         sell.optimizer.sell_from_battery = true;
         s.grid.net_w = 400.0;
         assert_eq!(follow_house(Intent::Discharge, -1200, &sell, &s), -1200);
+    }
+
+    #[test]
+    fn pv_wake_probes_hourly_in_daylight_and_stays_on_pv() {
+        let cfg = crate::config::SleepConfig::default(); // probe, 300 W, 120 s
+        let mut wk = PvWake::default();
+        let t = 1_780_000_000 - 1_780_000_000 % 3600; // top of an hour
+        // Night, or no planned sleep: never.
+        assert!(wk.decide(&cfg, true, false, t, 0.0).is_none());
+        assert!(wk.decide(&cfg, false, true, t, 0.0).is_none());
+        // Daylight sleep: the hour's probe wakes for probe_secs, then sleeps.
+        assert!(wk.decide(&cfg, true, true, t, 0.0).unwrap().contains("probe"));
+        assert!(wk.decide(&cfg, true, true, t + 60, 100.0).is_some());
+        assert!(wk.decide(&cfg, true, true, t + 125, 0.0).is_none());
+        assert!(wk.decide(&cfg, true, true, t + 1800, 0.0).is_none());
+        // Next hour: PV found during the probe keeps it awake past the probe.
+        let t2 = t + 3600;
+        assert!(wk.decide(&cfg, true, true, t2, 0.0).is_some());
+        assert!(wk.decide(&cfg, true, true, t2 + 30, 800.0).unwrap().contains("PV 800 W"));
+        assert!(wk.decide(&cfg, true, true, t2 + 900, 200.0).is_some());
+        // Below half the threshold: back to sleep until the next hour.
+        assert!(wk.decide(&cfg, true, true, t2 + 1200, 100.0).is_none());
+        assert!(wk.decide(&cfg, true, true, t2 + 1300, 0.0).is_none());
+    }
+
+    #[test]
+    fn pv_wake_modes_awake_and_sleep() {
+        let mut cfg = crate::config::SleepConfig::default();
+        let mut wk = PvWake::default();
+        let t = 1_780_000_000;
+        cfg.daylight = "awake".into();
+        assert!(wk.decide(&cfg, true, true, t + 1800, 0.0).is_some());
+        assert!(wk.decide(&cfg, true, false, t + 1800, 0.0).is_none());
+        cfg.daylight = "sleep".into();
+        assert!(wk.decide(&cfg, true, true, t, 5000.0).is_none());
+    }
+
+    #[test]
+    fn wake_setpoint_stores_the_measured_surplus_only() {
+        let c = cfg_with("optimize"); // charge limit 2000
+        let mut s = state_with_soc(60.0);
+        s.grid.net_w = -900.0;
+        assert_eq!(wake_setpoint(&c, &s), 900);
+        s.grid.net_w = 400.0;
+        assert_eq!(wake_setpoint(&c, &s), 0);
+        s.grid.net_w = -5000.0;
+        assert_eq!(wake_setpoint(&c, &s), 2000);
+        let mut full = state_with_soc(c.optimizer.max_soc_percent);
+        full.grid.net_w = -900.0;
+        assert_eq!(wake_setpoint(&c, &full), 0);
     }
 
     #[test]
