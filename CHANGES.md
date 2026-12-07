@@ -2,6 +2,28 @@
 
 Dated entries, newest first.
 
+## v0.12.0 — 2026-12-07
+
+- **Optional load margin** (Settings, "Load margin (%)", default 0): both
+  planners plan for the house load forecast × (1 + margin), so a plan built on
+  an under-forecast evening does not run short into the peak. Execution is
+  unchanged — follow-the-house still discharges what the house really draws, so
+  an unused margin stays in the pack.
+- **Wake from a daylight sleep when the PV is producing** (`policy.sleep.
+  daylight`, default `probe`): the plan may sleep slots where the forecast sees
+  no sun, and asleep the PV cannot be measured (the MPPTs sit in the
+  inverters). While a planned sleep runs and the sun is up, the inverters wake
+  for 120 s at the start of each hour; ≥ 300 W keeps them on, storing the
+  measured surplus (charge limit, below max SOC, never a discharge) until PV
+  falls below half that. `awake` never sleeps in daylight, `sleep` keeps the
+  old behaviour.
+- **Wear cost default 0.013 EUR/kWh** (was 0.04): a year-long 15-minute
+  backtest shows 0.013 moves ~10,000 kWh and keeps ~98 % of the savings, where
+  0.04 halves the energy moved for ~1/4 less. The field documents the trade.
+- Fixed the bridge `Cargo.lock` still naming 0.10.0 for the workspace crates.
+
+Planner work contributed by Martin Lykke Olesen (#15, #16, #17).
+
 ## v0.11.0 — 2026-12-06
 
 Plan-page and Apply reliability, the driver role as fault-proof default, one
