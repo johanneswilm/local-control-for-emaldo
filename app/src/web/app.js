@@ -1369,8 +1369,8 @@ async function loadConfig() {
 /// actually applied instead of the copy from page open.
 function fillSettingsFields(CFG) {
   const m = CFG.mqtt || {}, pr = CFG.prices || {}, so = CFG.solar || {},
-        hw = CFG.hardware || {}, po = CFG.policy || {}, dv = CFG.device || {};
-  if (ROLE === "bridge") po = (CFG.driver && CFG.driver.policy) || po;
+        hw = CFG.hardware || {}, dv = CFG.device || {};
+  const po = (ROLE === "bridge" && CFG.driver && CFG.driver.policy) || CFG.policy || {};
   $("cfg_mqtt_on").checked = !!m.broker_url;
   $("cfg_mqtt_box").hidden = !$("cfg_mqtt_on").checked;
   $("cfg_mqtt_url").value = m.broker_url || "";
