@@ -2,15 +2,30 @@
 
 Dated entries, newest first.
 
-## Unreleased
+## v0.14.0 — 2026-12-07
 
-- **History chart:** 48 hours by default; *Load older data…* reveals date
-  inputs and fetches only that span (`GET /api/v1/history/range`), cached in the
-  tab until reload. Ranges older than the raw window are drawn from the daily
-  roll-up. The chart now has SOC/time axes with power labels and drag-to-zoom
-  (double-click or *Fit selection* returns). The server routes on the path
-  without its query string (ranged requests previously 404'd); a test pins the
-  ISO-8601 parser for date inputs.
+The history view, finished: 48 hours by default, older periods on request, axes
+and zoom, a fixed set of date-field behaviours, plus a few fixes found along the
+way.
+
+- **48 hours by default.** The chart shows the last two days from the samples
+  the page already holds; nothing older is fetched until asked.
+- **Older data on request.** Pick From/To and *Show range*: only that span is
+  loaded (`GET /api/v1/history/range` — raw samples plus the daily roll-ups in
+  it) and kept in the tab until the next reload. Either side may be left empty
+  (the beginning / now); the fields start blank and are cleared on load, on
+  entering History and by *Last 48 hours*. Ranges older than the raw window are
+  drawn from the daily roll-up.
+- **Scales and zoom.** SOC labels and gridlines, one time axis with a single
+  granularity per span (hours below two days, dates from two days, months
+  beyond 60 days, at most ~one label per 72 px) and power labels; drag to zoom,
+  double-click or *Fit selection* to go back.
+- **Fixes:** the chart cache and plan-state flags are declared before first use
+  (the chart used to stay at "Building history…" with a ReferenceError); two
+  JavaScript `.max()` calls from Rust habits crashed the axis (chart never
+  drew); the server routes on the path without its query string, so ranged
+  requests no longer 404; a test pins the ISO-8601 parser used by the date
+  inputs.
 
 ## v0.13.0 — 2026-12-07
 
