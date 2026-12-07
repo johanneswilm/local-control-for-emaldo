@@ -145,6 +145,8 @@ function show(which) {
   // redraw when the pane is actually shown (and after the layout settles).
   if (which === "history") {
     wireHistoryChart();
+    resetHistDates();
+    defaultHistDates();
     renderHistory();
     setTimeout(renderHistory, 60);
   }
@@ -220,6 +222,10 @@ async function doLogout() {
   if (es) { es.close(); es = null; }
   clearInterval(timer);
   timer = null;
+  // Another user may log in next: drop the cached history and the range.
+  HIST2 = null;
+  HIST = [];
+  resetHistDates();
   show("login");
 }
 
@@ -229,7 +235,8 @@ async function startApp() {
   await loadStatus();
   startStream();
   wireHistoryChart();
-  loadHistory().then(defaultHistDates);
+  resetHistDates();
+  loadHistory().then(() => { defaultHistDates(); renderHistory(); });
   loadEvents();
 }
 
@@ -1097,16 +1104,36 @@ function histTimeAt(evt, svg) {
   return Math.round(from + f * (to - from));
 }
 
-/// Point the date inputs at the oldest data this tab holds, once (a default
-/// like "whole window ending yesterday" so "Show range" works with one click).
+/// Start of the raw window the server keeps (`history.raw_days`), so the date
+/// fields open on the oldest data that can actually be shown.
+function oldestWantedDate() {
+  const days = (CFG && CFG.history && CFG.history.raw_days) || 30;
+  const d = new Date();
+  d.setDate(d.getDate() - (days - 1));
+  return d;
+}
+
+/// Fill only an empty field: typing in one may leave the other blank ("from
+/// the beginning" / "up to now"), so a pre-filled date must never reappear
+/// after the user cleared it.
 function defaultHistDates() {
-  const h = histState();
-  const dates = [...h.raw.map((s) => s.t * 1000), ...h.rollups.map((r) => r.t * 1000)];
-  const oldest = dates.length ? Math.min(...dates) : Date.now() - 7 * 86400000;
   const fromEl = $("hist-from"), toEl = $("hist-to");
   if (!fromEl || !toEl) return;
-  if (!fromEl.value) fromEl.value = isoDate(new Date(oldest));
+  if (!fromEl.value) fromEl.value = isoDate(oldestWantedDate());
   if (!toEl.value) toEl.value = isoDate(new Date());
+}
+
+/// Empty the date fields and the range message — the History page starts
+/// clean on every page load and after signing out.
+function resetHistDates() {
+  const h = histState();
+  h.range = "48h";
+  h.from = null;
+  h.to = null;
+  h.view = null;
+  for (const id of ["hist-from", "hist-to"]) if ($(id)) $(id).value = "";
+  if ($("hist-range-msg")) $("hist-range-msg").textContent = "";
+  if ($("hist-sel")) $("hist-sel").hidden = true;
 }
 
 function wireHistoryChart() {
