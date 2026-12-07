@@ -627,6 +627,12 @@ mod tests {
     }
 
     #[test]
+    fn range_timestamp_parses() {
+        assert_eq!(super::parse_iso_utc("2026-12-07T04:15:00Z"), Some(1796616900));
+        assert_eq!(super::parse_iso_utc("1970-01-02T00:00:00"), Some(86400));
+    }
+
+    #[test]
     fn foreign_lines_map_to_samples() {
         let s = Sample::from_json_line(
             r#"{"timestamp":"2026-12-07T04:15:00+01:00","soc_percent":42,"battery_power_w":-500,"grid_power_w":600,"pv_power_w":0,"load_power_w":100}"#,
