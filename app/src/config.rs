@@ -349,6 +349,16 @@ pub struct SleepConfig {
     /// Wake this many seconds before a non-sleep slot starts, so the
     /// inverters have booted (takes ~15-25 s) when the slot begins.
     pub prewake_secs: u64,
+    /// A planned sleep while the sun is up (needs the solar site):
+    /// "probe" wakes the inverters for `probe_secs` once an hour to read
+    /// the PV, and stays awake storing the surplus while PV is at least
+    /// `wake_pv_w`; "awake" never sleeps while the sun is up; "sleep"
+    /// follows the plan. Asleep, the PV cannot be measured (the MPPTs are
+    /// in the inverters), so a plan that slept on a wrong "no sun" forecast
+    /// would otherwise lose the PV that comes.
+    pub daylight: String,
+    pub wake_pv_w: f64,
+    pub probe_secs: u64,
 }
 
 impl Default for SleepConfig {
@@ -359,6 +369,9 @@ impl Default for SleepConfig {
             reassert_secs: 3,
             mcu_dir: "/sys/class/mcu/mcu1".into(),
             prewake_secs: 60,
+            daylight: "probe".into(),
+            wake_pv_w: 300.0,
+            probe_secs: 120,
         }
     }
 }
