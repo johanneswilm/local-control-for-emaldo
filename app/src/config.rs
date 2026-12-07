@@ -747,6 +747,27 @@ impl Default for PathsConfig {
     }
 }
 
+/// Local history retention. Raw samples are 5-minute JSON lines in one file
+/// per day; when a day leaves the raw window it is folded into one roll-up
+/// line (means over the day, kWh in/out) in `history-daily.jsonl`. The cost of
+/// a write never grows with the retained history (only today's file is
+/// touched), and a year of roll-ups is a few hundred KiB.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HistoryConfig {
+    /// Days of raw 5-minute samples to keep (the window the learned load/PV
+    /// models and the backtest read). ~40 KiB/day.
+    pub raw_days: u64,
+    /// Days of daily roll-up lines to keep after that; 0 = forever.
+    pub rollup_days: u64,
+}
+
+impl Default for HistoryConfig {
+    fn default() -> Self {
+        Self { raw_days: 30, rollup_days: 0 }
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -770,6 +791,8 @@ pub struct Config {
     pub solar: SolarConfig,
     #[serde(default)]
     pub paths: PathsConfig,
+    #[serde(default)]
+    pub history: HistoryConfig,
 }
 
 fn default_true() -> bool {

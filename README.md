@@ -141,6 +141,9 @@ LICENSE              GPL-3.0-only
   and frame maps), `docs/PROTOCOL.md` (E2E/MSCT wire format),
   `docs/API.md` (vendor REST), `docs/FINDINGS.md` (RE findings),
   `docs/BLE-GATT.md`, `docs/VENDOR-CONFIG.md`, `docs/EMALDO_STATE_GATE.md`.
+- **History, keeping it long-term and importing it** — `docs/HISTORY_FORMAT.md`
+  (file layout, the raw sample and daily roll-up formats, and how to convert an
+  export from another system so the learned forecasts can use it).
 - **Tooling** — `scripts/` (pclntab/Ghidra/callgraph, e2e relay, ARP relay),
   `emaldo_re/` (Python E2E client + crypto), `learn/`.
 - Firmware RE artifacts live **outside** this repo at

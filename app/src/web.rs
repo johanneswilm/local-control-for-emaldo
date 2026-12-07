@@ -367,8 +367,31 @@ impl WebServer {
                 if !self.check_auth(stream, &headers) {
                     return;
                 }
-                let samples = crate::history::load(&self.history_dir());
+                let h = self.cfg.get().history;
+                let samples = crate::history::load_window(
+                    &self.history_dir(),
+                    if h.raw_days == 0 { crate::history::DEFAULT_RAW_DAYS } else { h.raw_days },
+                );
                 let _ = respond_json(stream, 200, &serde_json::json!({ "samples": samples }));
+            }
+            ("GET", "/api/v1/history/export") => {
+                // Whole history (raw window + daily roll-up) as one JSONL
+                // download, so a user can keep or upload it before/after a
+                // takeover. Nothing leaves the unit unless the user asks.
+                if !self.check_auth(stream, &headers) {
+                    return;
+                }
+                let h = self.cfg.get().history;
+                let body = crate::history::export_jsonl(
+                    &self.history_dir(),
+                    if h.raw_days == 0 { crate::history::DEFAULT_RAW_DAYS } else { h.raw_days },
+                );
+                let _ = respond(
+                    stream,
+                    200,
+                    "application/x-ndjson",
+                    body.as_bytes(),
+                );
             }
             ("GET", "/api/v1/backtest") => {
                 if !self.check_auth(stream, &headers) {

@@ -1242,8 +1242,18 @@ fn main() {
             telem.clone(),
         );
     }
-    // Rolling 48 h history for the dashboard chart.
-    history::start(state_dir.clone(), telem.clone());
+    // Rolling history for the chart, the learned forecasts and long-term
+    // trend data. Retention is re-read from the config every sample.
+    {
+        let store = store.clone();
+        history::start(state_dir.clone(), telem.clone(), move || {
+            let h = store.get().history;
+            history::Retention {
+                raw_days: if h.raw_days == 0 { history::DEFAULT_RAW_DAYS } else { h.raw_days },
+                rollup_days: h.rollup_days,
+            }
+        });
+    }
 
     if cfg0.hardware.meter_enabled {
         eprintln!(

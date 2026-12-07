@@ -271,7 +271,7 @@ body:not(.adv) [data-adv] { display:none !important; }
 <!-- ------------------------------------------------------------ history -->
 <section id="history" hidden>
   <div class="card">
-    <h2>History · last 48 hours</h2>
+    <h2>History · recorded data</h2>
     <div class="legend small">
       <span><i style="background:var(--battery)"></i>SOC</span>
       <span><i style="background:var(--grid)"></i>Grid</span>
@@ -280,6 +280,10 @@ body:not(.adv) [data-adv] { display:none !important; }
     </div>
     <svg id="histchart" class="chart" viewBox="0 0 720 200" preserveAspectRatio="none" onclick="fsChart(this)"></svg>
     <div class="muted small" id="hist_note">Building history…</div>
+    <p class="muted small">Raw samples are kept for the window set in Settings → History
+      (default 30 days, 5-minute resolution); older days are rolled up into one
+      line per day and kept indefinitely. Everything is local — nothing is uploaded.</p>
+    <a id="hist-export" class="ghost" href="/api/v1/history/export" download="emaldo-history.jsonl">Download full history (JSONL)</a>
   </div>
 </section>
 
@@ -522,6 +526,8 @@ body:not(.adv) [data-adv] { display:none !important; }
       <div data-adv><label>CAN active poll (takeover)</label><select id="cfg_can_poll"><option value="false">off</option><option value="true">on</option></select></div>
       <div data-adv><label>Grid meter</label><select id="cfg_meter"><option value="true">on</option><option value="false">off</option></select></div>
       <div data-adv><label>Poll interval (s)</label><input id="cfg_poll" type="number" value="5"></div>
+      <div><label>Keep raw history (days)</label><input id="cfg_hist_raw" type="number" min="1" step="1" value="30" title="5-minute samples; what the learned forecasts use. ~40 KiB per day"></div>
+      <div><label>Keep daily roll-up (days, 0 = forever)</label><input id="cfg_hist_rollup" type="number" min="0" step="1" value="0" title="One line per older day (means, kWh in/out). A year is a few hundred KiB"></div>
       <div><label>Device name</label><input id="cfg_device_name"></div>
       <div data-adv><label>Display enabled</label><select id="cfg_display"><option value="true">on</option><option value="false">off</option></select></div>
       <div data-adv><label><input id="cfg_ups" type="checkbox"> UPS / KeepOn installed (shows the KeepOn row on the e-ink)</label></div>

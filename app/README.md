@@ -57,14 +57,14 @@ it, and isolating the vendor (cloud + remote tunnel), with rollback, is in
 | `src/policy.rs` | policy engine (modes/reserve/limits/override/grid/watchdog) |
 | `src/control.rs` | write controller: gates, journal, snapshot/rollback (FC16 setpoints) |
 | `src/commands.rs` | shared REST/MQTT command dispatch |
-| `src/history.rs` | 48 h rolling history (`history.jsonl`) for the dashboard |
+| `src/history.rs` | segmented history: raw 5-min `history-YYYYMMDD.jsonl` (30 days default), daily roll-up kept forever; feeds the chart, learned forecasts and `GET /api/v1/history/export` |
 | `src/config.rs` | the shared `/root/emaldo-local/config.json`: the bridge's keys at the top, this role's structs under `driver` (a standalone TOML is folded in once on first start, kept as `*.pre-merge`), atomic writes, masked secrets |
 | `src/telemetry.rs` | state store, event ring (200), subscriber fan-out, derived load |
 | `src/mqtt.rs` | MQTT 3.1.1 client (QoS 0/1, TLS, reconnect), single I/O thread |
 | `src/discovery.rs` | HA discovery + state topics |
 | `src/dns.rs` | tiny UDP DNS resolver (static glibc cannot use NSS) |
 | `src/tls.rs` | rustls server/client config; self-signed cert auto-generated + persisted |
-| `src/web.rs` + `src/history.rs` | HTTP/1.1 server: auth, REST, SSE, PWA/UI, 48 h charts |
+| `src/web.rs` + `src/history.rs` | HTTP/1.1 server: auth, REST, SSE, PWA/UI, history chart + export |
 | `src/display.rs` + `src/font.rs` | e-ink `/dev/fb0` renderer: shadow-buffer diff, 8x8 font, SOC glyph, `msync` refresh |
 | `src/backlight.rs` | front-panel backlight (`/sys/class/backlight/backlight-display`): brightness level, idle power-off/on; `lce backlight [N\|off\|on]` |
 | `src/timectl.rs` | minimal civil-time helpers (local delivery dates for prices) |
@@ -260,7 +260,8 @@ never with a second URL. Session cookie `emaldo_sid`, CSRF header
 | `POST /api/v1/login` | → `emaldo_sid` cookie | both |
 | `GET /api/v1/status` | state with a `role` and `version` tag | both |
 | `GET /api/v1/stream` | SSE state stream (15 s keepalive) | both |
-| `GET /api/v1/history` | `{samples}` 48-hour series (`paths.state_dir`) | both |
+| `GET /api/v1/history` | `{samples}` raw window (`history.raw_days`) | both |
+| `GET /api/v1/history/export` | whole history as JSONL (raw + daily roll-up), a file download | driver |
 | `GET /api/v1/events` | event ring | both |
 | `GET|POST /api/v1/config` | masked config / whole-document save | both (different schema) |
 | `POST /api/v1/password` | change the operator password (PBKDF2, 100k) | both |
@@ -409,5 +410,8 @@ inverter path is Modbus RTU on the CH9344 ports (see
   EV-gun id unknown (the slave walk is the discovery tool).
 - RS485 vs plain UART on the service port is untested (dongle decides);
   `TIOCSRS485` is best-effort.
-- History is a local 48 h ring (`history.jsonl`), not a long-term database.
-  MQTT retain + HA history cover longer retention.
+- History is local only: raw 5-minute samples for `history.raw_days` (default
+  30), then one roll-up line per day kept for `history.rollup_days` (0 =
+  forever, a year is a few hundred KiB). See `docs/HISTORY_FORMAT.md` for the
+  format and for importing data from another system. MQTT retain + HA history
+  remain the way to share it further, if you choose to.
