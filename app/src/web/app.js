@@ -12,6 +12,22 @@ let snap = null;
 let es = null;
 let timer = null;
 let HIST = [];
+// History chart cache for this tab: raw samples, daily roll-ups and the
+// current range/view. Reset on reload and on sign-out.
+let HIST2 = null;
+let planInited = false;
+// The mode this page last saved (Apply). Until the status confirms it, the
+// applied-mode helpers and the selector use it, so the page never flashes the
+// previous mode for a tick.
+let lastAppliedMode = null;
+let lastAppliedPlanner = null;
+// Sending-to-grid checkbox state last filled from the saved config; used to
+// stop a stale loadConfig() from undoing a click the user just made.
+let sellFromCfg = null;
+// True from Apply until the save lands: the selector keeps the user's choice
+// (declared up here so renderPolicy can read it).
+let planAppying = false;
+
 const app = {};
 let CFG = null;
 
@@ -601,19 +617,6 @@ function renderPolicy(o, bridgeSnap) {
   const links = $("c_links");
   if (links) links.innerHTML = '<a href="#plan">Plan</a> <a href="#schedule">Schedule</a>';
 }
-let planInited = false;
-// The mode this page last saved (Apply). Until the status confirms it, the
-// applied-mode helpers and the selector use it, so the page never flashes the
-// previous mode for a tick.
-let lastAppliedMode = null;
-let lastAppliedPlanner = null;
-// Sending-to-grid checkbox state last filled from the saved config; used to
-// stop a stale loadConfig() from undoing a click the user just made.
-let sellFromCfg = null;
-// True from Apply until the save lands: the selector keeps the user's choice
-// (declared up here so renderPolicy can read it).
-let planAppying = false;
-
 // The planner the engine is running. The status carries it straight from the
 // config each policy tick, so it is authoritative even before (or without) the
 // settings document being loaded. Falls back to the config copy.
@@ -847,7 +850,6 @@ function histState() {
   }
   return HIST2;
 }
-let HIST2 = null;
 
 /// Merge samples/roll-ups into the tab cache (dedup by time).
 function histAdd(kind, arr) {
