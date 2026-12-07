@@ -2,6 +2,25 @@
 
 Dated entries, newest first.
 
+## Unreleased
+
+- **Long-term history without the growing write cost.** Raw 5-minute samples
+  now go to one file per UTC day (`history-YYYYMMDD.jsonl`); an append only
+  touches today's file instead of parsing and rewriting the whole window. A
+  day that leaves the raw window is folded into one line in
+  `history-daily.jsonl` (means, min/max SOC, kWh in/out per day), so a year of
+  history costs a few hundred KiB.
+- **Settings → History**: *Keep raw history (days)* (default 30, ~40 KiB/day —
+  the window the learned load/PV models and the backtest read) and *Keep daily
+  roll-up (days, 0 = forever)*.
+- **`GET /api/v1/history/export`** and a *Download full history (JSONL)* link on
+  the History page: raw samples then roll-ups, so a user can keep or upload
+  their data before or after a takeover. Nothing is uploaded by the software.
+- Existing `history.jsonl` is split into day files on the first housekeeping
+  pass. The importer also accepts common aliases and ISO-8601 / millisecond
+  timestamps, so exports from other systems can be imported —
+  `docs/HISTORY_FORMAT.md` documents the format and how to convert one.
+
 ## v0.12.0 — 2026-12-07
 
 - **Optional load margin** (Settings, "Load margin (%)", default 0): both

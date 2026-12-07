@@ -1120,6 +1120,9 @@ function fillSettingsFields(CFG) {
   $("cfg_ups").checked = !!hw.display_ups_installed;
   $("cfg_brightness").value = hw.display_brightness ?? 50;
   $("cfg_bl_timeout").value = hw.display_backlight_timeout_secs ?? 60;
+  const hist = CFG.history || {};
+  if ($("cfg_hist_raw")) $("cfg_hist_raw").value = hist.raw_days ?? 30;
+  if ($("cfg_hist_rollup")) $("cfg_hist_rollup").value = hist.rollup_days ?? 0;
   if ($("p_reserve")) $("p_reserve").value = po.reserve_percent ?? 15;
   if ($("p_absmin")) $("p_absmin").value = po.absolute_min_percent ?? 10;
   // The Plan page's limits come from the policy too, so a reload shows the
@@ -1240,6 +1243,9 @@ async function saveSettings() {
     display_backlight_timeout_secs: Math.max(0, n("cfg_bl_timeout", 60)),
   });
   c.device = Object.assign(c.device || {}, { name: $("cfg_device_name").value });
+  if ($("cfg_hist_raw")) {
+    c.history = { raw_days: Math.max(1, n("cfg_hist_raw", 30)), rollup_days: Math.max(0, n("cfg_hist_rollup", 0)) };
+  }
   const r = await call("/api/v1/config", { config: c });
   const j = r.j || {};
   msg("cfg_msg", r.ok ? "saved" : ("failed: " + (j.error || r.status)), r.ok ? "" : "warn");
