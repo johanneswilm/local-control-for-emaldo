@@ -16,6 +16,7 @@
 mod bms;
 mod backtest;
 mod backlight;
+mod evtap;
 mod bridge;
 mod bus;
 mod can;
@@ -269,6 +270,13 @@ fn main() {
     // dispatch, so each role's TLS provider is still unused here.
     if argv.first().map(String::as_str) == Some("backlight") {
         std::process::exit(backlight_cli(&argv[1..]));
+    }
+    // `lce evtap <link> [log]` — put a pty behind a (possibly absent) serial
+    // device name and log every byte written to it, with timestamps. Used to
+    // observe what the vendor app sends to the EV-gun UART, and to answer it
+    // with a canned frame (`EVTAP_REPLY=<hex>`). Runs until killed.
+    if argv.first().map(String::as_str) == Some("evtap") {
+        std::process::exit(evtap::run(&argv[1..]));
     }
     let role = match role_of(&argv) {
         Role::Auto => detect_role(&argv),
