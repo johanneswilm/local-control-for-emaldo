@@ -162,7 +162,6 @@ function show(which) {
   if (which === "history") {
     wireHistoryChart();
     resetHistDates();
-    defaultHistDates();
     renderHistory();
     setTimeout(renderHistory, 60);
   }
@@ -252,7 +251,7 @@ async function startApp() {
   startStream();
   wireHistoryChart();
   resetHistDates();
-  loadHistory().then(() => { defaultHistDates(); renderHistory(); });
+  loadHistory().then(renderHistory);
   loadEvents();
 }
 
@@ -1106,14 +1105,22 @@ function histTimeAt(evt, svg) {
   return Math.round(from + f * (to - from));
 }
 
-/// Fill only an empty field: typing in one may leave the other blank ("from
-/// the beginning" / "up to now"), so a pre-filled date must never reappear
-/// after the user cleared it.
-function defaultHistDates() {
+/// The chart is in its default view: clear From/To (and any range selection).
+/// An empty side means "the beginning" / "now", so an empty pair is not a
+/// selection — pre-filling both with today looked like a one-day range while
+/// the chart showed two.
+function clearHistRange() {
+  resetHistDates();
+}
+
+/// When the user starts typing a range, offer the other side: an empty To on
+/// a filled From means "now", which is shown explicitly; an empty From gets
+/// today as a starting point. Only ever runs on an input event.
+function hintHistRange(side) {
   const fromEl = $("hist-from"), toEl = $("hist-to");
   if (!fromEl || !toEl) return;
-  if (!fromEl.value) fromEl.value = isoDate(new Date());
-  if (!toEl.value) toEl.value = isoDate(new Date());
+  if (side === "from" && fromEl.value && !toEl.value) toEl.value = isoDate(new Date());
+  if (side === "to" && toEl.value && !fromEl.value) fromEl.value = isoDate(new Date());
 }
 
 /// Empty the date fields and the range message — the History page starts
@@ -1168,7 +1175,9 @@ function wireHistoryChart() {
 
   if ($("hist-48h")) $("hist-48h").addEventListener("click", backTo48h);
   if ($("hist-zoomout")) $("hist-zoomout").addEventListener("click", () => { histState().view = null; renderHistory(); });
-  defaultHistDates();
+  clearHistRange();
+  if ($("hist-from")) $("hist-from").addEventListener("change", () => hintHistRange("from"));
+  if ($("hist-to")) $("hist-to").addEventListener("change", () => hintHistRange("to"));
   if ($("hist-load")) $("hist-load").addEventListener("click", () => {
     const f = $("hist-from").value, t = $("hist-to").value;
     if (!f && !t) { msg("hist-range-msg", "pick a date", "warn"); return; }
