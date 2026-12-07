@@ -886,6 +886,8 @@ fn compute_plan(
     } else {
         0.0
     };
+    // Plan for more load than forecast (`load_margin_percent`).
+    let load_scale = 1.0 + o.load_margin_percent.max(0.0) / 100.0;
     let capacity_wh = if o.capacity_wh > 0.0 {
         o.capacity_wh
     } else if st.battery.capacity_wh > 0.0 {
@@ -927,7 +929,7 @@ fn compute_plan(
     // Only trust a forecast that actually learned something from the
     // history; otherwise both planners fall back to the current load.
     let load_series: Vec<(i64, f64)> = match forecast {
-        Some(f) if f.learned => prices.iter().map(|(s, _)| (*s, f.at(*s))).collect(),
+        Some(f) if f.learned => prices.iter().map(|(s, _)| (*s, f.at(*s) * load_scale)).collect(),
         _ => Vec::new(),
     };
 
@@ -943,7 +945,7 @@ fn compute_plan(
         && (crate::planners::is_registered(planner) || crate::planners::is_sidecar(planner))
     {
         let load_series: Vec<(i64, f64)> = match forecast {
-            Some(f) if f.learned => prices.iter().map(|(s, _)| (*s, f.at(*s))).collect(),
+            Some(f) if f.learned => prices.iter().map(|(s, _)| (*s, f.at(*s) * load_scale)).collect(),
             _ => Vec::new(),
         };
         let ev_slots: Vec<i64> = if o.ev_no_discharge && st.vehicle_w > 500.0 {
@@ -1005,7 +1007,7 @@ fn compute_plan(
             prices: &price_triples,
             pv: &pv,
             load: &load_series,
-            load_w,
+            load_w: load_w * load_scale,
             soc: st.battery.soc_percent,
             capacity_wh,
             reserve_percent: floor_percent,
@@ -1038,7 +1040,7 @@ fn compute_plan(
         prices: &prices,
         pv: &pv,
         load: &load_series,
-        load_w,
+        load_w: load_w * load_scale,
         soc: st.battery.soc_percent,
         capacity_wh,        // The planner's floor (reserve + margin) must never sit below the
         // defended absolute minimum, or the plan would schedule discharges
@@ -1844,5 +1846,31 @@ Connection: close
             p.slots.iter().map(|s| (s.start, s.power_w as i32)).collect()
         };
         assert_ne!(sig(&g), sig(&d), "greedy and dp produced identical plans");
+    }
+
+    #[test]
+    fn load_margin_plans_for_more_house_load() {
+        // With selling off a DP discharge is sized to the house, so a 50 %
+        // load margin must show as 50 % larger discharges in the peak.
+        let now = crate::telemetry::now_unix() as i64;
+        let mut s = State::default();
+        s.battery.soc_percent = 80.0;
+        s.battery.capacity_wh = 15000.0;
+        s.load.net_w = 500.0;
+        s.prices.next_slots = (0..96)
+            .map(|i| {
+                let p = if (40..56).contains(&i) { 0.60 } else { 0.10 };
+                PriceSlot { start: (now + i * 900) as u64, local_hhmm: String::new(), eur_kwh: p, estimated: false }
+            })
+            .collect();
+        let max_dis = |margin: f64| -> f64 {
+            let mut c = cfg_opt();
+            c.optimizer.load_margin_percent = margin;
+            let p = preview_plan_with_inputs(&c, &s, "dp", None, None, &PlannerContext::default()).expect("dp");
+            p.slots.iter().map(|s| -s.power_w).fold(0.0, f64::max)
+        };
+        let (base, more) = (max_dis(0.0), max_dis(50.0));
+        assert!(base > 400.0 && base < 600.0, "base discharge {base}");
+        assert!(more > base * 1.35, "margin did not raise the discharge: {base} -> {more}");
     }
 }

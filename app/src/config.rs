@@ -440,6 +440,11 @@ pub struct OptimizerConfig {
     /// capacity; use 0 to ignore wear.
     #[serde(default)]
     pub wear_eur_per_kwh: f64,
+    /// Plan for this many percent more house load than forecast (0 = plan on
+    /// the forecast). Running short in the evening peak costs more than
+    /// energy left over, which keeps its value for the next day.
+    #[serde(default)]
+    pub load_margin_percent: f64,
 }
 
 fn default_planner() -> String {
@@ -464,6 +469,7 @@ impl Default for OptimizerConfig {
             sell_from_battery: false,
             pv_routing: false,
             wear_eur_per_kwh: 0.04,
+            load_margin_percent: 0.0,
         }
     }
 }
