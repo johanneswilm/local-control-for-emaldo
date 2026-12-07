@@ -2,7 +2,10 @@
 
 Dated entries, newest first.
 
-## Unreleased
+## v0.13.0 — 2026-12-07
+
+Long-term, local-only history: day segments, a daily roll-up kept forever, a
+JSONL export, and an importer that accepts other systems' exports.
 
 - **Long-term history without the growing write cost.** Raw 5-minute samples
   now go to one file per UTC day (`history-YYYYMMDD.jsonl`); an append only
@@ -20,6 +23,10 @@ Dated entries, newest first.
   pass. The importer also accepts common aliases and ISO-8601 / millisecond
   timestamps, so exports from other systems can be imported —
   `docs/HISTORY_FORMAT.md` documents the format and how to convert one.
+- History loading is robust around the upgrade and long outages: an unsplit
+  legacy file is read until the migration pass runs (not up to an hour of empty
+  history), and if nothing falls inside the raw window (a unit that was off for
+  months) the most recent data is loaded instead of nothing.
 
 ## v0.12.0 — 2026-12-07
 

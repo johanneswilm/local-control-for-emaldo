@@ -240,6 +240,41 @@ pub fn load_window(dir: &Path, raw_days: u64) -> Vec<Sample> {
     if from <= day_of(now) {
         read_samples(&legacy_path(dir), &mut out);
     }
+    // A legacy file is only split on the first housekeeping pass, which may be
+    // up to an hour after start: read it whenever it still holds data so the
+    // learners see the history immediately after an upgrade.
+    if let Ok(txt) = std::fs::read_to_string(legacy_path(dir)) {
+        if txt.lines().any(|l| !l.trim().is_empty()) {
+            read_samples(&legacy_path(dir), &mut out);
+        }
+    }
+    out.sort_by_key(|s| s.t);
+    out.dedup_by_key(|s| s.t);
+    if out.is_empty() {
+        // Nothing inside `raw_days` (e.g. a stale legacy file on a unit that
+        // has been off): keep the most recent `raw_days` of what exists rather
+        // than hiding the history.
+        out = load_existing(dir);
+        if let Some(last) = out.last().map(|s| s.t) {
+            let keep_from = last - raw_days as i64 * 86400;
+            out.retain(|s| s.t >= keep_from);
+        }
+    }
+    out
+}
+
+/// Every raw sample present (all segments + the legacy file), oldest first.
+fn load_existing(dir: &Path) -> Vec<Sample> {
+    let mut out = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with("history-") && name.ends_with(".jsonl") && name.len() == "history-YYYYMMDD.jsonl".len() {
+                read_samples(&e.path(), &mut out);
+            }
+        }
+    }
+    read_samples(&legacy_path(dir), &mut out);
     out.sort_by_key(|s| s.t);
     out.dedup_by_key(|s| s.t);
     out
@@ -564,6 +599,21 @@ mod tests {
         maintain(&dir, Retention { raw_days: 30, rollup_days: 0 });
         assert_eq!(std::fs::read_to_string(legacy_path(&dir)).unwrap(), "");
         assert_eq!(load_window(&dir, 30).len(), 10);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stale_data_outside_the_window_is_still_loaded() {
+        // A unit that was off for months: its only data is older than the
+        // window; the chart and learners must still see it.
+        let dir = std::env::temp_dir().join(format!("hist6-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = crate::telemetry::now_unix() as i64;
+        let old = now - 60 * 86400;
+        append(&dir, &sample(old - old % 300, 33.0));
+        let v = load_window(&dir, 30);
+        assert_eq!(v.len(), 1, "recent-most data kept when nothing is in range");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
