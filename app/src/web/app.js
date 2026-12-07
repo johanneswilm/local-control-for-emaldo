@@ -1007,8 +1007,8 @@ function renderHistory() {
     const maxTicks = Math.max(2, Math.floor(plotPx / 72));
     const fmtD = (d) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
     const fmtH = (d) => d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-    // Aim for a comfortable density: up to ~2/3 of the hard cap, so a 7-day
-    // range gets 7 day labels, not one every four weeks.
+    // Use the whole width: one label per ~72 px is still comfortable, and a
+    // 7-day range then gets one label per day, not one every four weeks.
     const want = Math.max(2, maxTicks);
     // stepFor works in "units" (1 = one hour / day / month); `spanU` is the
     // span measured in those units.
@@ -1018,10 +1018,10 @@ function renderHistory() {
       g += '<line x1="' + xx + '" y1="' + y0 + '" x2="' + xx + '" y2="' + y1 + '" stroke="var(--line,#333)" stroke-width="0.5" opacity=".25"/>';
       g += '<text x="' + xx + '" y="' + (H - 6) + '" fill="var(--mut,#888)" font-size="9" text-anchor="' + (anchor || "middle") + '">' + esc(label) + "</text>";
     };
-    if (spanS <= 36 * 3600) {
+    if (spanS < 2 * 86400 - 3600) {
       // Hours (with minutes only when called for), snapped to the clock.
       const hours = spanS / 3600;
-      const stH = stepFor([0.5, 1, 2, 3, 6, 12], hours) * 3600;
+      const stH = stepFor([0.5, 1, 2, 3, 6, 9, 12, 18], hours) * 3600;
       const st = Math.max(60, stH);
       const first = Math.ceil(from / st) * st;
       for (let t = first; t <= to; t += st) {
