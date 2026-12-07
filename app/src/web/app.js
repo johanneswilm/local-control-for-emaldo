@@ -141,6 +141,13 @@ function show(which) {
   const appPane = which !== "setup" && which !== "login";
   const f = $("sitefoot");
   if (f) f.hidden = !appPane;
+  // The chart is sized from the element's box, which is zero while hidden:
+  // redraw when the pane is actually shown (and after the layout settles).
+  if (which === "history") {
+    wireHistoryChart();
+    renderHistory();
+    setTimeout(renderHistory, 60);
+  }
 }
 
 function applyRolePanes() {
@@ -221,6 +228,7 @@ async function startApp() {
   document.querySelectorAll("nav button").forEach((x) => { if (x.id !== "adv-toggle") x.classList.toggle("on", x.dataset.tab === "overview"); });
   await loadStatus();
   startStream();
+  wireHistoryChart();
   loadHistory();
   loadEvents();
 }
@@ -818,40 +826,282 @@ function renderPlanner(st) {
 }
 
 // ---------------------------------------------------------------- history
+//
+// The 48-hour view is the samples the page already holds (last 48 h is a
+// subset of the raw window the server sends once). Older data is fetched only
+// when the user asks for it (`/api/v1/history/range`), cached for this tab, and
+// invalidated by a reload. The chart is drawn in pixels — the browser scales it
+// instead, so text is not stretched — with axes and a drag-to-zoom selection.
+
+function histState() {
+  if (!HIST2) {
+    // Cached for the lifetime of the document; a reload starts clean.
+    HIST2 = { raw: [], rollups: [], inited: false, range: "48h", from: null, to: null, view: null, dragTo: null };
+  }
+  return HIST2;
+}
+let HIST2 = null;
+
+/// Merge samples/roll-ups into the tab cache (dedup by time).
+function histAdd(kind, arr) {
+  const h = histState();
+  const seen = new Map(h[kind].map((x) => [x.t, x]));
+  for (const x of arr || []) seen.set(x.t, x);
+  h[kind] = Array.from(seen.values()).sort((a, b) => a.t - b.t);
+}
 
 async function loadHistory() {
   const r = await call("/api/v1/history");
   if (!r.ok || !r.j) return;
-  HIST = r.j.samples || r.j || [];
+  const smp = r.j.samples || r.j || [];
+  const h = histState();
+  h.raw = [];
+  histAdd("raw", smp);
+  h.inited = true;
+  HIST = h.raw;
   renderHistory();
+}
+
+/// Load the daily roll-ups the first time older data is asked for; they are
+/// cheap (one line per finished day) and let a long range be shown when no raw
+/// samples exist for it any more.
+async function ensureRollups() {
+  const h = histState();
+  if (h.rollupsLoaded) return;
+  h.rollupsLoaded = true;
+  const r = await call("/api/v1/history/rollups");
+  if (r.ok && r.j) histAdd("rollups", r.j.rollups);
+}
+
+async function loadHistRange(fromDate, toDate) {
+  const msgEl = $("hist-range-msg");
+  const from = Math.floor(fromDate.getTime() / 1000);
+  const to = Math.floor(toDate.getTime() / 1000) + 86400 - 1;
+  if (!(from < to)) { msg("hist-range-msg", "pick a 'from' before 'to'", "warn"); return; }
+  if (msgEl) msgEl.textContent = "loading…";
+  await ensureRollups();
+  const r = await call("/api/v1/history/range?from=" + from + "&to=" + to);
+  const h = histState();
+  if (!r.ok) { msg("hist-range-msg", (r.j && r.j.error) || ("HTTP " + r.status), "warn"); return; }
+  histAdd("raw", r.j.samples);
+  histAdd("rollups", r.j.rollups);
+  h.range = "custom";
+  h.from = from;
+  h.to = to;
+  h.view = null;
+  const n = (r.j.samples || []).length;
+  if (msgEl) msgEl.textContent = n ? n + " samples in range" : "no 5-minute samples that old (raw window is limited) — showing the daily roll-up instead";
+  markHistButtons();
+  renderHistory();
+}
+
+function backTo48h() {
+  const h = histState();
+  h.range = "48h";
+  h.from = null;
+  h.to = null;
+  h.view = null;
+  if ($("hist-range-row")) $("hist-range-row").hidden = true;
+  markHistButtons();
+  renderHistory();
+}
+
+function markHistButtons() {
+  const h = histState();
+  if ($("hist-48h")) $("hist-48h").classList.toggle("on", h.range === "48h");
+  if ($("hist-range")) $("hist-range").classList.toggle("on", h.range === "custom");
+  const z = $("hist-zoomout");
+  if (z) z.hidden = !h.view;
+  const sel = $("hist-sel");
+  if (sel) {
+    if (h.view) {
+      sel.hidden = false;
+      sel.textContent = fmtTime(h.view[0]) + " – " + fmtTime(h.view[1]);
+    } else sel.hidden = true;
+  }
+}
+
+function fmtTime(t) {
+  const d = new Date(t * 1000);
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) + " " +
+    d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+}
+
+/// What the chart shows: raw samples inside the selected range, or the daily
+/// roll-up when the range predates the raw window.
+function histSeries() {
+  const h = histState();
+  let from, to;
+  if (h.range === "48h" || !h.from) {
+    const raw = h.raw;
+    const last = raw.length ? raw[raw.length - 1].t : Date.now() / 1000;
+    from = last - 48 * 3600;
+    to = last;
+  } else {
+    from = h.from;
+    to = h.to;
+  }
+  if (h.view) { from = h.view[0]; to = h.view[1]; }
+  const raw = h.raw.filter((s) => s.t >= from && s.t <= to);
+  const daily = h.rollups.filter((r) => r.t + 86400 >= from && r.t <= to);
+  return { from, to, raw, daily };
 }
 
 function renderHistory() {
   const svg = document.getElementById("histchart");
   if (!svg) return;
   const note = document.getElementById("hist_note");
-  const d = HIST.slice(-576);
-  if (!d.length) { svg.innerHTML = ""; if (note) note.textContent = "No samples yet."; return; }
-  const H = chartHeight(svg, 200), W = chartWidth(svg, 720), padL = 34, padB = 20, padT = 10;
+  const h = histState();
+  if (!h.inited) return;
+  const { from, to, raw, daily } = histSeries();
+  if (!raw.length && !daily.length) {
+    svg.innerHTML = "";
+    if (note) note.textContent = "No samples in this range.";
+    markHistButtons();
+    return;
+  }
+  const H = chartHeight(svg, 200), W = chartWidth(svg, 720);
+  const padL = 40, padR = 44, padB = 26, padT = 12;
   setViewBox(svg, W, H);
-  const n = d.length;
-  const x = (i) => padL + (i / Math.max(1, n - 1)) * (W - padL - 6);
-  const ySoc = (v) => padT + (1 - v / 100) * (H - padB - padT);
-  let pmax = 1;
-  d.forEach((s) => { pmax = Math.max(pmax, Math.abs(s.grid || 0), Math.abs(s.pv || 0), Math.abs(s.load || 0)); });
-  const yP = (v) => (H - padB) - (Math.max(0, v) / pmax) * (H - padB - padT) * 0.4;
-  const line = (key) => d.map((s, i) => x(i).toFixed(1) + "," + yP(s[key] || 0).toFixed(1)).join(" ");
+  const x0 = padL, x1 = W - padR, y0 = padT, y1 = H - padB;
+  const x = (t) => x0 + ((t - from) / Math.max(1, to - from)) * (x1 - x0);
+  const ySoc = (v) => y0 + (1 - Math.min(100, Math.max(0, v)) / 100) * (y1 - y0);
+  let pmax = 1000;
+  raw.forEach((s) => { pmax = Math.max(pmax, Math.abs(s.grid || 0), Math.abs(s.pv || 0), Math.abs(s.load || 0), Math.abs(s.bat || 0)); });
+  daily.forEach((r) => { pmax = Math.max(pmax, Math.abs(r.pv_kwh * 1000 / 24), Math.abs(r.bat_in_kwh * 1000 / 24)); });
+  // Power axis shares the plot's right-hand 40 % below the SOC band.
+  const yPow = (v) => y1 - (Math.max(0, v) / pmax) * (y1 - y0) * 0.4;
+  const line = (key) => raw.map((s) => x(s.t).toFixed(1) + "," + yPow(s[key] || 0).toFixed(1)).join(" ");
   let g = "";
-  g += '<polyline points="' + line("pv") + '" fill="none" stroke="var(--solar)" stroke-width="1.6"/>';
-  g += '<polyline points="' + line("grid") + '" fill="none" stroke="var(--grid)" stroke-width="1.4"/>';
-  g += '<polyline points="' + line("load") + '" fill="none" stroke="var(--load)" stroke-width="1.2" opacity=".8"/>';
-  g += '<polyline points="' + d.map((s, i) => x(i).toFixed(1) + "," + ySoc(s.soc || 0).toFixed(1)).join(" ") + '" fill="none" stroke="var(--battery)" stroke-width="2"/>';
-  [0, 50, 100].forEach((v) => {
-    g += '<text x="' + (W - 4) + '" y="' + ySoc(v).toFixed(1) + '" fill="var(--battery)" font-size="9" text-anchor="end">' + v + "%</text>";
+  // Grid lines + axis labels: SOC on the left, time on the bottom.
+  [0, 25, 50, 75, 100].forEach((v) => {
+    const y = ySoc(v).toFixed(1);
+    g += '<line x1="' + x0 + '" y1="' + y + '" x2="' + x1 + '" y2="' + y + '" stroke="var(--line,#333)" stroke-width="0.5" opacity=".45"/>';
+    g += '<text x="' + (x0 - 4) + '" y="' + (Number(y) + 3) + '" fill="var(--battery)" font-size="9" text-anchor="end">' + v + "%</text>";
   });
+  [0.5, 1].forEach((f) => {
+    const y = yPow(pmax * f).toFixed(1);
+    g += '<text x="' + (x1 + 4) + '" y="' + (Number(y) + 3) + '" fill="var(--mut,#888)" font-size="9" text-anchor="start">' + (pmax * f / 1000).toFixed(1) + " kW</text>";
+  });
+  const spanH = (to - from) / 3600;
+  const ticks = spanH <= 3 ? 6 : spanH <= 24 ? 8 : spanH <= 48 * 2 ? 12 : 14;
+  for (let i = 0; i <= ticks; i++) {
+    const t = from + ((to - from) * i) / ticks;
+    const xx = x(t).toFixed(1);
+    const d = new Date(t * 1000);
+    const label = t - from > 86400 * 1.5
+      ? d.toLocaleDateString(undefined, { month: "short", day: "numeric" })
+      : d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+    g += '<line x1="' + xx + '" y1="' + y0 + '" x2="' + xx + '" y2="' + y1 + '" stroke="var(--line,#333)" stroke-width="0.5" opacity=".25"/>';
+    g += '<text x="' + xx + '" y="' + (H - 6) + '" fill="var(--mut,#888)" font-size="9" text-anchor="middle">' + esc(label) + "</text>";
+  }
+  if (raw.length) {
+    g += '<polyline points="' + line("pv") + '" fill="none" stroke="var(--solar)" stroke-width="1.6"/>';
+    g += '<polyline points="' + line("grid") + '" fill="none" stroke="var(--grid)" stroke-width="1.4"/>';
+    g += '<polyline points="' + line("load") + '" fill="none" stroke="var(--load)" stroke-width="1.2" opacity=".8"/>';
+    g += '<polyline points="' + raw.map((s) => x(s.t).toFixed(1) + "," + ySoc(s.soc || 0).toFixed(1)).join(" ") + '" fill="none" stroke="var(--battery)" stroke-width="2"/>';
+  } else if (daily.length) {
+    // Day resolution: a point per day (mid-day), labelled as an average.
+    const mid = (r) => r.t + 43200;
+    const socPts = daily.map((r) => x(mid(r)).toFixed(1) + "," + ySoc(r.soc_mean).toFixed(1)).join(" ");
+    const pvPts = daily.map((r) => x(mid(r)).toFixed(1) + "," + yPow(r.pv_kwh * 1000 / 24).toFixed(1)).join(" ");
+    const batPts = daily.map((r) => x(mid(r)).toFixed(1) + "," + yPow((r.bat_in_kwh - r.bat_out_kwh) * 1000 / 24).toFixed(1)).join(" ");
+    g += '<polyline points="' + pvPts + '" fill="none" stroke="var(--solar)" stroke-width="1.6"/>';
+    g += '<polyline points="' + batPts + '" fill="none" stroke="var(--grid)" stroke-width="1.4"/>';
+    g += '<polyline points="' + socPts + '" fill="none" stroke="var(--battery)" stroke-width="2"/>';
+    daily.forEach((r) => {
+      if ((to - from) / daily.length > 86400 * 0.6) {
+        g += '<text x="' + x(mid(r)).toFixed(1) + '" y="' + (ySoc(r.soc_max) - 4).toFixed(1) + '" fill="var(--battery)" font-size="8" text-anchor="middle">' + r.soc_mean.toFixed(0) + "%</text>";
+      }
+    });
+  }
+  if (h.dragTo) {
+    const a = x(Math.min(from, to)), b = x(h.dragTo);
+    const xa = Math.min(x(from), b);
+    g += '<rect x="' + xa.toFixed(1) + '" y="' + y0 + '" width="' + Math.abs(b - xa).toFixed(1) + '" height="' + (y1 - y0) + '" fill="var(--battery)" opacity=".12"/>';
+    void a;
+  }
   svg.innerHTML = g;
-  const last = d[d.length - 1];
-  if (note) note.textContent = "SOC " + (last.soc || 0).toFixed(0) + "% · grid now " + fmtkW(last.grid) + ", PV " + fmtkW(last.pv) + ", load " + fmtkW(last.load);
+  if (note) {
+    const last = raw.length ? raw[raw.length - 1] : null;
+    note.textContent = (raw.length ? "" : "Daily averages (roll-up, 5-minute samples no longer stored for this range) · ")
+      + (last ? "SOC " + (last.soc || 0).toFixed(0) + "% · grid " + fmtkW(last.grid) + ", PV " + fmtkW(last.pv) + ", load " + fmtkW(last.load) : daily.length + " days");
+  }
+  markHistButtons();
+}
+
+/// Drag on the chart selects a period (zoom in); a click without drag or a
+/// double-click returns to the full range.
+function histTimeAt(evt, svg) {
+  const r = svg.getBoundingClientRect();
+  const vb = svg.viewBox.baseVal;
+  const padL = 40, padR = 44;
+  const xView = ((evt.clientX - r.left) / r.width) * vb.width;
+  const x0 = padL, x1 = vb.width - padR;
+  const f = Math.min(1, Math.max(0, (xView - x0) / Math.max(1, x1 - x0)));
+  const { from, to } = histSeries();
+  return Math.round(from + f * (to - from));
+}
+
+function wireHistoryChart() {
+  const svg = document.getElementById("histchart");
+  if (!svg || svg.dataset.wired) return;
+  svg.dataset.wired = "1";
+  let downX = null;
+  const startX = (e) => { downX = e.clientX; };
+  svg.addEventListener("pointerdown", (e) => {
+    startX(e);
+    histState().dragTo = null;
+    svg.setPointerCapture(e.pointerId);
+  });
+  svg.addEventListener("pointermove", (e) => {
+    if (downX === null) return;
+    if (Math.abs(e.clientX - downX) > 6) {
+      histState().dragTo = histTimeAt(e, svg);
+      renderHistory();
+    }
+  });
+  svg.addEventListener("pointerup", (e) => {
+    const h = histState();
+    if (downX !== null && h.dragTo) {
+      const a = histTimeAt({ clientX: downX }, svg);
+      const b = h.dragTo;
+      h.dragTo = null;
+      if (Math.abs(b - a) > 300) {
+        h.view = [Math.min(a, b), Math.max(a, b)];
+      }
+    }
+    downX = null;
+    renderHistory();
+  });
+  svg.addEventListener("dblclick", () => {
+    const h = histState();
+    h.view = null;
+    renderHistory();
+  });
+
+  const open = () => {
+    const row = $("hist-range-row");
+    if (row) row.hidden = false;
+    const h = histState();
+    const last = h.raw.length ? new Date(h.raw[0].t * 1000) : new Date(Date.now() - 7 * 86400000);
+    const firstSeg = h.raw.length ? new Date(h.raw[0].t * 1000) : new Date(Date.now() - 8 * 86400000);
+    if ($("hist-from") && !$("hist-from").value) $("hist-from").value = isoDate(firstSeg);
+    if ($("hist-to") && !$("hist-to").value) $("hist-to").value = isoDate(new Date(last.getTime() + 86400000));
+  };
+  if ($("hist-range")) $("hist-range").addEventListener("click", open);
+  if ($("hist-48h")) $("hist-48h").addEventListener("click", backTo48h);
+  if ($("hist-zoomout")) $("hist-zoomout").addEventListener("click", () => { histState().view = null; renderHistory(); });
+  if ($("hist-load")) $("hist-load").addEventListener("click", () => {
+    const f = $("hist-from").value, t = $("hist-to").value;
+    if (!f || !t) { msg("hist-range-msg", "pick both dates", "warn"); return; }
+    loadHistRange(new Date(f + "T00:00:00"), new Date(t + "T00:00:00"));
+  });
+}
+
+function isoDate(d) {
+  const p = (n) => String(n).padStart(2, "0");
+  return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
 }
 
 // ---------------------------------------------------------------- scheduler / settings (bridge)

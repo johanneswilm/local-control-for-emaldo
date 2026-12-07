@@ -209,8 +209,22 @@ impl WebServer {
             return;
         }
 
+        // Route on the path without its query string; keep the query for the
+        // handlers that take parameters (history ranges).
+        let (route, query) = match path.split_once('?') {
+            Some((p, q)) => (p.to_string(), q.to_string()),
+            None => (path.clone(), String::new()),
+        };
+        let query_of = |k: &str| -> Option<String> {
+            query
+                .split('&')
+                .filter_map(|kv| kv.split_once('='))
+                .find(|(kk, _)| *kk == k)
+                .map(|(_, v)| v.replace("%3A", ":").replace("%2B", "+"))
+        };
+
         let stream = reader.get_mut();
-        match (method.as_str(), path.as_str()) {
+        match (method.as_str(), route.as_str()) {
             ("GET", "/") | ("GET", "/index.html") => {
                 let _ = respond(stream, 200, "text/html; charset=utf-8", INDEX_HTML);
             }
@@ -362,6 +376,40 @@ impl WebServer {
                     return;
                 }
                 let _ = respond_json(stream, 200, &self.telem.events());
+            }
+            ("GET", p) if p.starts_with("/api/v1/history/range") => {
+                // Older data on demand: `?from=<unix>&to=<unix>` returns the
+                // raw samples in that span (bounded by the raw window) and the
+                // daily roll-ups that fall in it, so the chart can show ranges
+                // without the browser pulling the whole history up front.
+                if !self.check_auth(stream, &headers) {
+                    return;
+                }
+                let from: i64 = query_of("from").and_then(|v| v.parse().ok()).unwrap_or(0);
+                let to: i64 = query_of("to").and_then(|v| v.parse().ok()).unwrap_or(i64::MAX);
+                let h = self.cfg.get().history;
+                let raw_days = if h.raw_days == 0 { crate::history::DEFAULT_RAW_DAYS } else { h.raw_days };
+                let dir = self.history_dir();
+                let samples: Vec<_> = crate::history::load_window(&dir, raw_days)
+                    .into_iter()
+                    .filter(|s| s.t >= from && s.t <= to)
+                    .collect();
+                let rollups: Vec<_> = crate::history::load_rollups(&dir)
+                    .into_iter()
+                    .filter(|r| r.t >= from && r.t <= to)
+                    .collect();
+                let _ = respond_json(
+                    stream,
+                    200,
+                    &serde_json::json!({ "from": from, "to": to, "samples": samples, "rollups": rollups }),
+                );
+            }
+            ("GET", "/api/v1/history/rollups") => {
+                if !self.check_auth(stream, &headers) {
+                    return;
+                }
+                let rollups = crate::history::load_rollups(&self.history_dir());
+                let _ = respond_json(stream, 200, &serde_json::json!({ "rollups": rollups }));
             }
             ("GET", "/api/v1/history") => {
                 if !self.check_auth(stream, &headers) {

@@ -280,9 +280,24 @@ body:not(.adv) [data-adv] { display:none !important; }
     </div>
     <svg id="histchart" class="chart" viewBox="0 0 720 200" preserveAspectRatio="none" onclick="fsChart(this)"></svg>
     <div class="muted small" id="hist_note">Building history…</div>
-    <p class="muted small">Raw samples are kept for the window set in Settings → History
-      (default 30 days, 5-minute resolution); older days are rolled up into one
-      line per day and kept indefinitely. Everything is local — nothing is uploaded.</p>
+    <div class="row" style="margin-top:8px">
+      <button id="hist-48h" class="ghost on">Last 48 hours</button>
+      <button id="hist-range" class="ghost">Load older data…</button>
+      <button id="hist-zoomout" class="ghost" hidden>Fit selection</button>
+      <span class="muted small" id="hist-sel" hidden></span>
+    </div>
+    <div class="row" id="hist-range-row" hidden>
+      <div><label>From</label><input id="hist-from" type="date"></div>
+      <div><label>To</label><input id="hist-to" type="date"></div>
+      <button id="hist-load" class="ghost">Load</button>
+      <span class="muted small" id="hist-range-msg"></span>
+    </div>
+    <p class="muted small">Drag on the chart to zoom into a period; double-click (or
+      “Fit selection”) to go back. Raw samples are kept for the window set in
+      Settings → History (default 30 days, 5-minute resolution); older days are
+      rolled up into one line per day. Older data is only loaded from the unit
+      when you ask for it, and is kept in this browser tab until the next reload.
+      Everything is local — nothing is uploaded.</p>
     <a id="hist-export" class="ghost" href="/api/v1/history/export" download="emaldo-history.jsonl">Download full history (JSONL)</a>
   </div>
 </section>
