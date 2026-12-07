@@ -450,6 +450,15 @@ fn migrate_legacy(dir: &Path, today: i64) {
     let _ = today;
 }
 
+/// The daily roll-up lines, oldest first.
+pub fn load_rollups(dir: &Path) -> Vec<DailyRollup> {
+    let mut v: Vec<DailyRollup> = std::fs::read_to_string(rollup_path(dir))
+        .map(|t| t.lines().filter_map(|l| serde_json::from_str(l).ok()).collect())
+        .unwrap_or_default();
+    v.sort_by_key(|r| r.t);
+    v
+}
+
 /// Export every raw sample plus the roll-up as one JSONL download body,
 /// oldest first: raw `Sample` lines first, then `DailyRollup` lines (they
 /// carry `n` and `soc_mean`, which a raw `Sample` never does).
