@@ -1033,7 +1033,7 @@ function renderHistory() {
       // Days, at local midnight; a leading/trailing day label is clamped so it
       // stays inside the plot.
       const dayMs = 86400000;
-      const st = stepFor([1, 2, 3, 7, 14, 28], spanS / 86400).max(1);
+      const st = Math.max(1, stepFor([1, 2, 3, 7, 14, 28], spanS / 86400));
       // First local midnight at/after `from`, then every `st` days (stepping
       // with the calendar avoids DST drift).
       let d = new Date(from * 1000);
@@ -1050,7 +1050,7 @@ function renderHistory() {
       // Months.
       let d = new Date(from * 1000);
       d = new Date(d.getFullYear(), d.getMonth() + 1, 1);
-      const st = stepFor([1, 2, 3, 6, 12], spanS / (30.4 * 86400)).max(1);
+      const st = Math.max(1, stepFor([1, 2, 3, 6, 12], spanS / (30.4 * 86400)));
       while (d.getTime() / 1000 <= to) {
         const near = x(d.getTime() / 1000) < x0 + 40 ? "start" : x(d.getTime() / 1000) > x1 - 40 ? "end" : "middle";
         put(d.getTime() / 1000, d.toLocaleDateString(undefined, { month: "short", year: "2-digit" }), near);
@@ -1106,22 +1106,13 @@ function histTimeAt(evt, svg) {
   return Math.round(from + f * (to - from));
 }
 
-/// Start of the raw window the server keeps (`history.raw_days`), so the date
-/// fields open on the oldest data that can actually be shown.
-function oldestWantedDate() {
-  const days = (CFG && CFG.history && CFG.history.raw_days) || 30;
-  const d = new Date();
-  d.setDate(d.getDate() - (days - 1));
-  return d;
-}
-
 /// Fill only an empty field: typing in one may leave the other blank ("from
 /// the beginning" / "up to now"), so a pre-filled date must never reappear
 /// after the user cleared it.
 function defaultHistDates() {
   const fromEl = $("hist-from"), toEl = $("hist-to");
   if (!fromEl || !toEl) return;
-  if (!fromEl.value) fromEl.value = isoDate(oldestWantedDate());
+  if (!fromEl.value) fromEl.value = isoDate(new Date());
   if (!toEl.value) toEl.value = isoDate(new Date());
 }
 
