@@ -2,6 +2,16 @@
 
 Dated entries, newest first.
 
+## Unreleased
+
+- **History chart:** 48 hours by default; *Load older data…* reveals date
+  inputs and fetches only that span (`GET /api/v1/history/range`), cached in the
+  tab until reload. Ranges older than the raw window are drawn from the daily
+  roll-up. The chart now has SOC/time axes with power labels and drag-to-zoom
+  (double-click or *Fit selection* returns). The server routes on the path
+  without its query string (ranged requests previously 404'd); a test pins the
+  ISO-8601 parser for date inputs.
+
 ## v0.13.0 — 2026-12-07
 
 Long-term, local-only history: day segments, a daily roll-up kept forever, a
