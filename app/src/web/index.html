@@ -502,6 +502,7 @@ body:not(.adv) [data-adv] { display:none !important; }
     <div class="row">
       <div><label>Planner</label><select id="cfg_planner"><option value="greedy">Greedy (default)</option><option value="dp">DP (cost-optimal)</option></select></div>
       <div><label>Wear cost (EUR/kWh)</label><input id="cfg_wear" type="number" step="0.001"></div>
+      <div><label>Load margin (%)</label><input id="cfg_load_margin" type="number" step="1" min="0" title="Plan for this much more house load than forecast"></div>
       <div><label><input id="cfg_ev_no_discharge" type="checkbox"> Don't discharge into the car</label></div>
       <div><label><input id="cfg_sell_from_battery" type="checkbox"> Allow battery→grid sale</label></div>
     </div>
