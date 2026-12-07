@@ -229,7 +229,7 @@ async function startApp() {
   await loadStatus();
   startStream();
   wireHistoryChart();
-  loadHistory();
+  loadHistory().then(defaultHistDates);
   loadEvents();
 }
 
@@ -873,10 +873,14 @@ async function ensureRollups() {
   if (r.ok && r.j) histAdd("rollups", r.j.rollups);
 }
 
-async function loadHistRange(fromDate, toDate) {
+async function loadHistRange(fromStr, toStr) {
   const msgEl = $("hist-range-msg");
-  const from = Math.floor(fromDate.getTime() / 1000);
-  const to = Math.floor(toDate.getTime() / 1000) + 86400 - 1;
+  // Dates are calendar days in the user's local timezone; an empty side means
+  // "all the way to the edge of what is stored".
+  const dayStart = (d) => new Date(d + "T00:00:00").getTime();
+  const dayEnd = (d) => new Date(d + "T00:00:00").getTime() + 86400000 - 1000;
+  const from = fromStr ? Math.floor(dayStart(fromStr) / 1000) : 0;
+  const to = toStr ? Math.floor(dayEnd(toStr) / 1000) : Math.floor(Date.now() / 1000);
   if (!(from < to)) { msg("hist-range-msg", "pick a 'from' before 'to'", "warn"); return; }
   if (msgEl) msgEl.textContent = "loading…";
   await ensureRollups();
@@ -901,7 +905,9 @@ function backTo48h() {
   h.from = null;
   h.to = null;
   h.view = null;
-  if ($("hist-range-row")) $("hist-range-row").hidden = true;
+  if ($("hist-from")) $("hist-from").value = "";
+  if ($("hist-to")) $("hist-to").value = "";
+  if ($("hist-range-msg")) $("hist-range-msg").textContent = "";
   markHistButtons();
   renderHistory();
 }
@@ -909,7 +915,7 @@ function backTo48h() {
 function markHistButtons() {
   const h = histState();
   if ($("hist-48h")) $("hist-48h").classList.toggle("on", h.range === "48h");
-  if ($("hist-range")) $("hist-range").classList.toggle("on", h.range === "custom");
+  if ($("hist-load")) $("hist-load").classList.toggle("on", h.range === "custom");
   const z = $("hist-zoomout");
   if (z) z.hidden = !h.view;
   const sel = $("hist-sel");
@@ -983,18 +989,66 @@ function renderHistory() {
     const y = yPow(pmax * f).toFixed(1);
     g += '<text x="' + (x1 + 4) + '" y="' + (Number(y) + 3) + '" fill="var(--mut,#888)" font-size="9" text-anchor="start">' + (pmax * f / 1000).toFixed(1) + " kW</text>";
   });
-  const spanH = (to - from) / 3600;
-  const ticks = spanH <= 3 ? 6 : spanH <= 24 ? 8 : spanH <= 48 * 2 ? 12 : 14;
-  for (let i = 0; i <= ticks; i++) {
-    const t = from + ((to - from) * i) / ticks;
-    const xx = x(t).toFixed(1);
-    const d = new Date(t * 1000);
-    const label = t - from > 86400 * 1.5
-      ? d.toLocaleDateString(undefined, { month: "short", day: "numeric" })
-      : d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-    g += '<line x1="' + xx + '" y1="' + y0 + '" x2="' + xx + '" y2="' + y1 + '" stroke="var(--line,#333)" stroke-width="0.5" opacity=".25"/>';
-    g += '<text x="' + xx + '" y="' + (H - 6) + '" fill="var(--mut,#888)" font-size="9" text-anchor="middle">' + esc(label) + "</text>";
-  }
+  // One tick type per zoom level, on round boundaries: at most ~13 labels
+  // (about 8 px wide each), so the axis never turns into a wall of text and
+  // hours and dates are never mixed.
+  (function timeAxis() {
+    const plotPx = x1 - x0;
+    const spanS = to - from;
+    const maxTicks = Math.max(2, Math.floor(plotPx / 72));
+    const fmtD = (d) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    const fmtH = (d) => d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+    // Aim for a comfortable density: up to ~2/3 of the hard cap, so a 7-day
+    // range gets 7 day labels, not one every four weeks.
+    const want = Math.max(2, maxTicks);
+    // stepFor works in "units" (1 = one hour / day / month); `spanU` is the
+    // span measured in those units.
+    const stepFor = (steps, spanU) => steps.find((st) => Math.floor(spanU / st) <= want) || steps[steps.length - 1];
+    const put = (t, label, anchor) => {
+      const xx = x(t).toFixed(1);
+      g += '<line x1="' + xx + '" y1="' + y0 + '" x2="' + xx + '" y2="' + y1 + '" stroke="var(--line,#333)" stroke-width="0.5" opacity=".25"/>';
+      g += '<text x="' + xx + '" y="' + (H - 6) + '" fill="var(--mut,#888)" font-size="9" text-anchor="' + (anchor || "middle") + '">' + esc(label) + "</text>";
+    };
+    if (spanS <= 36 * 3600) {
+      // Hours (with minutes only when called for), snapped to the clock.
+      const hours = spanS / 3600;
+      const stH = stepFor([0.5, 1, 2, 3, 6, 12], hours) * 3600;
+      const st = Math.max(60, stH);
+      const first = Math.ceil(from / st) * st;
+      for (let t = first; t <= to; t += st) {
+        const d = new Date(t * 1000);
+        const label = st >= 3600 && d.getMinutes() === 0 ? fmtH(d) : st >= 3600 ? String(d.getHours()).padStart(2, "0") + ":00" : fmtH(d);
+        put(t, label);
+      }
+    } else if (spanS <= 60 * 86400) {
+      // Days, at local midnight; a leading/trailing day label is clamped so it
+      // stays inside the plot.
+      const dayMs = 86400000;
+      const st = stepFor([1, 2, 3, 7, 14, 28], spanS / 86400).max(1);
+      // First local midnight at/after `from`, then every `st` days (stepping
+      // with the calendar avoids DST drift).
+      let d = new Date(from * 1000);
+      d = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+      if (d.getTime() / 1000 < from) d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
+      while (d.getTime() / 1000 <= to) {
+        const t = d.getTime() / 1000;
+        const near = x(t) < x0 + 24 ? "start" : x(t) > x1 - 24 ? "end" : "middle";
+        put(t, fmtD(d), near);
+        d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + st);
+      }
+      void dayMs;
+    } else {
+      // Months.
+      let d = new Date(from * 1000);
+      d = new Date(d.getFullYear(), d.getMonth() + 1, 1);
+      const st = stepFor([1, 2, 3, 6, 12], spanS / (30.4 * 86400)).max(1);
+      while (d.getTime() / 1000 <= to) {
+        const near = x(d.getTime() / 1000) < x0 + 40 ? "start" : x(d.getTime() / 1000) > x1 - 40 ? "end" : "middle";
+        put(d.getTime() / 1000, d.toLocaleDateString(undefined, { month: "short", year: "2-digit" }), near);
+        d = new Date(d.getFullYear(), d.getMonth() + st, 1);
+      }
+    }
+  })();
   if (raw.length) {
     g += '<polyline points="' + line("pv") + '" fill="none" stroke="var(--solar)" stroke-width="1.6"/>';
     g += '<polyline points="' + line("grid") + '" fill="none" stroke="var(--grid)" stroke-width="1.4"/>';
@@ -1043,6 +1097,18 @@ function histTimeAt(evt, svg) {
   return Math.round(from + f * (to - from));
 }
 
+/// Point the date inputs at the oldest data this tab holds, once (a default
+/// like "whole window ending yesterday" so "Show range" works with one click).
+function defaultHistDates() {
+  const h = histState();
+  const dates = [...h.raw.map((s) => s.t * 1000), ...h.rollups.map((r) => r.t * 1000)];
+  const oldest = dates.length ? Math.min(...dates) : Date.now() - 7 * 86400000;
+  const fromEl = $("hist-from"), toEl = $("hist-to");
+  if (!fromEl || !toEl) return;
+  if (!fromEl.value) fromEl.value = isoDate(new Date(oldest));
+  if (!toEl.value) toEl.value = isoDate(new Date());
+}
+
 function wireHistoryChart() {
   const svg = document.getElementById("histchart");
   if (!svg || svg.dataset.wired) return;
@@ -1080,22 +1146,13 @@ function wireHistoryChart() {
     renderHistory();
   });
 
-  const open = () => {
-    const row = $("hist-range-row");
-    if (row) row.hidden = false;
-    const h = histState();
-    const last = h.raw.length ? new Date(h.raw[0].t * 1000) : new Date(Date.now() - 7 * 86400000);
-    const firstSeg = h.raw.length ? new Date(h.raw[0].t * 1000) : new Date(Date.now() - 8 * 86400000);
-    if ($("hist-from") && !$("hist-from").value) $("hist-from").value = isoDate(firstSeg);
-    if ($("hist-to") && !$("hist-to").value) $("hist-to").value = isoDate(new Date(last.getTime() + 86400000));
-  };
-  if ($("hist-range")) $("hist-range").addEventListener("click", open);
   if ($("hist-48h")) $("hist-48h").addEventListener("click", backTo48h);
   if ($("hist-zoomout")) $("hist-zoomout").addEventListener("click", () => { histState().view = null; renderHistory(); });
+  defaultHistDates();
   if ($("hist-load")) $("hist-load").addEventListener("click", () => {
     const f = $("hist-from").value, t = $("hist-to").value;
-    if (!f || !t) { msg("hist-range-msg", "pick both dates", "warn"); return; }
-    loadHistRange(new Date(f + "T00:00:00"), new Date(t + "T00:00:00"));
+    if (!f && !t) { msg("hist-range-msg", "pick a date", "warn"); return; }
+    loadHistRange(f, t);
   });
 }
 
