@@ -71,6 +71,20 @@ history lives in `CHANGES.md`.
     `uart_init_buffer`/`imx_uart_set_clk line=1 baud=115200` on write). So raw
     Din/Bmtp writes are possible, but the **MCU is not replying** to our frames
     (`temperature=-999`), which is why our `--ev-probe`/`--mcu-send` time out.
+  - **Din request format decoded:** `Din_data_packing` = `[4-byte
+    Din_head_flag][len_hi][len_lo][cmd][datalen][data..][xor over 1..n]`.
+    `mcu_write` forwards raw bytes via `uart_send` (not Din-wrapped);
+    `mcu_open` arms a **workqueue** that sends the `Din_get_*` requests
+    (`Din_get_status`/`Din_get_temperature`/… → `Din_data_packing` →
+    `uart_send`). So opening `/dev/mcu1` starts the driver's own Din poll.
+  - **Live with `lce` holding the fd:** the driver's IRQ path is active —
+    `irq_work() c=10 restart`, `batt_per = 0, charge=1, dc_input=1,
+    pwr_status=1, con_power_status=1`, UART RX masks 188/189/190/199 — so the
+    MCU **is** sending something the low-level IRQ parser consumes. But the
+    **Din layer parses nothing** (`Din_data_analysis` count 0,
+    `do not find header` 1) and `temperature` stays `-999`. So the MCU's
+    replies don't satisfy the driver's Din framing — a firmware-level
+    MCU<->driver mismatch on this unit, outside our app.
   - **Open question / next:** get a Din *reply* from the MCU. Either our
     frame format/checksum differs from what the MCU expects, or the MCU only
     answers a specific first request. The emulator's `fake_mcu.py` shows the
