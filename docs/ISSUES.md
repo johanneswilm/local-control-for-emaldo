@@ -34,6 +34,22 @@ history lives in `CHANGES.md`.
   at byte 0x36 are still unvalidated. See the checklist in `REGISTERS.md`.
   None of them feed live control; battery/grid truth is CAN + b-sensor.
 
+- **KEY MISSING STEP found in Joel's fork (2026-12-08): the EV-gun board is
+  powered by the inverter AC OUTPUT, which is enabled with Modbus FC16
+  `0x0FD3 = 1` (ToggleAlternatingCurrent) to every inverter over RS485 — NOT
+  by the MCU sysfs `inverter_*`.** Their `bus.enable_ac_output_all()` writes
+  `0x0FD3=1` on startup and whenever the gun is silent, then the gun answers
+  on USB4. Our sysfs `inverter_*` only tells the MCU to run the inverter; the
+  AC output stage is a separate register we never set — which is why the gun
+  never gets power (`temperature=-999`, USB4 timeout) even with inverters
+  "1 1 1" and the LEDs on. We already have `AC_ON_OFF=0x0FD3`,
+  `modbus::write_multiple_registers`, `bus.retry_stale_port`, `is_connected`,
+  and `control` treats it as a writable switch — so the fix is to call it.
+  Caveat: it needs the **inverter RS485 bus connected**; on our unit the
+  control path logged `bus not connected`, so that must be up too. Their EV
+  driver also uses a **plain UART (TIOCSRS485 cleared) + vendor CRC order**,
+  and has a full IEC-61851 regulator / fuse logic worth reviewing.
+
 ## 3. Sidecar Bmtp layer silent (Din layer alive)
 - **The vendor EV control is ONLY these sysfs echoes (extracted verbatim, in
   file order, 2026-12-08):**
