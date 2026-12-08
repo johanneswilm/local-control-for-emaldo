@@ -291,6 +291,7 @@ struct Ctx {
     cfg: Arc<ConfigStore>,
     telem: Arc<TelemStore>,
     state_dir: PathBuf,
+    bus: Option<Arc<crate::bus::Bus>>,
 }
 
 struct View {
@@ -454,6 +455,25 @@ impl Ctx {
         // EV LEDs (light mode): both on, as the vendor's `echo 1` does.
         for n in ["ev_green", "ev_red"] {
             let _ = std::fs::write(base.join(n), b"1");
+        }
+        // Power the EV-gun board: enable the inverter AC output with Modbus
+        // FC16 0x0FD3 = 1 (ToggleAlternatingCurrent) on every inverter (Joel's
+        // fork `enable_ac_output_all`). Without this the gun board has no AC
+        // and never answers serial, even with the inverters "on" in sysfs.
+        if let Some(bus) = &self.bus {
+            if bus.is_connected() {
+                let timeout =
+                    std::time::Duration::from_millis(self.cfg.get().control.inverter_timeout_ms.max(400));
+                let (ok, _errs) =
+                    bus.enable_ac_output_all(hw.inverter_slave_id, timeout);
+                if ok > 0 {
+                    self.telem.add_event(
+                        "info",
+                        "evgun",
+                        format!("enabled inverter AC output (0x0FD3=1) on {ok} inverter(s)"),
+                    );
+                }
+            }
         }
     }
 }
@@ -903,6 +923,7 @@ pub fn start(
     cfg: Arc<ConfigStore>,
     telem: Arc<TelemStore>,
     state_dir: PathBuf,
+    bus: Option<Arc<crate::bus::Bus>>,
     rx: Receiver<EvCmd>,
 ) {
     std::thread::Builder::new()
@@ -912,6 +933,7 @@ pub fn start(
                 cfg,
                 telem,
                 state_dir,
+                bus,
             };
             let mut session: Option<Session> = None;
             let mut error_streak = 0u32;

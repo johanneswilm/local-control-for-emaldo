@@ -327,6 +327,7 @@ fn main() {
     let mut ev_set_current: Option<u8> = None;
     let mut ev_start = false;
     let mut ev_stop = false;
+    let mut ev_ac_enable = false;
     let args: Vec<String> = std::env::args().collect();
     // `lce driver …` is equivalent to the bare driver invocation.
     let mut i = if args.get(1).map(String::as_str) == Some("driver") { 2 } else { 1 };
@@ -462,6 +463,7 @@ fn main() {
             }
             "--ev-start" => ev_start = true,
             "--ev-stop" => ev_stop = true,
+            "--ev-ac-enable" => ev_ac_enable = true,
             "--version" => {
                 println!("local-control-for-emaldo {VERSION}");
                 return;
@@ -1033,6 +1035,39 @@ fn main() {
         }
     }
 
+    if ev_ac_enable {
+        // Enable the inverter AC output (Modbus FC16 0x0FD3 = 1,
+        // ToggleAlternatingCurrent) on every inverter, which powers the EV-gun
+        // board (Joel's fork: enable_ac_output_all). Read-only/respected writes.
+        let cfg = store.get();
+        if read_only || !cfg.control.writes_enabled {
+            eprintln!("ev-ac-enable: WOULD-WRITE (read-only), nothing sent");
+            return;
+        }
+        let timeout = std::time::Duration::from_millis(cfg.control.inverter_timeout_ms.max(400));
+        let mut ok = 0;
+        for port in &cfg.hardware.inverter_ports {
+            match serial::SerialPort::open(port, cfg.hardware.serial_baud) {
+                Ok(mut p) => match modbus::write_multiple_registers(
+                    &mut p,
+                    cfg.hardware.inverter_slave_id,
+                    crate::regs::hs_control::AC_ON_OFF,
+                    &[1u16],
+                    timeout,
+                ) {
+                    Ok(()) => {
+                        ok += 1;
+                        println!("0x0FD3=1 ok on {port}");
+                    }
+                    Err(e) => eprintln!("0x0FD3=1 failed on {port}: {e:?}"),
+                },
+                Err(e) => eprintln!("open {port}: {e}"),
+            }
+        }
+        println!("ev-ac-enable: {ok}/{} inverters", cfg.hardware.inverter_ports.len());
+        return;
+    }
+
     if ev_probe || ev_set_current.is_some() || ev_start || ev_stop {
         let state_dir = std::path::PathBuf::from(store.get().paths.state_dir.clone());
         let cfg = store.get();
@@ -1510,7 +1545,7 @@ fn main() {
             cfg0.hardware.ev_poll_interval_secs,
             cfg0.hardware.ev_charge_mode
         );
-        ev_ctrl::start(store.clone(), telem.clone(), state_dir.clone(), ev_rx);
+        ev_ctrl::start(store.clone(), telem.clone(), state_dir.clone(), Some(bus.clone()), ev_rx);
     }
     if cfg0.solar.enabled {
         eprintln!(

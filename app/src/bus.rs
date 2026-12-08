@@ -51,6 +51,35 @@ impl Bus {
         self.ports.lock().unwrap().iter().any(|p| p.is_some())
     }
 
+    /// Write FC16 `0x0FD3 = 1` (`ToggleAlternatingCurrent`) to every attached
+    /// inverter so the built-in EV-gun board receives AC power. This is the AC
+    /// *output* stage — distinct from the MCU sysfs `inverter_*` run switches —
+    /// and is what actually powers the gun (ported from Joel Agrell's fork,
+    /// `enable_ac_output_all`). Returns `(ok_count, per_port_errors)`.
+    #[allow(dead_code)]
+    pub fn enable_ac_output_all(
+        &self,
+        slave: u8,
+        timeout: std::time::Duration,
+    ) -> (usize, Vec<(usize, String)>) {
+        const REG_TOGGLE_AC: u16 = crate::regs::hs_control::AC_ON_OFF;
+        let mut guard = self.ports.lock().unwrap();
+        let mut ok = 0usize;
+        let mut errs = Vec::new();
+        for (i, slot) in guard.iter_mut().enumerate() {
+            let Some(port) = slot.as_mut() else {
+                continue;
+            };
+            match retry_stale_port(port, |p| {
+                modbus::write_multiple_registers(p, slave, REG_TOGGLE_AC, &[1u16], timeout)
+            }) {
+                Ok(()) => ok += 1,
+                Err(e) => errs.push((i, format!("{e:?}"))),
+            }
+        }
+        (ok, errs)
+    }
+
     /// Number of attached ports.
     /// Indices of the attached ports (primary first), so callers can walk
     /// them one at a time.
