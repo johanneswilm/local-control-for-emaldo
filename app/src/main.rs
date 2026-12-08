@@ -302,6 +302,7 @@ fn main() {
     let mut mcu_port: Option<String> = None;
     let mut mcu_timeout_ms: Option<u64> = None;
     let mut no_mcu_registers = false;
+    let mut mcu_send: Option<(u16, Vec<u8>)> = None;
     let mut can_probe = false;
     let mut mcu_raw_dump: Option<u64> = None;
     let mut can_iface: Option<String> = None;
@@ -340,6 +341,25 @@ fn main() {
             // The driver writes by default; this makes a run observe only.
             "--read-only" => read_only = true,
             "--mcu-probe" => mcu_probe = true,
+            "--mcu-send" => {
+                // --mcu-send HEXCMD[:HEXDATA]  e.g. --mcu-send ff11
+                if let Some(s) = args.get(i + 1) {
+                    let (c, d) = s.split_once(':').unwrap_or((s.as_str(), ""));
+                    let cmd = u16::from_str_radix(c.trim_start_matches("0x"), 16)
+                        .map_err(|e| format!("bad --mcu-send command {c:?}: {e}"))
+                        .unwrap();
+                    let data = if d.is_empty() {
+                        Vec::new()
+                    } else {
+                        (0..d.len())
+                            .step_by(2)
+                            .map(|j| u8::from_str_radix(&d[j..(j + 2).min(d.len())], 16).unwrap())
+                            .collect()
+                    };
+                    mcu_send = Some((cmd, data));
+                    i += 1;
+                }
+            }
             "--mcu-raw-dump" => {
                 mcu_raw_dump = Some(args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or(5));
                 if args.get(i + 1).and_then(|v| v.parse::<u64>().ok()).is_some() {
@@ -949,6 +969,31 @@ fn main() {
     }
 
     // One-shot read-only probes (controlled live window / emulator bench).
+    if let Some((cmd, data)) = mcu_send.as_ref() {
+        let cfg = store.get();
+        let timeout = std::time::Duration::from_millis(
+            mcu_timeout_ms.unwrap_or(cfg.hardware.mcu_timeout_ms).max(100),
+        );
+        let port = mcu_port.as_deref().unwrap_or(&cfg.hardware.mcu_port);
+        match mcu_proto::Client::open(port, cfg.hardware.mcu_baud, timeout) {
+            Ok(mut c) => {
+                println!("mcu send: {cmd:#06x} data={} via {port}", mcu_proto::hex(data));
+                match c.request(*cmd, data) {
+                    Ok(reply) => println!("  reply ({}B): {}", reply.len(), mcu_proto::hex(&reply)),
+                    Err(e) => {
+                        eprintln!("  {e}");
+                        std::process::exit(1);
+                    }
+                }
+                return;
+            }
+            Err(e) => {
+                eprintln!("mcu send: open {port}: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+
     if mcu_probe {
         let cfg = store.get();
         let timeout = std::time::Duration::from_millis(
