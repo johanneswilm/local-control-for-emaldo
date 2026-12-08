@@ -35,6 +35,18 @@ history lives in `CHANGES.md`.
   None of them feed live control; battery/grid truth is CAN + b-sensor.
 
 ## 3. Sidecar Bmtp layer silent (Din layer alive)
+- **Reboot test 2026-12-08 21:02 (mcu_control enabled, driver sends
+  0xFF11/0x0008/0x0006):** the driver's control burst fired right after
+  `MCU connected`, but the sidecar **answered nothing even in the boot
+  window** — `0x1003`/`0xFF11` time out, `mcu_ioctl 1436` fires every second
+  and gets no reply, no `MCU telemetry online`. The EV gun stayed silent on
+  USB4 (all bauds, LEDs 0, `con_power=1`). So on this unit the sidecar no
+  longer answers even briefly at boot (earlier today it answered for a few
+  seconds at 14:19). Sending the correct control loop is necessary but not
+  sufficient: the sidecar itself has now failed. The gun cannot be re-enabled
+  until the sidecar responds (firmware/SWD route, issue 4).
+
+
 - **What the vendor app sends the MCU, captured in the emulator (2026-12-08).**
   With `fake_mcu.py` stubbing `/dev/ttymxc2`, the app's MCU conversation was
   logged (`/sandbox/ttymxc2_traffic.log`, frame `00 00 01 | len u16le | id u16le
