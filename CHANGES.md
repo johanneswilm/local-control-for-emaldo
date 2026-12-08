@@ -1,5 +1,13 @@
 ## Unreleased
 
+- **Ported from Joel Agrell's fork:** 2 s meter polling with a smoothed
+  `meter.net_w_avg` (the EV fuse limiter now reacts to house spikes ~7× faster),
+  a reusable `telemetry::SignalFilter` (median-of-3 + moving average), the
+  Open-Meteo azimuth fix (compass → −180..180), and an **EV transient fuse
+  assist** (`policy.ev_fuse_assist`): during charging the battery discharges a
+  grid-import spike for the seconds the EV takes to ramp down, so house + EV
+  stays under the main fuse. Per-phase steering, house-follow damping and
+  sleep/UI extras are referenced in CREDITS.md for later.
 - **EV charging now works end to end (driver role).** The EV-gun board is
   powered by the inverter **AC output**, enabled with Modbus FC16 `0x0FD3=1`
   (`ToggleAlternatingCurrent`) — separate from the MCU sysfs `inverter_*` run

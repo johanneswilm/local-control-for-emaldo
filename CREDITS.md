@@ -45,10 +45,18 @@ their designs, findings, or protocols, they are credited here.
     window — plus joint 3-phase EV + battery load balancing. Our own client and
     fuse limiter follow the same protocol findings; the regulator design is
     referenced for further hardening.
-  - Also credited for related fork features we used as reference: the 2 s
-    per-phase B-sensor polling and signal filtering (median-of-3 + moving
-    average), adaptive house-load following, EV-aware inverter sleep, and the
-    web/HA EV entities. Thank you.
+  - **Ported into this project** (beyond the AC-output enable): the **2 s
+    meter poll** with a smoothed `net_w_avg` (median-of-3 + mean, step reset),
+    the reusable **`SignalFilter`** (median-of-3 + moving average, single-spike
+    rejection), the **Open-Meteo azimuth fix** (0..360 → −180..180, 0 = South),
+    and the idea of a **per-phase fuse budget** that informed our EV transient
+    battery assist. The faster metering directly shortens the EV fuse-limiter
+    reaction time.
+  - **Referenced for further work** (not yet ported): per-phase inverter
+    set-point steering (`phase_map`), the adaptive house-load-following
+    damping/deadband, the broadened inverter-sleep conditions with faster
+    reconnect, and the web/HA extras (animated EV flow, 96-slot EV schedule,
+    per-phase grid-current and pack-temperature entities). Thank you.
 
 ## Planner improvements
 
