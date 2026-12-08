@@ -229,6 +229,24 @@ pub struct MeterState {
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
+pub struct EvState {
+    pub available: bool,
+    pub updated_at: u64,
+    pub online: bool,
+    pub state: u8,
+    pub max_current_a: u8,
+    pub serial: String,
+    pub version: String,
+    pub last_error: String,
+    pub session: String,
+    pub target_current_a: u8,
+    pub desired_current_a: u8,
+    pub blocked_reason: String,
+    pub auto: bool,
+    pub session_started_at: u64,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct State {
     pub updated_at: u64,
     pub grid: PowerReading,
@@ -254,6 +272,8 @@ pub struct State {
     pub prices: PricesState,
     pub solar: SolarState,
     pub meter: MeterState,
+    #[serde(default)]
+    pub ev: EvState,
     pub faults: Vec<String>,
     pub policy: PolicyInfo,
     pub control: ControlInfo,

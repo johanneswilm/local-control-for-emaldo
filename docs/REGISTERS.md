@@ -13,7 +13,8 @@ MCU. The vendor app holds these ports on the live unit:
   `ttyCH9344USB2`, 9600 8N1, Modbus RTU **slave 1** on each (one UART per
   inverter). Confirmed live: the vendor app holds those ports.
 - **b-sensor / grid meter** — `/dev/ttyCH9344USB1`, 9600, slave 1.
-- **EV gun** — `/dev/ttyCH9344USB4`.
+- **EV gun** — `/dev/ttyCH9344USB4`. It answers its own compact frames with
+  the checksum's bytes reversed, not standard Modbus RTU (`EV_PROTOCOL.md`).
 - **Batteries** — the three packs sit behind the **CAN cabinet bus**
   (`can0`, 500 kbit), bridged by `/root/bin/cabinet` into the FIFOs
   `/run/cabinet/1/{1,2,3}/{in,out}`. Wire format: BAK TLV in DIN type-7

@@ -151,6 +151,28 @@ pub struct HardwareConfig {
     pub meter_slave: u8,
     #[serde(default = "default_meter_interval")]
     pub meter_interval_secs: u64,
+    #[serde(default)]
+    pub ev_enabled: bool,
+    #[serde(default = "default_ev_port")]
+    pub ev_port: String,
+    #[serde(default = "default_ev_baud")]
+    pub ev_baud: u32,
+    #[serde(default = "default_ev_timeout_ms")]
+    pub ev_timeout_ms: u64,
+    #[serde(default = "default_ev_interval")]
+    pub ev_poll_interval_secs: u64,
+    #[serde(default)]
+    pub ev_auto: bool,
+    #[serde(default = "default_ev_voltage")]
+    pub ev_voltage_v: u32,
+    #[serde(default = "default_ev_phases")]
+    pub ev_phases: u32,
+    #[serde(default)]
+    pub ev_max_grid_import_w: u32,
+    #[serde(default)]
+    pub ev_window: String,
+    #[serde(default = "default_ev_require_inverters")]
+    pub ev_require_inverters: bool,
     #[serde(default = "default_fb")]
     pub framebuffer: String,
     #[serde(default = "default_true")]
@@ -895,6 +917,27 @@ fn default_meter_slave() -> u8 {
 fn default_meter_interval() -> u64 {
     15
 }
+fn default_ev_port() -> String {
+    "/dev/ttyCH9344USB4".into()
+}
+fn default_ev_baud() -> u32 {
+    9600
+}
+fn default_ev_timeout_ms() -> u64 {
+    400
+}
+fn default_ev_interval() -> u64 {
+    6
+}
+fn default_ev_voltage() -> u32 {
+    230
+}
+fn default_ev_phases() -> u32 {
+    1
+}
+fn default_ev_require_inverters() -> bool {
+    true
+}
 fn default_fb() -> String {
     "/dev/fb0".into()
 }
@@ -1063,6 +1106,17 @@ impl Default for HardwareConfig {
             meter_baud: default_meter_baud(),
             meter_slave: default_meter_slave(),
             meter_interval_secs: default_meter_interval(),
+            ev_enabled: false,
+            ev_port: default_ev_port(),
+            ev_baud: default_ev_baud(),
+            ev_timeout_ms: default_ev_timeout_ms(),
+            ev_poll_interval_secs: default_ev_interval(),
+            ev_auto: false,
+            ev_voltage_v: default_ev_voltage(),
+            ev_phases: default_ev_phases(),
+            ev_max_grid_import_w: 0,
+            ev_window: String::new(),
+            ev_require_inverters: default_ev_require_inverters(),
             framebuffer: default_fb(),
             display_enabled: true,
             // The driver owns the panel; the bridge sets this false.

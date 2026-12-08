@@ -9,6 +9,7 @@
 pub mod api;
 pub mod config;
 pub mod dns;
+pub mod doh;
 pub mod e2e;
 pub mod log;
 pub mod mode;

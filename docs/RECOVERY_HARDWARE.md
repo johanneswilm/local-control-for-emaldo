@@ -109,7 +109,10 @@ port when the board is booted with the **BOOT_MODE / boot-select jumper set to
 USB serial download**. Look for a small header or DIP near the USB OTG port;
 the EVK reference design labels it `BOOT_MODE`.
 
-With the board in SDP mode and connected to a Linux host:
+With the board in SDP mode and connected to a Linux host over a
+**USB-C to USB-C** cable (a USB-A to USB-C cable may not deliver enough
+current at power-up — the board's green light stays off; see the cable note
+in `docs/takeover/USB.md`):
 
     lsusb | grep -i freescale      # expect 15a2:0080 (i.MX6 ULL)
     # the vendor u-boot and kernel are in the backup:

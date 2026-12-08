@@ -1,4 +1,4 @@
-# Method 2 — Take over the battery over the network (Wi-Fi / cloud)
+# Method 2 — Bring the battery under local control over the network (Wi-Fi / cloud)
 
 This method gets you into the battery **without opening it**. It uses the
 vendor's own remote-support mechanism — a command called **`dc_act`** (the

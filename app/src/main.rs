@@ -29,6 +29,8 @@ mod display;
 mod dns;
 mod dp;
 mod eds;
+mod ev;
+mod ev_ctrl;
 mod font;
 mod geo;
 mod mcu;
@@ -136,7 +138,7 @@ fn detect_role(argv: &[String]) -> Role {
 }
 
 /// `pgrep -f /root/bin/app`, the same check the mode switch uses.
-fn vendor_app_running() -> bool {
+pub(crate) fn vendor_app_running() -> bool {
     // Match the executable itself, not command-line text: `pgrep -f` also
     // matches shells/scripts that merely mention the path (our own probe
     // invocations did), flipping the role decision at random.
@@ -234,6 +236,8 @@ fn cmd_cli(args: &[String]) -> i32 {
     let ctx = commands::CmdCtx {
         cfg: store.clone(),
         telem: telem.clone(),
+        ev: None,
+        source: "cli",
         ctrl: ctrl.clone(),
         walk: None,
     };
@@ -316,6 +320,10 @@ fn main() {
     let mut zero_setpoint = false;
     let mut reset_web_password = false;
     let mut switches_probe = false;
+    let mut ev_probe = false;
+    let mut ev_set_current: Option<u8> = None;
+    let mut ev_start = false;
+    let mut ev_stop = false;
     let args: Vec<String> = std::env::args().collect();
     // `lce driver …` is equivalent to the bare driver invocation.
     let mut i = if args.get(1).map(String::as_str) == Some("driver") { 2 } else { 1 };
@@ -423,13 +431,22 @@ fn main() {
                     i += 1;
                 }
             }
+            "--ev-probe" => ev_probe = true,
+            "--ev-set-current" => {
+                ev_set_current = Some(args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or(0));
+                if args.get(i + 1).and_then(|v| v.parse::<u8>().ok()).is_some() {
+                    i += 1;
+                }
+            }
+            "--ev-start" => ev_start = true,
+            "--ev-stop" => ev_stop = true,
             "--version" => {
                 println!("local-control-for-emaldo {VERSION}");
                 return;
             }
             other => {
                 eprintln!(
-                    "unknown argument {other:?}\nusage: lce [--config PATH] [--rollback]\n       lce [--config PATH] --mcu-probe [--mcu-port PATH] [--mcu-timeout-ms N]\n       lce [--config PATH] --mcu-raw-dump SECS [--mcu-port PATH]\n       lce --can-probe [--can-iface IF] [--can-seconds N]\n       lce [--config PATH] --can-poll [--can-iface IF] [--can-seconds N]\n       lce [--config PATH] --state-dump [--can-iface IF] [--can-seconds N]\n       lce [--config PATH] --prices-probe\n       lce [--config PATH] --solar-probe\n       lce [--config PATH] --plan-probe SOC\n       lce [--config PATH] --switches-probe\n       lce --write-probe WATTS   (WRITE_PORT/WRITE_SLAVE/WRITE_REG/WRITE_HOLD env; app must be stopped)\n       lce --rs485-probe [--rs485-ports P1,P2] [--rs485-bauds B1,B2] [--rs485-slaves HEX,...] [--rs485-sniff SECS]\n       lce --rs485-read \"[fc:]addr:count[,...]\" [--rs485-ports P1,P2] [--rs485-slaves N]   (reads only, 9600)\n       lce --zero-setpoint   (fail-safe: write 0 to the battery setpoint and exit)\n       lce [--config PATH] --reset-web-password   (clear the web admin password; service must be stopped)"
+                    "unknown argument {other:?}\nusage: lce [--config PATH] [--rollback]\n       lce [--config PATH] --mcu-probe [--mcu-port PATH] [--mcu-timeout-ms N]\n       lce [--config PATH] --mcu-raw-dump SECS [--mcu-port PATH]\n       lce --can-probe [--can-iface IF] [--can-seconds N]\n       lce [--config PATH] --can-poll [--can-iface IF] [--can-seconds N]\n       lce [--config PATH] --state-dump [--can-iface IF] [--can-seconds N]\n       lce [--config PATH] --prices-probe\n       lce [--config PATH] --solar-probe\n       lce [--config PATH] --plan-probe SOC\n       lce [--config PATH] --switches-probe\n       lce --write-probe WATTS   (WRITE_PORT/WRITE_SLAVE/WRITE_REG/WRITE_HOLD env; app must be stopped)\n       lce --rs485-probe [--rs485-ports P1,P2] [--rs485-bauds B1,B2] [--rs485-slaves HEX,...] [--rs485-sniff SECS]\n       lce --rs485-read \"[fc:]addr:count[,...]\" [--rs485-ports P1,P2] [--rs485-slaves N]   (reads only, 9600)\n       lce --zero-setpoint   (fail-safe: write 0 to the battery setpoint and exit)\n       lce --ev-probe | --ev-set-current A | --ev-start | --ev-stop   (needs hardware.ev_enabled; app must be stopped)\n       lce [--config PATH] --reset-web-password   (clear the web admin password; service must be stopped)"
                 );
                 std::process::exit(2);
             }
@@ -953,6 +970,92 @@ fn main() {
             }
         }
     }
+
+    if ev_probe || ev_set_current.is_some() || ev_start || ev_stop {
+        let state_dir = std::path::PathBuf::from(store.get().paths.state_dir.clone());
+        let cfg = store.get();
+        if !cfg.hardware.ev_enabled {
+            eprintln!("ev: disabled; set hardware.ev_enabled (docs/EV_PROTOCOL.md)");
+            std::process::exit(2);
+        }
+        if vendor_app_running() && std::env::var_os("LCE_EV_FORCE").is_none() {
+            eprintln!("ev: vendor app running, hardware is not ours, skipping");
+            return;
+        }
+        let writes = ev_set_current.is_some() || ev_start || ev_stop;
+        if writes && (read_only || !cfg.control.writes_enabled) {
+            eprintln!("ev: WOULD-WRITE (read-only), nothing sent");
+            return;
+        }
+        let timeout = std::time::Duration::from_millis(cfg.hardware.ev_timeout_ms.max(100));
+        let _lock = match ev::PortLock::acquire(&state_dir, std::time::Duration::from_secs(10)) {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("ev: {e}");
+                std::process::exit(1);
+            }
+        };
+        if !writes {
+            let r = ev::read_once(&cfg.hardware.ev_port, cfg.hardware.ev_baud, timeout);
+            let ok = r.error.is_none();
+            let out = serde_json::json!({
+                "port": cfg.hardware.ev_port,
+                "baud": cfg.hardware.ev_baud,
+                "reading": r,
+            });
+            println!("{}", serde_json::to_string_pretty(&out).unwrap());
+            if !ok {
+                std::process::exit(1);
+            }
+            return;
+        }
+        let (name, amps, action) = if let Some(a) = ev_set_current {
+            ("ev_gun_max_current", a as i32, "set-current")
+        } else if ev_start {
+            ("ev_gun_start", ev::MAX_CURRENT_A as i32, "start")
+        } else {
+            ("ev_gun_stop", 0, "stop")
+        };
+        let sent = ev::EvGun::open(&cfg.hardware.ev_port, cfg.hardware.ev_baud, timeout)
+            .map_err(|e| e.to_string())
+            .and_then(|mut gun| {
+                let r = match action {
+                    "set-current" => gun.set_max_current(amps as u8),
+                    "start" => gun
+                        .set_max_current(amps as u8)
+                        .and_then(|_| gun.start_charging()),
+                    _ => gun.stop_charging(),
+                };
+                r.map(|resp| resp.data).map_err(|e| e.to_string())
+            });
+        control::append_write_record(
+            &state_dir,
+            &control::WriteRecord {
+                ts: crate::telemetry::now_unix(),
+                source: "cli".to_string(),
+                register: "ev:gun".to_string(),
+                name: name.to_string(),
+                value: amps,
+                result: match &sent {
+                    Ok(_) => "written".to_string(),
+                    Err(e) => format!("error: {e}"),
+                },
+                reason: "cli request".to_string(),
+            },
+        );
+        match sent {
+            Ok(data) => {
+                let hex: Vec<String> = data.iter().map(|b| format!("{b:02x}")).collect();
+                println!("ev: ok, reply data [{}]", hex.join(" "));
+            }
+            Err(e) => {
+                eprintln!("ev: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+
     if can_poll {
         let c = store.get();
         match can_poll::probe(&c.hardware.can_iface, can_seconds.max(2)) {
@@ -1116,6 +1219,8 @@ fn main() {
         }
     }
 
+    let (ev_hub, ev_rx) = ev_ctrl::Hub::new();
+
     // ---- MQTT bridge (re-created on config change) ----
     let mqtt_client: Arc<Mutex<Option<Arc<mqtt::Client>>>> = Arc::new(Mutex::new(None));
     // The closure that (re)starts MQTT. A config change restarts it, and the
@@ -1128,6 +1233,7 @@ fn main() {
         let mqtt_client = mqtt_client.clone();
         let dev_id = dev_id.clone();
         let ctrl = ctrl.clone();
+        let ev_hub = ev_hub.clone();
         move || {
             let cfg = store.get();
             let mut guard = mqtt_client.lock().unwrap();
@@ -1154,6 +1260,7 @@ fn main() {
                 let store = store.clone();
                 let telem = telem.clone();
                 let ctrl = ctrl.clone();
+                let ev_hub = ev_hub.clone();
                 let cmd_prefix = cmd_prefix.clone();
                 let resp_prefix = resp_prefix.clone();
                 let weak = Arc::downgrade(&mc);
@@ -1166,6 +1273,8 @@ fn main() {
                             telem: telem.clone(),
                             ctrl: ctrl.clone(),
                             walk: None,
+                            ev: Some(ev_hub.clone()),
+                            source: "mqtt",
                         };
                         // Every command answers on <prefix>/resp/<cmd> so an
                         // external controller can confirm the write. Not
@@ -1331,6 +1440,16 @@ fn main() {
             telem.clone(),
         );
     }
+    if cfg0.hardware.ev_enabled && !vendor_app_running() {
+        eprintln!(
+            "ev: {} @{} every {}s, auto {} (protocol taken from the vendor app, not yet field-tested)",
+            cfg0.hardware.ev_port,
+            cfg0.hardware.ev_baud,
+            cfg0.hardware.ev_poll_interval_secs,
+            if cfg0.hardware.ev_auto { "on" } else { "off" }
+        );
+        ev_ctrl::start(store.clone(), telem.clone(), state_dir.clone(), ev_rx);
+    }
     if cfg0.solar.enabled {
         eprintln!(
             "solar forecast: {} strings, {:.2} kWp @ {:.4},{:.4}",
@@ -1427,6 +1546,8 @@ fn main() {
                     let poller = poller.clone();
                     move |ids| poller.walk_slaves(ids)
                 })),
+                ev: Some(ev_hub.clone()),
+                source: "api",
             };
             commands::dispatch(cmd, args, &ctx)
         }

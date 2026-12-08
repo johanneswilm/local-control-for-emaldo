@@ -1,3 +1,14 @@
+## Unreleased
+
+- EV groundwork, all behind the default-off `hardware.ev_enabled`
+  (`docs/EV_PROTOCOL.md`): the charger's serial client
+  (`01 04 00 rr`-style frames, CRC high byte first — the reverse of the
+  Modbus order used on the inverter and meter ports), a session controller
+  with surplus auto-charging, manual start/stop/current, grid-import and
+  inverter-health interlocks, a transport watchdog and a port lock;
+  commands over CLI, web (`GET/POST /api/v1/ev`) and MQTT (`cmd/ev_*`) with
+  Home Assistant entities once the charger answers; every EV command lands
+  in the write journal. No part of it has touched a real charger yet.
 # Changelog
 
 Dated entries, newest first.

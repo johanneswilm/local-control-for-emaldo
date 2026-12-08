@@ -1,4 +1,4 @@
-# Method 1 — Take over the battery through the USB port
+# Method 1 — Bring the battery under local control through the USB port
 
 This method uses the **USB-C port inside the battery** to reach the small
 computer module directly. It works even if the unit has never been online, has
@@ -28,7 +28,12 @@ its disk to add your key and enable SSH). Then continue to
 ## What you need
 
 - A thin Phillips screwdriver to open the cabinet.
-- A **USB-C data cable** (not charge-only) long enough to reach your computer.
+- A **USB-C to USB-C data cable** (not charge-only) long enough to reach your
+  computer. A **USB-A to USB-C** cable is not enough: the module draws more
+  current at power-up than an A port delivers, and the board's green power
+  light stays off. (Reported by users setting up their units as well — this is
+  a known trap, not a faulty board.) The USB-C to USB-C cable into a dock or a
+  laptop port delivered it without complaint.
 - A **Linux computer** (laptop, live USB, or VM). The tools used here
   (`imx_usb`, mounting ext3, `chattr`) are Linux-only.
 - The modified **rescue bootloader** that exposes the eMMC as USB mass storage

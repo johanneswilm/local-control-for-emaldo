@@ -8,6 +8,7 @@ statement rather than kept as "correction" chains.
 | doc | what it covers |
 |---|---|
 | [`REGISTERS.md`](REGISTERS.md) | Modbus register maps (HiSolar gauge + control blocks, INVT reference), CAN cabinet/BMS bus + BAK TLV, MCU Bmtp protocol + 0x1012 register bridge, MCU sysfs, bus/port map, RTU framing quirks |
+| [`EV_PROTOCOL.md`](EV_PROTOCOL.md) | Serial protocol between the vendor app and the built-in EV charger: frames, checksum byte order, records, what is assumed, and the driver's switched-off client |
 | [`DRIVER_OPERATION.md`](DRIVER_OPERATION.md) | Driver vs vendor stack ownership, takeover sequence, capability comparison, config layout, operational decisions/traps |
 | [`PANEL_UC8276.md`](PANEL_UC8276.md) | E-ink panel: vendor fb driver internals, waveform LUTs, BUSY semantics, the userspace spidev backend |
 | [`ISSUES.md`](ISSUES.md) | Only the not-yet-resolved problems |

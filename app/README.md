@@ -157,7 +157,10 @@ example:
       "bus_enabled": false,             // false = no Modbus/MCU UARTs (live next to the vendor app)
       "can_poll": true,                 // active CAN BMS poller (packs are responders)
       "meter_enabled": true,            // b-sensor grid meter
-      "meter_port": "/dev/ttyCH9344USB1"
+      "meter_port": "/dev/ttyCH9344USB1",
+      "ev_enabled": false,             // EV charger client; never tested on hardware (docs/EV_PROTOCOL.md)
+      "ev_port": "/dev/ttyCH9344USB4",
+      "ev_auto": false                 // surplus charging, 6-16 A; window/limits: docs/EV_PROTOCOL.md
     },
 
     "prices": { "enabled": true, "area": "SE4", "currency": "EUR" },   // Nordpool, keyless
@@ -407,7 +410,9 @@ inverter path is Modbus RTU on the CH9344 ports (see
   unit's inverters — grid truth is the b-sensor; the Open-Meteo forecast
   feeds the planner only.
 - Cabinet / b-sensor / EV-gun slave ids: inverter and b-sensor are slave 1;
-  EV-gun id unknown (the slave walk is the discovery tool).
+  the EV gun is slave 1 as well but answers only its own compact frames with
+  the checksum's bytes reversed, so the standard slave walk does not reach it
+  (`docs/EV_PROTOCOL.md`).
 - RS485 vs plain UART on the service port is untested (dongle decides);
   `TIOCSRS485` is best-effort.
 - History is local only: raw 5-minute samples for `history.raw_days` (default

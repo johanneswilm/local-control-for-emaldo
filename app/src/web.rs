@@ -350,6 +350,47 @@ impl WebServer {
                     }
                 }
             }
+            ("GET", "/api/v1/ev") => {
+                if !self.check_auth(stream, &headers) {
+                    return;
+                }
+                let st = self.telem.current();
+                let _ = respond_json(stream, 200, &serde_json::json!({ "ev": st.ev }));
+            }
+            ("POST", "/api/v1/ev") => {
+                if !self.check_auth(stream, &headers) {
+                    return;
+                }
+                let req: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+                let cmd = req["cmd"].as_str().unwrap_or("");
+                let cmd = match cmd {
+                    "start" => "ev_start",
+                    "stop" => "ev_stop",
+                    "current" => "ev_set_current",
+                    "mode" => "ev_mode",
+                    other => {
+                        let _ = respond_json(
+                            stream,
+                            400,
+                            &serde_json::json!({"error": format!("unknown ev cmd {other:?} (start|stop|current|mode)")}),
+                        );
+                        return;
+                    }
+                };
+                match self.on_cmd.lock().unwrap().clone() {
+                    Some(f) => match f(cmd, &req) {
+                        Ok(msg) => {
+                            let _ = respond_json(stream, 200, &serde_json::json!({"ok": true, "result": msg}));
+                        }
+                        Err(e) => {
+                            let _ = respond_json(stream, 400, &serde_json::json!({"error": e}));
+                        }
+                    },
+                    None => {
+                        let _ = respond(stream, 409, "application/json", br#"{"error":"command handler not ready"}"#);
+                    }
+                }
+            }
             ("GET", "/api/v1/status") => {
                 if !self.check_auth(stream, &headers) {
                     return;

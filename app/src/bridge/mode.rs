@@ -288,6 +288,31 @@ pub fn resolver_up(bridge: &Bridge) -> Value {
 // Vendor egress routes
 // ---------------------------------------------------------------------------
 
+/// The app's DoH link gate dials these literals directly (`doh_gate.go`),
+/// bound to eth0. Claiming them on eth0 makes those dials land on the local
+/// front, where [`crate::bridge::doh`] answers them, so the gate can pass.
+pub const DOH_LITERALS: [&str; 2] = ["1.1.1.1", "8.8.8.8"];
+const DOH_IFACE: &str = "eth0";
+
+pub fn claim_doh_literals(_bridge: &Bridge) -> Value {
+    let mut claimed = Vec::new();
+    for addr in DOH_LITERALS {
+        let have = run(
+            "ip",
+            &["addr", "show", "dev", DOH_IFACE],
+        )
+        .map(|o| o.contains(addr))
+        .unwrap_or(false);
+        if have {
+            claimed.push(json!({"addr": addr, "claimed": true, "already": true}));
+            continue;
+        }
+        let ok = run("ip", &["addr", "add", &format!("{addr}/32"), "dev", DOH_IFACE]).is_ok();
+        claimed.push(json!({"addr": addr, "claimed": ok}));
+    }
+    json!({"doh_literals": claimed})
+}
+
 /// Blackhole the vendor front ends and the public encrypted-DNS resolvers, so
 /// a resolution path that bypasses `/etc/hosts` (the module's DNS-over-HTTPS
 /// client) still cannot reach the vendor. Routing entries, because the Power
@@ -607,6 +632,12 @@ pub fn set_local(bridge: &Arc<Bridge>) -> Result<Value, CmdError> {
         json!({"skipped": "lte_off=false"})
     };
     let egress = egress_down(bridge);
+    let doh_literals = claim_doh_literals(bridge);
+    bridge.note(
+        Level::Info,
+        "doh",
+        format!("DoH literals claimed on {DOH_IFACE} ({doh_literals})"),
+    );
     // The app asks the DNS server directly (the hosts pin is only honoured by
     // the system resolver), so local mode also answers the vendor names itself.
     let resolver = resolver_down(bridge);
@@ -614,7 +645,7 @@ pub fn set_local(bridge: &Arc<Bridge>) -> Result<Value, CmdError> {
     // the SoC) so it picks up the pin immediately.
     let restarted = restart_vendor_app(bridge);
     bridge.note(Level::Warn, "mode", "switched to local mode");
-    Ok(json!({"hosts": out, "app_config": app_config, "lte": lte, "egress": egress, "resolver": resolver, "app_restarted": restarted}))
+    Ok(json!({"hosts": out, "app_config": app_config, "lte": lte, "egress": egress, "doh_literals": doh_literals, "resolver": resolver, "app_restarted": restarted}))
 }
 
 /// Switch to vendor mode: drop the pins, stop the bridge's cloud leg, restart

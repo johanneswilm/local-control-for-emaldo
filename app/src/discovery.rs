@@ -67,6 +67,22 @@ pub fn publish_state(c: &Client, base: &str, st: &State, policy: &crate::config:
     p("policy/charge_limit_w", policy.charge_limit_w.into());
     p("policy/discharge_limit_w", policy.discharge_limit_w.into());
     p("policy/grid_limit_w", policy.grid_limit_w.into());
+    p(
+        "ev/state",
+        serde_json::to_value(&st.ev).unwrap_or(serde_json::json!({})),
+    );
+    p(
+        "ev/switch_state",
+        if st.ev.session == "charging" || st.ev.session == "starting" {
+            "charging".into()
+        } else {
+            "idle".into()
+        },
+    );
+    p(
+        "ev/auto_mode",
+        serde_json::Value::String(if st.ev.auto { "auto".into() } else { "manual".into() }),
+    );
     p("policy/override_default", policy.override_default.into());
     p(
         "policy/override",
@@ -297,6 +313,28 @@ pub fn publish_discovery(
         "stat_t": format!("{base}/policy/grid_limit_w"),
         "unit_of_meas": "W", "min": 0, "max": 20000, "step": 100,
         "mode": "box", "entity_category": "config"}));
+    if st.ev.available {
+        add("sensor", "ev", "EV charger", serde_json::json!({
+            "stat_t": format!("{base}/ev/session"),
+            "json_attributes_topic": format!("{base}/ev/state"),
+        }));
+        add("switch", "ev_charging", "EV charging", serde_json::json!({
+            "cmd_t": format!("{base}/cmd/ev_switch"),
+            "stat_t": format!("{base}/ev/switch_state"),
+            "payload_on": "start", "payload_off": "stop",
+            "state_on": "charging", "state_off": "idle",
+            "device_class": "outlet"}));
+        add("number", "ev_current", "EV charging current", serde_json::json!({
+            "cmd_t": format!("{base}/cmd/ev_set_current"),
+            "stat_t": format!("{base}/ev/target_current_a"),
+            "unit_of_meas": "A", "min": 6, "max": 16, "step": 1,
+            "mode": "box", "entity_category": "config"}));
+        add("select", "ev_mode", "EV mode", serde_json::json!({
+            "cmd_t": format!("{base}/cmd/ev_mode"),
+            "stat_t": format!("{base}/ev/auto_mode"),
+            "options": ["auto", "manual"],
+            "entity_category": "config"}));
+    }
     add("select", "work_mode", "Work mode", serde_json::json!({
         "cmd_t": format!("{base}/cmd/set_mode"),
         "stat_t": format!("{base}/policy/mode"),

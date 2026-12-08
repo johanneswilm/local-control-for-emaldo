@@ -16,7 +16,7 @@ unit's history.
   armed before power-on sees no DISCOVER.
 
 The radios are fine and the IP layer never comes up. That signature means
-something took over interface bring-up before the vendor's own stack.
+a unit orders itself before interface bring-up, so the vendor's own stack never runs.
 
 ## Cause: a unit ordered before `network-pre.target`
 

@@ -73,6 +73,10 @@ enum Answer {
         let r = envelope::parse_request(&req.body);
         self.audit(req, &r);
 
+        if path.contains("dns-query") {
+            return crate::bridge::doh::resp(&req.body);
+        }
+
         if path.ends_with("/healthz") || path == "/healthz" {
             return Resp::json(serde_json::to_vec(&json!({"ok": true, "mode": self.bridge.mode()})).unwrap());
         }

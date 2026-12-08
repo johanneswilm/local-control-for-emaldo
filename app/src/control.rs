@@ -634,17 +634,21 @@ impl Controller {
     }
 
     fn journal(&self, rec: &WriteRecord) {
-        let path = self.state_dir.join("writes.log");
-        if let Ok(meta) = std::fs::metadata(&path) {
-            if meta.len() > 1024 * 1024 {
-                let _ = std::fs::rename(&path, self.state_dir.join("writes.log.1"));
-            }
+        append_write_record(&self.state_dir, rec);
+    }
+}
+
+pub fn append_write_record(state_dir: &std::path::Path, rec: &WriteRecord) {
+    let path = state_dir.join("writes.log");
+    if let Ok(meta) = std::fs::metadata(&path) {
+        if meta.len() > 1024 * 1024 {
+            let _ = std::fs::rename(&path, state_dir.join("writes.log.1"));
         }
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-            if let Ok(line) = serde_json::to_string(rec) {
-                let _ = f.write_all(line.as_bytes());
-                let _ = f.write_all(b"\n");
-            }
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        if let Ok(line) = serde_json::to_string(rec) {
+            let _ = f.write_all(line.as_bytes());
+            let _ = f.write_all(b"\n");
         }
     }
 }

@@ -1,4 +1,4 @@
-# Taking over your Emaldo Power Core — plain-language manual
+# Recovering and self-hosting your Emaldo Power Core — plain-language manual
 
 This folder explains, step by step, how to make your Emaldo Power Core battery
 run **without the Emaldo cloud**, under our own control. When you are done you
@@ -20,7 +20,7 @@ methods — comfortable opening the battery.
 
 ## The two ways in
 
-There are two ways to take over a battery. **Pick the one that fits your
+There are two ways to bring a battery under local control. **Pick the one that fits your
 situation.** Both end in the same place: SSH access plus our driver installed.
 
 | | **USB method** ([USB.md](USB.md)) | **Wi-Fi method** ([WIFI.md](WIFI.md)) |
