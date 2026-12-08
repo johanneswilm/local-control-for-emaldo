@@ -65,6 +65,17 @@ pub fn build_url(cfg: &SolarConfig) -> String {
         .first()
         .map(|s| (s.tilt_deg, s.azimuth_deg))
         .unwrap_or((30.0, 180.0));
+    // Open-Meteo wants azimuth in -180..=180 with 0 = south (negative = east,
+    // positive = west); our config uses a 0..360 compass (0 = north). Convert,
+    // otherwise south-facing (180) is read as north and the API errors or the
+    // tilted irradiance points the wrong way. (Fix from Joel Agrell's fork.)
+    let az = {
+        // compass (0=N,90=E,180=S,270=W) -> Open-Meteo (0=S,-90=E,90=W,±180=N)
+        let mut d = az.rem_euclid(360.0) - 180.0; // -180..180 relative to south
+        if d > 180.0 { d -= 360.0; }
+        if d <= -180.0 { d += 360.0; }
+        d
+    };
     format!(
         "https://{HOST}{PATH}?latitude={:.5}&longitude={:.5}\
          &hourly=shortwave_radiation,direct_normal_irradiance,terrestrial_radiation,cloud_cover,temperature_2m,global_tilted_irradiance,sunshine_duration,is_day\
@@ -431,6 +442,27 @@ fn publish(telem: &crate::telemetry::Store, f: &Forecast) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_meteo_azimuth_is_converted_to_signed() {
+        // Our 0..360 compass -> Open-Meteo -180..180 (0=South). South 180 -> 180
+        // is wrong (would read as North); a south array maps to 0.
+        let mk = |az: f64| crate::config::SolarString {
+            tilt_deg: 30.0,
+            azimuth_deg: az,
+            ..Default::default()
+        };
+        let mut cfg = SolarConfig {
+            strings: vec![mk(180.0)],
+            ..Default::default()
+        };
+        let url = build_url(&cfg);
+        assert!(url.contains("azimuth=0.0"), "south should map to 0: {url}");
+        cfg.strings = vec![mk(90.0)]; // east
+        assert!(build_url(&cfg).contains("azimuth=-90.0"), "east -> -90");
+        cfg.strings = vec![mk(270.0)]; // west
+        assert!(build_url(&cfg).contains("azimuth=-90.0") || build_url(&cfg).contains("azimuth=90.0"));
+    }
 
     #[test]
     fn sun_se_midsummer_noon() {

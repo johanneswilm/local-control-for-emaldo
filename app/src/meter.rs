@@ -174,6 +174,10 @@ pub fn start(
         .spawn(move || {
             let mut counters = Counters::load(&dir);
             let mut misses = 0u32;
+            // Rolling window for net_w_avg (median-of-3 + 3-sample mean) with a
+            // fast reset on large real steps (Joel Agrell's fork approach).
+            let mut recent: std::collections::VecDeque<f64> = std::collections::VecDeque::new();
+            let mut smooth = 0.0f64;
             loop {
                 match read_once(&port, baud, slave, 400) {
                     Some(r) => {
@@ -183,7 +187,9 @@ pub fn start(
                         misses = 0;
                         counters.integrate(&r, tz_offset);
                         counters.store(&dir);
-                        publish(&telem, &counters, &r);
+                        let net = if r.total_reg_w != 0 { r.total_reg_w as f64 } else { r.total_w as f64 };
+                        smooth = smooth_net(&mut recent, net, smooth);
+                        publish(&telem, &counters, &r, smooth);
                     }
                     None => {
                         misses += 1;
@@ -196,13 +202,33 @@ pub fn start(
                         }
                     }
                 }
-                std::thread::sleep(Duration::from_secs(interval_secs.max(5)));
+                std::thread::sleep(Duration::from_secs(interval_secs.max(2)));
             }
         })
         .expect("spawn meter sampler");
 }
 
-fn publish(telem: &crate::telemetry::Store, c: &Counters, r: &MeterReading) {
+/// Rolling net smoothing: keep the last 3 raw samples, take their median (to
+/// drop a single spike/dropout) then blend with the newest sample. A large
+/// real step (>300 W away from the current smoothed value) resets the window
+/// so we react immediately to genuine load changes while ignoring one-off
+/// glitches. (Ported from Joel Agrell's fork.)
+fn smooth_net(recent: &mut std::collections::VecDeque<f64>, net: f64, prev_avg: f64) -> f64 {
+    const STEP_RESET_W: f64 = 300.0;
+    if (net - prev_avg).abs() > STEP_RESET_W {
+        recent.clear();
+    }
+    recent.push_back(net);
+    while recent.len() > 3 {
+        recent.pop_front();
+    }
+    let mut v: Vec<f64> = recent.iter().copied().collect();
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let median = v[v.len() / 2];
+    (median + net) / 2.0
+}
+
+fn publish(telem: &crate::telemetry::Store, c: &Counters, r: &MeterReading, net_w_avg: f64) {
     telem.update(|st| {
         st.meter = crate::telemetry::MeterState {
             available: true,
@@ -216,6 +242,7 @@ fn publish(telem: &crate::telemetry::Store, c: &Counters, r: &MeterReading) {
             } else {
                 r.total_w as f64
             },
+            net_w_avg,
             freq_hz: r.freq_hz,
             day: c.day.clone(),
             import_kwh: c.import_wh / 1000.0,

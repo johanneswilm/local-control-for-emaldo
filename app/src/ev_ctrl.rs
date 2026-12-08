@@ -161,10 +161,21 @@ pub fn fuse_headroom_amps(hw: &crate::config::HardwareConfig, st: &telemetry::St
     // discharges, grid import drops below the EV's draw and `grid − ev` goes
     // negative, which would wrongly look like free headroom. `load` includes
     // the EV, so subtracting the EV gives the rest of the house.
+    //
+    // When the B-sensor is fresh use its smoothed `net_w_avg` as the grid term
+    // (less jitter -> steadier current; the 300 W step reset keeps real jumps
+    // sharp). Falls back to the raw derived load.
     let total = if st.load.derived {
         st.load.net_w
     } else {
         st.grid.net_w
+    };
+    let total = if st.meter.available && st.meter.net_w_avg != 0.0 {
+        // meter.net_w_avg is the grid term; rebuild the load total around it.
+        let other = total - st.grid.net_w;
+        st.meter.net_w_avg + other
+    } else {
+        total
     };
     let house_w = (total - st.ev.charging_w).max(0.0);
     let headroom_w = fuse_w - house_w;

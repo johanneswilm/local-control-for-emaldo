@@ -1051,7 +1051,7 @@ fn default_meter_slave() -> u8 {
     1
 }
 fn default_meter_interval() -> u64 {
-    15
+    2
 }
 fn default_ev_port() -> String {
     "/dev/ttyCH9344USB4".into()
