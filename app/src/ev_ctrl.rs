@@ -70,6 +70,10 @@ impl Hub {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Phase {
     Idle,
+    /// Waiting for the inverters (EV gun rail) to power up after releasing
+    /// sleep. Counts as active so the rail stays up and the session is not
+    /// abandoned while the inverters auto-wake (~20 s).
+    Waking,
     Starting,
     Charging,
     Stopping,
@@ -79,13 +83,14 @@ impl Phase {
     fn label(self) -> &'static str {
         match self {
             Phase::Idle => "idle",
+            Phase::Waking => "waking",
             Phase::Starting => "starting",
             Phase::Charging => "charging",
             Phase::Stopping => "stopping",
         }
     }
     fn active(self) -> bool {
-        matches!(self, Phase::Starting | Phase::Charging)
+        matches!(self, Phase::Waking | Phase::Starting | Phase::Charging)
     }
 }
 
@@ -516,6 +521,19 @@ fn handle_command(
                 }
             }
             if let Err(reason) = gate(&hw, ctx.tz(), &st, ctx.vendor_app(), false) {
+                // Inverters asleep is expected: the gun is powered from the
+                // inverter rail and starting EV should wake it. Register the
+                // session in the Waking phase (which keeps the rail up and
+                // stops sleep), and let the tick start the gun once the
+                // inverters have auto-woken. Every other gate failure (grid
+                // import, fuse, no meter, vendor app) still refuses.
+                if reason == "inverters not healthy" && hw.ev_require_inverters {
+                    ctx.journal("ev_gun_start", amps as i32, source, "waking", &reason);
+                    let mut s = Session::new(Phase::Waking, amps, true);
+                    s.requested_amps = amps;
+                    *session = Some(s);
+                    return Ok("waking inverters, then charging".to_string());
+                }
                 ctx.journal("ev_gun_start", amps as i32, source, "rejected", &reason);
                 return Err(format!("refused: {reason}"));
             }
@@ -733,7 +751,31 @@ fn tick(ctx: &Ctx, session: &mut Option<Session>, error_streak: &mut u32) {
     }
     if let Some(s) = session.as_mut() {
         if s.phase.active() {
-            if *error_streak >= WATCHDOG_MISSES {
+            if s.phase == Phase::Waking {
+                // Waiting for the inverter rail to power the gun. Once the
+                // inverters are healthy, start the gun (fuse-clamped). Give up
+                // after a minute so a rail that never comes up does not leave
+                // the session stuck.
+                if telemetry::now_unix().saturating_sub(s.started_at) > 60 {
+                    s.phase = Phase::Stopping;
+                    s.target_amps = 0;
+                    blocked = Some("gave up waiting for inverters to power the EV gun".to_string());
+                } else if gate(&hw, ctx.tz(), &st, ctx.vendor_app(), false).is_ok() {
+                    let start_amps = match fuse_headroom_amps(&hw, &st) {
+                        Some(head) => s.requested_amps.min(head.max(ev::MIN_CURRENT_A)),
+                        None => s.requested_amps,
+                    };
+                    let sent = ctx.send_start(&hw, start_amps);
+                    journal_send(ctx, "ev_gun_start", start_amps as i32, "policy", &sent, "inverters awake");
+                    if sent.is_ok() {
+                        s.phase = Phase::Starting;
+                        s.target_amps = start_amps;
+                        s.started_at = telemetry::now_unix();
+                    } else if let Err(e) = sent {
+                        blocked = Some(format!("start after wake failed: {e}"));
+                    }
+                }
+            } else if *error_streak >= WATCHDOG_MISSES {
                 blocked = Some(watchdog_stop(ctx, s, "gun stopped answering", "watchdog"));
             } else if let Err(reason) = gate(&hw, ctx.tz(), &st, ctx.vendor_app(), false) {
                 blocked = Some(watchdog_stop(ctx, s, &reason, "watchdog"));

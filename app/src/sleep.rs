@@ -138,6 +138,7 @@ impl SleepController {
             st.ev.available
                 && (s == "charging"
                     || s == "starting"
+                    || s == "waking"
                     || s == "stopping"
                     || st.ev.ready
                     // The policy wants to charge (auto mode): keep the rail up
