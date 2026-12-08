@@ -401,6 +401,90 @@ pub struct PolicyConfig {
     /// the entire housekeeping bleed (live-verified: packs read 0.00 A).
     #[serde(default)]
     pub sleep: SleepConfig,
+    /// Battery-protection derating: measured pack temperature, lowest cell
+    /// voltage and SOC reduce the charge/discharge power that actually
+    /// reaches the inverter, and hard blocks stop the unsafe direction
+    /// entirely before anything is written.
+    #[serde(default)]
+    pub derate: DerateConfig,
+}
+
+/// Battery-protection derating. A 0..1 level per direction is derived from
+/// the pack's temperature, lowest cell voltage and SOC; the setpoint is
+/// clamped to it and the unsafe direction is blocked outright. The factory
+/// defaults are conservative (they stop charging below 0 °C and above
+/// 55 °C, which the LFP packs forbid anyway).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DerateConfig {
+    /// Master switch. Off = no clamping (not recommended with control on).
+    pub enabled: bool,
+    /// Below this pack temperature (lowest of the six per-pack channels)
+    /// charging is blocked.
+    pub charge_temp_min_c: f64,
+    /// ≥ this temperature charging is blocked.
+    pub charge_temp_max_c: f64,
+    /// Below this temperature discharge is blocked; above it discharge is
+    /// blocked too. Discharging a frozen pack is the most damaging case.
+    pub discharge_temp_min_c: f64,
+    pub discharge_temp_max_c: f64,
+    /// Start derating charge at this pack temperature (full power to
+    /// `charge_temp_min_c`, 0 at it).
+    pub charge_derate_temp_low_c: f64,
+    /// Start derating charge above this temperature (full power up to it,
+    /// 0 at `charge_temp_max_c`).
+    pub charge_derate_temp_high_c: f64,
+    /// Start derating discharge above this temperature (0 at
+    /// `discharge_temp_max_c`).
+    pub discharge_derate_temp_high_c: f64,
+    /// Charge at full power to this SOC, linearly to 0 at `soc_full_percent`
+    /// (charge taper — protects the pack near the top).
+    pub soc_taper_start_percent: f64,
+    pub soc_full_percent: f64,
+    /// Charge derating at the highest SOC. Below this the top-up is fully
+    /// blocked; the taper above it is a power limit only.
+    pub soc_hard_stop_percent: f64,
+    /// Discharge at full power to this SOC, linearly to 0 at
+    /// `soc_empty_percent`. This is the *protection* taper — it may defend
+    /// below `absolute_min_percent`, policy floors remain the user choice.
+    pub soc_taper_discharge_start_percent: f64,
+    pub soc_empty_percent: f64,
+    /// Discharge derating from the lowest cell voltage: full power above
+    /// `cell_derate_high_mv`, linearly to 0 at `cell_empty_mv`.
+    pub cell_derate_high_mv: u16,
+    pub cell_empty_mv: u16,
+    /// Hard ceiling on the whole-bank charge power (W, 0 = no ceiling beyond
+    /// the per-inverter register range). Bounds a planner/command bug below
+    /// the rated power of the model.
+    pub max_charge_w: i32,
+    /// Hard ceiling on the whole-bank discharge power (W, 0 = none).
+    pub max_discharge_w: i32,
+}
+
+impl Default for DerateConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            charge_temp_min_c: 0.0,
+            charge_temp_max_c: 55.0,
+            discharge_temp_min_c: -20.0,
+            discharge_temp_max_c: 60.0,
+            charge_derate_temp_low_c: 5.0,
+            charge_derate_temp_high_c: 45.0,
+            discharge_derate_temp_high_c: 50.0,
+            soc_taper_start_percent: 95.0,
+            soc_full_percent: 100.0,
+            // The raw per-pack BMS SOC stalls at ~99%; treat 99.5 as "full".
+            soc_hard_stop_percent: 99.5,
+            soc_taper_discharge_start_percent: 10.0,
+            soc_empty_percent: 3.0,
+            cell_derate_high_mv: 3300,
+            cell_empty_mv: 2900,
+            // Three inverters at 3.6 kW each: the whole-bank ceiling.
+            max_charge_w: 10800,
+            max_discharge_w: 10800,
+        }
+    }
 }
 
 /// Sleep-mode settings. The switches auto-revert ~15-20 s after a single
@@ -603,6 +687,12 @@ pub struct ControlConfig {
     /// active, revert to safe setpoints (writes enabled) / alarm (dry-run).
     #[serde(default = "default_watchdog")]
     pub watchdog_secs: u64,
+    /// Setpoint dead-man: if no policy/API setpoint decision arrives for this
+    /// long while a non-zero setpoint is latched, zero `0x0FD8`. Covers a
+    /// process that stays up but stops deciding (the telemetry watchdog only
+    /// fires on stale *input*; this catches a wedged decision loop). 0 = off.
+    #[serde(default = "default_deadman")]
+    pub deadman_secs: u64,
     /// Do not send an FC16 when the register already holds the wanted
     /// value (verified by read-back instead). Real inverters may not
     /// acknowledge a no-op write.
@@ -669,6 +759,9 @@ fn default_max_writes() -> u32 {
 fn default_watchdog() -> u64 {
     60
 }
+fn default_deadman() -> u64 {
+    120
+}
 
 impl Default for PolicyConfig {
     fn default() -> Self {
@@ -690,6 +783,7 @@ impl Default for PolicyConfig {
             override_default: default_override_default(),
             optimizer: OptimizerConfig::default(),
             sleep: SleepConfig::default(),
+            derate: DerateConfig::default(),
         }
     }
 }
@@ -703,6 +797,7 @@ impl Default for ControlConfig {
             min_write_interval_ms: default_min_write_ms(),
             max_writes_per_minute: default_max_writes(),
             watchdog_secs: default_watchdog(),
+            deadman_secs: default_deadman(),
             skip_noop_writes: true,
             inverter_timeout_ms: default_inverter_timeout_ms(),
             keepalive_secs: default_keepalive_secs(),
@@ -897,7 +992,7 @@ fn default_unique_prefix() -> String {
     "emaldo-local".into()
 }
 /// Present `/dev/ttyCH9344USB*` nodes, numerically ordered.
-fn ch9344_ports() -> Vec<String> {
+pub fn ch9344_ports() -> Vec<String> {
     let mut out: Vec<(u32, String)> = Vec::new();
     if let Ok(dir) = std::fs::read_dir("/dev") {
         for e in dir.flatten() {

@@ -1,3 +1,27 @@
+## Unreleased
+
+- **Battery-protection derating (driver role).** Every setpoint now passes a
+  protection clamp before it reaches the inverter (`app/src/derate.rs`, applied
+  in `policy.rs` and for direct MQTT/REST setpoints). Pack temperature (lowest
+  and highest of the six channels), SOC and lowest cell voltage derate charge
+  and discharge in bands around hard limits and block the unsafe direction
+  outright (charge MOS open blocks charging); whole-bank `max_charge_w` /
+  `max_discharge_w` bound a bad request. Conservative defaults in
+  `policy.derate`; each derated setpoint is logged and the level/reasons are
+  published on MQTT (`derate/*`) and shown in the web UI. The bridge role is
+  unchanged — the vendor app remains the controller and does its own derating
+  there.
+- **Setpoint dead-man.** `control.deadman_secs` (default 120 s): if no policy
+  or API setpoint decision arrives while a non-zero setpoint is latched, the
+  controller zeroes `0x0FD8` (journaled + verified). Covers a process that
+  stays up but stops deciding; process exit remains covered by
+  `ExecStopPost lce --zero-setpoint`, which now also tries the present
+  `ttyCH9344USB*` nodes after a port renumbering.
+- **New accounting in telemetry/MQTT.** Per-pack `temp_min_c`/`temp_max_c` and
+  `cell_min_mv`/`cell_max_mv` are surfaced from `BatteryState`; HA discovery
+  gains the hottest-pack temperature, a battery power-limit sensor, the limit
+  reason, and two "problem" binary sensors for blocked charge/discharge.
+
 ## v0.15.0 — 2026-12-08
 
 - **EV charging in the app.** A dedicated **EV charging tab** (driver role) with
