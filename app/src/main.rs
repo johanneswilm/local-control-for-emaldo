@@ -173,6 +173,46 @@ fn bridge_args(argv: &[String]) -> &[String] {
     }
 }
 
+/// Rewrite tidy subcommands into the legacy flag form so both work:
+///   `probe <what>` -> the matching `--<what>-probe` flag
+///   `ev <cmd>`     -> `--ev-<cmd>` (start/stop/probe/ac-enable),
+///                     `ev set-current N` -> `--ev-set-current N`
+fn normalize_args(mut a: Vec<String>) -> Vec<String> {
+    let head = a.remove(0);
+    let mut out = vec![head];
+    let mut rest = a.into_iter();
+    while let Some(tok) = rest.next() {
+        match tok.as_str() {
+            "probe" => match rest.next().as_deref() {
+                Some("mcu") => out.push("--mcu-probe".into()),
+                Some("can") => out.push("--can-probe".into()),
+                Some("rs485") => out.push("--rs485-probe".into()),
+                Some("prices") => out.push("--prices-probe".into()),
+                Some("solar") => out.push("--solar-probe".into()),
+                Some("switches") => out.push("--switches-probe".into()),
+                Some("ev") => out.push("--ev-probe".into()),
+                Some("state") => out.push("--state-dump".into()),
+                other => out.push(format!("--unknown-probe={}", other.unwrap_or(""))),
+            },
+            "ev" => match rest.next().as_deref() {
+                Some("start") => out.push("--ev-start".into()),
+                Some("stop") => out.push("--ev-stop".into()),
+                Some("probe") => out.push("--ev-probe".into()),
+                Some("ac-enable") => out.push("--ev-ac-enable".into()),
+                Some("set-current") => {
+                    out.push("--ev-set-current".into());
+                    if let Some(n) = rest.next() {
+                        out.push(n);
+                    }
+                }
+                other => out.push(format!("--unknown-ev={}", other.unwrap_or(""))),
+            },
+            _ => out.push(tok),
+        }
+    }
+    out
+}
+
 fn parse_num(s: &str) -> Option<i64> {
     let s = s.trim();
     if let Some(h) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
@@ -328,7 +368,12 @@ fn main() {
     let mut ev_start = false;
     let mut ev_stop = false;
     let mut ev_ac_enable = false;
-    let args: Vec<String> = std::env::args().collect();
+    let raw_args: Vec<String> = std::env::args().collect();
+    // Consolidate the sprawl of `--*-probe` / `--ev-*` flags under two tidy
+    // subcommands while keeping the old flags working as aliases:
+    //   lce probe mcu|can|rs485|prices|solar|switches|ev [opts]
+    //   lce ev start|stop|set-current A|ac-enable|probe
+    let args = normalize_args(raw_args);
     // `lce driver …` is equivalent to the bare driver invocation.
     let mut i = if args.get(1).map(String::as_str) == Some("driver") { 2 } else { 1 };
     while i < args.len() {
@@ -470,7 +515,7 @@ fn main() {
             }
             other => {
                 eprintln!(
-                    "unknown argument {other:?}\nusage: lce [--config PATH] [--rollback]\n       lce [--config PATH] --mcu-probe [--mcu-port PATH] [--mcu-timeout-ms N]\n       lce [--config PATH] --mcu-raw-dump SECS [--mcu-port PATH]\n       lce --can-probe [--can-iface IF] [--can-seconds N]\n       lce [--config PATH] --can-poll [--can-iface IF] [--can-seconds N]\n       lce [--config PATH] --state-dump [--can-iface IF] [--can-seconds N]\n       lce [--config PATH] --prices-probe\n       lce [--config PATH] --solar-probe\n       lce [--config PATH] --plan-probe SOC\n       lce [--config PATH] --switches-probe\n       lce --write-probe WATTS   (WRITE_PORT/WRITE_SLAVE/WRITE_REG/WRITE_HOLD env; app must be stopped)\n       lce --rs485-probe [--rs485-ports P1,P2] [--rs485-bauds B1,B2] [--rs485-slaves HEX,...] [--rs485-sniff SECS]\n       lce --rs485-read \"[fc:]addr:count[,...]\" [--rs485-ports P1,P2] [--rs485-slaves N]   (reads only, 9600)\n       lce --zero-setpoint   (fail-safe: write 0 to the battery setpoint and exit)\n       lce --ev-probe | --ev-set-current A | --ev-start | --ev-stop   (needs hardware.ev_enabled; app must be stopped)\n       lce [--config PATH] --reset-web-password   (clear the web admin password; service must be stopped)"
+                    "unknown argument {other:?}\nusage: lce [--config PATH] [--rollback]\n       lce ev start|stop|probe|ac-enable|set-current N\n       lce probe mcu|can|rs485|prices|solar|switches|state|ev\n       (legacy flags still accepted: --ev-start, --mcu-probe, ...)\n       lce [--config PATH] --mcu-probe [--mcu-port PATH] [--mcu-timeout-ms N]\n       lce [--config PATH] --mcu-raw-dump SECS [--mcu-port PATH]\n       lce --can-probe [--can-iface IF] [--can-seconds N]\n       lce [--config PATH] --can-poll [--can-iface IF] [--can-seconds N]\n       lce [--config PATH] --state-dump [--can-iface IF] [--can-seconds N]\n       lce [--config PATH] --prices-probe\n       lce [--config PATH] --solar-probe\n       lce [--config PATH] --plan-probe SOC\n       lce [--config PATH] --switches-probe\n       lce --write-probe WATTS   (WRITE_PORT/WRITE_SLAVE/WRITE_REG/WRITE_HOLD env; app must be stopped)\n       lce --rs485-probe [--rs485-ports P1,P2] [--rs485-bauds B1,B2] [--rs485-slaves HEX,...] [--rs485-sniff SECS]\n       lce --rs485-read \"[fc:]addr:count[,...]\" [--rs485-ports P1,P2] [--rs485-slaves N]   (reads only, 9600)\n       lce --zero-setpoint   (fail-safe: write 0 to the battery setpoint and exit)\n       lce --ev-probe | --ev-set-current A | --ev-start | --ev-stop   (needs hardware.ev_enabled; app must be stopped)\n       lce [--config PATH] --reset-web-password   (clear the web admin password; service must be stopped)"
                 );
                 std::process::exit(2);
             }
