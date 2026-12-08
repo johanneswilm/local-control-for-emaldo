@@ -1641,7 +1641,7 @@ fn main() {
     let engine = policy::Engine::new(
         store.clone(),
         telem.clone(),
-        control::RegisterActuator::new(store.clone(), ctrl.clone()),
+        control::RegisterActuator::new(ctrl.clone()),
         Some(sleep),
     );
     let _ = engine;

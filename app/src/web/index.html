@@ -401,8 +401,8 @@ body:not(.adv) [data-adv] { display:none !important; }
           <option value="optimize:dp">Optimal</option>
         </select>
       </div>
-      <div><label>Max charge (W)</label><input id="p_charge" type="number" min="0" step="100" value="0" placeholder="no limit"></div>
-      <div><label>Max discharge (W)</label><input id="p_discharge" type="number" min="0" step="100" value="0" placeholder="no limit"></div>
+      <div><label>Max charge (W)</label><input id="p_charge" type="number" min="0" max="10800" step="100" value="0" placeholder="no limit" title="Whole-bank charge power; the bank is three 3.6 kW inverters, so 10800 W is the physical maximum. 0 means no cap."></div>
+      <div><label>Max discharge (W)</label><input id="p_discharge" type="number" min="0" max="10800" step="100" value="0" placeholder="no limit" title="Whole-bank discharge power; 10800 W is the physical maximum (three 3.6 kW inverters). 0 means no cap."></div>
       <div><label>Reserve (%)</label><input id="p_reserve" type="number" value="15"></div>
       <div><label>Absolute min (%)</label><input id="p_absmin" type="number" value="10" title="Hard floor, always defended: at or below it the battery is held and the house is bought from the grid"></div>
     </div>

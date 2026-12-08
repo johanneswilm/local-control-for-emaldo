@@ -700,8 +700,9 @@ pub struct ControlConfig {
     /// the serde default stays false for the bridge's own `Default`).
     #[serde(default)]
     pub writes_enabled: bool,
-    /// Register units per watt for power setpoints (vendor register
-    /// scaling is unconfirmed; the bench model uses 10 W/unit).
+    /// DEPRECATED and ignored: `0x0FD8` holds plain signed watts (live
+    /// verified), so a setpoint is never divided. Kept only so configs that
+    /// still carry the field (from the old 10 W/unit bench model) parse.
     #[serde(default = "default_power_scale")]
     pub power_scale: i32,
     /// Minimum interval between writes to the same register.
@@ -775,7 +776,7 @@ fn default_override_default() -> u8 {
     0x80
 }
 fn default_power_scale() -> i32 {
-    10
+    1
 }
 fn default_min_write_ms() -> u64 {
     5000

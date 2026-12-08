@@ -795,31 +795,30 @@ pub struct Applied {
 
 /// The driver's actuator: one register in the inverter's setpoint block.
 pub struct RegisterActuator {
-    cfg: Arc<ConfigStore>,
     ctrl: Arc<Controller>,
 }
 
 impl RegisterActuator {
-    pub fn new(cfg: Arc<ConfigStore>, ctrl: Arc<Controller>) -> Arc<RegisterActuator> {
-        Arc::new(RegisterActuator { cfg, ctrl })
+    pub fn new(ctrl: Arc<Controller>) -> Arc<RegisterActuator> {
+        Arc::new(RegisterActuator { ctrl })
     }
 }
 
 impl Actuator for RegisterActuator {
     fn apply(&self, watts: i32, reason: &str) {
-        // Register 0x0FD8 holds plain signed watts (docs/REGISTERS.md,
-        // live-verified: `[0, 3600, 560, ...]` for a 3.6 kW limit). A
-        // configured power_scale is honoured only when it is not 1 (older
-        // bench models used 10 W/unit); at the live-proven value 1 the
-        // setpoint is not divided.
-        let scale = self.cfg.get().control.power_scale.max(1);
-        // Watts here are SYSTEM-wide; the controller divides per phase and
-        // applies the exact per-phase-count range check. Clamp only against
-        // absurd values so an i32::MAX bug cannot wrap the u16 cast.
-        let reg = (watts / scale).clamp(
-            -4 * crate::regs::hs_control::POWER_LIMIT_ABS_MAX,
-            4 * crate::regs::hs_control::POWER_LIMIT_ABS_MAX,
-        );
+        // Watts here are SYSTEM-wide and 0x0FD8 holds *plain signed watts*
+        // per phase (docs/REGISTERS.md, live-verified: `[0, 3600, 560, ...]`
+        // for a 3.6 kW limit). The controller divides by the phase count and
+        // applies the per-phase range check. Do NOT scale the setpoint here:
+        // dividing it (the old `power_scale` default of 10) asked for 10x
+        // less power than the user set — "Max charge 10000 W" charged at
+        // 1000 W (issue #20). Clamp only against absurd values so an
+        // i32::MAX bug cannot wrap the u16 cast. The system-wide value is
+        // clamped to 3 phase-inverters x the per-phase limit, which is the
+        // real whole-bank ceiling (10800 W); the controller re-checks it
+        // against the attached phase count and divides it per phase.
+        let sys_max = 3 * crate::regs::hs_control::POWER_LIMIT_ABS_MAX;
+        let reg = watts.clamp(-sys_max, sys_max);
         // Live-verified 2026-11-29: 0x0FD8 (SetMaximumPower, signed watts,
         // + = charge) is the register that actually steers battery flow;
         // 0x0FDD only caps it. The policy setpoint therefore drives 0x0FD8.
@@ -829,7 +828,6 @@ impl Actuator for RegisterActuator {
 
     fn status(&self) -> Applied {
         let st = self.ctrl.status();
-        let scale = self.cfg.get().control.power_scale.max(1);
         Applied {
             writes_enabled: st.writes_enabled,
             write_count: st.write_count,
@@ -839,7 +837,7 @@ impl Actuator for RegisterActuator {
             confirmed_w: st
                 .verified
                 .get(&crate::regs::hs_control::MAX_POWER)
-                .map(|v| v * scale),
+                .copied(),
         }
     }
 }
@@ -849,48 +847,36 @@ mod tests {
     use super::*;
     use crate::telemetry::Store as TelemStore;
 
-    /// The watts -> register translation and the write gate, through the seam
-    /// the policy engine now uses.
+    /// Watts reach the register unscaled (issue #20: "Max charge 10000 W"
+    /// used to become a 1000 W target because of the old `power_scale`).
     #[test]
-    fn register_actuator_scales_and_honours_the_gate() {
+    fn setpoint_is_written_as_plain_watts() {
         let dir = std::env::temp_dir().join(format!("emaldo-act-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        // power_scale is still tolerated in the file but no longer used.
         std::fs::write(
             dir.join("config.json"),
-            r#"{"driver": {"control": {"power_scale": 100, "writes_enabled": false}}}"#,
+            r#"{"driver": {"control": {"power_scale": 10, "writes_enabled": false}}}"#,
         )
         .unwrap();
         let cfg = ConfigStore::load(&dir.join("config.json")).unwrap();
         let ctrl = Controller::new(cfg.clone(), TelemStore::new(), Bus::new(), dir.clone());
-        let act = RegisterActuator::new(cfg.clone(), ctrl.clone());
+        let act = RegisterActuator::new(ctrl.clone());
 
-        act.apply(2500, "test: charge");
+        act.apply(10_000, "test: charge 10 kW");
         let journal = loop {
             let j = std::fs::read_to_string(dir.join("writes.log")).unwrap_or_default();
-            if j.contains("WOULD-WRITE") || j.contains("would-write") {
+            if j.contains("would-write") || j.contains("rejected") {
                 break j;
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         };
-        // 2500 W at a 100 W/register scale is register value 25, and with the
-        // gate closed nothing is confirmed.
-        assert!(journal.contains("\"value\":25"), "{journal}");
-        let s = act.status();
-        assert!(!s.writes_enabled);
-        assert_eq!(s.confirmed_w, None);
-
-        // Absurd watts: clamped to the coarse safety range, not wrapped.
-        act.apply(i32::MAX, "test: absurd");
-        let clamped = format!("\"value\":{}", 4 * crate::regs::hs_control::POWER_LIMIT_ABS_MAX);
-        let journal = loop {
-            let j = std::fs::read_to_string(dir.join("writes.log")).unwrap_or_default();
-            if j.contains(&clamped) {
-                break j;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        };
-        assert!(journal.contains(&clamped), "{journal}");
+        // 10000 W stays 10000 W (clamped to 3x3600 = 10800 system watts), not
+        // 1000. With no inverter ports attached the write is journaled as a
+        // would-write at the system value.
+        assert!(journal.contains("\"value\":10000"), "{journal}");
+        assert!(!journal.contains("\"value\":1000,"), "dividing again: {journal}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

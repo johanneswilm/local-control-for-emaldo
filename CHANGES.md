@@ -1,5 +1,17 @@
 ## Unreleased
 
+- **Fixed: power setpoints were written 10x too small (issue #20).** A
+  leftover bench-model factor (`control.power_scale`, default 10) divided
+  every setpoint before it reached `0x0FD8`, so "Max charge 10000 W" charged
+  at ~1000 W while the status line still showed 10.0 kW. The register holds
+  plain signed watts (live-verified), so the setpoint is now written
+  unscaled; `power_scale` is deprecated and ignored (still parsed for old
+  configs). The whole-bank ceiling is the physical three-phase maximum,
+  3 × 3.6 kW = 10800 W; the Max charge/discharge inputs in the Plan tab are
+  clamped to it.
+
+## Unreleased
+
 - **Proactive current limiting (BAK pack-local cap).** The packs expose a
   pack-local current cap; the CAN poller now toggles it from the measured
   bank current with hysteresis (`policy.derate.proactive_current_limit`,
