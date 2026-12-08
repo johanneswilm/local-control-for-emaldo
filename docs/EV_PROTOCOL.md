@@ -44,6 +44,18 @@ EV-mode command is confirmed on hardware.
 > subsystem command; whether replaying it (or `perispy` arbitration) is what
 > re-enables the gun is the open question to test next.
 
+> **The gun is kept enabled by a continuous MCU control loop, not a one-time
+> boot handshake (2026-12-08, emulator capture).** The vendor app sends the
+> MCU `0x0008` (`EvGunControl`, 4 zero bytes), `0xFF11` (no data) and `0x0006`
+> (`07 01 04 00`) **every few seconds**, continuously — see
+> `bucket/` bespoke run `/sandbox/fake_mcu.log`. `0xFF11` is also the very
+> first frame at boot. This loop is what enables the EV gun; our driver only
+> *reads* the MCU (`read_snapshot`), it never sends `0x0008`/`0xFF11`, so when
+> the MCU stops (which it does — it hangs) the gun goes dark and nothing
+> re-enables it. **Fix:** run the same control loop from our driver, starting
+> at boot to catch the brief window the sidecar answers. The gun does not need
+> a secret handshake — it needs this enable stream.
+
 ## Status at a glance
 
 | Fact | Basis |

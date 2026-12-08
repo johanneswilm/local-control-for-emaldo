@@ -79,6 +79,18 @@ pub const CMD_READ_BSENSOR_REGISTER: u16 = 0x1015;
 #[allow(dead_code)]
 pub const CMD_READ_LIN_ADVANCED: u16 = 0x1019;
 
+// ---- sidecar control-write commands (low command space) ------------------
+// The vendor app sends these continuously to keep peripherals (notably the EV
+// gun) enabled — captured in the emulator (see docs/EV_PROTOCOL.md). Unlike
+// the 0x10xx reads they are writes into the sidecar's control space.
+/// `EvGunControl` — enables/drives the EV gun output. Default (all-zero) data.
+pub const CMD_EV_GUN_CONTROL: u16 = 0x0008;
+/// `LInControl` — input/grid-connection control. Default data `07 01 04 00`.
+pub const CMD_LIN_CONTROL: u16 = 0x0006;
+/// `0xFF11` — no data; the first frame the app sends at boot, re-sent
+/// periodically (subsystem/EV wake).
+pub const CMD_EV_SUBSYS: u16 = 0xFF11;
+
 pub const DEFAULT_TIMEOUT_MS: u64 = 800;
 
 #[derive(Clone, Debug)]
@@ -299,6 +311,25 @@ impl Client {
 
     pub fn read(&mut self, command: u16) -> Result<Vec<u8>, String> {
         self.request(command, &[])
+    }
+
+    /// Send a command without waiting for a reply (sidecar control writes are
+    /// not always acknowledged). Returns immediately.
+    pub fn send(&mut self, command: u16, data: &[u8]) -> Result<(), String> {
+        let seq = self.seq;
+        self.seq = self.seq.wrapping_add(1).max(1);
+        let frame = encode(TYPE_REQUEST, seq, command, data)?;
+        self.port.write_all(&frame)
+    }
+
+    /// One round of the sidecar control writes the vendor app sends to keep
+    /// peripherals (the EV gun) enabled: `0xFF11`, `0x0008 EvGunControl` and
+    /// `0x0006 LInControl`. Read replies are left in the buffer for the poll.
+    pub fn control_burst(&mut self) -> Result<(), String> {
+        self.send(CMD_EV_SUBSYS, &[])?;
+        self.send(CMD_EV_GUN_CONTROL, &[0, 0, 0, 0])?;
+        self.send(CMD_LIN_CONTROL, &[0x07, 0x01, 0x04, 0x00])?;
+        Ok(())
     }
 }
 
@@ -996,6 +1027,22 @@ mod tests {
         // The same frame the vendor app sends for a 0x1000 read at seq 0x52.
         let got = encode(TYPE_REQUEST, 0x0052, CMD_READ_GLOBAL_ERR, &[]).unwrap();
         assert_eq!(got, hexbytes("000001060052000010000044"));
+    }
+
+    #[test]
+    fn control_burst_frames_are_the_captured_control_writes() {
+        // From the emulator capture (fake_mcu.log): 0xFF11 no data,
+        // 0x0008 EvGunControl 00 00 00 00, 0x0006 LInControl 07 01 04 00.
+        let sub = encode(TYPE_REQUEST, 2, CMD_EV_SUBSYS, &[]).unwrap();
+        assert_eq!(decode(&sub).unwrap().command, 0xFF11);
+        let ev = encode(TYPE_REQUEST, 2, CMD_EV_GUN_CONTROL, &[0, 0, 0, 0]).unwrap();
+        let f = decode(&ev).unwrap();
+        assert_eq!(f.command, 0x0008);
+        assert_eq!(f.data, vec![0, 0, 0, 0]);
+        let lin = encode(TYPE_REQUEST, 2, CMD_LIN_CONTROL, &[0x07, 0x01, 0x04, 0x00]).unwrap();
+        let f = decode(&lin).unwrap();
+        assert_eq!(f.command, 0x0006);
+        assert_eq!(f.data, vec![0x07, 0x01, 0x04, 0x00]);
     }
 
     #[test]

@@ -130,6 +130,12 @@ pub struct HardwareConfig {
     pub mcu_baud: u32,
     #[serde(default = "default_mcu_timeout_ms")]
     pub mcu_timeout_ms: u64,
+    /// Send the sidecar control writes (`0xFF11`, `0x0008 EvGunControl`,
+    /// `0x0006 LInControl`) that the vendor app uses to keep peripherals —
+    /// notably the EV gun — enabled. Off by default; only meaningful where the
+    /// sidecar answers (it hangs soon after boot). See docs/EV_PROTOCOL.md.
+    #[serde(default)]
+    pub mcu_control: bool,
     /// Read-only SocketCAN listener for the DIN cabinet/BMS bus.
     #[serde(default)]
     pub can_listen: bool,
@@ -1139,6 +1145,7 @@ impl Default for HardwareConfig {
             mcu_port: default_mcu_port(),
             mcu_baud: default_mcu_baud(),
             mcu_timeout_ms: default_mcu_timeout_ms(),
+            mcu_control: false,
             can_listen: false,
             can_poll: false,
             can_iface: default_can_iface(),

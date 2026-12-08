@@ -387,8 +387,27 @@ impl Poller {
                         "mcu",
                         format!("MCU connected {} (read-only Bmtp)", cfg.hardware.mcu_port),
                     );
+                    // Send the sidecar control writes immediately — the sidecar
+                    // only answers for a short window after boot, so if enabled
+                    // this must fire at once, then on every poll, to keep the
+                    // EV gun enabled (see docs/EV_PROTOCOL.md).
+                    if cfg.hardware.mcu_control {
+                        match client.control_burst() {
+                            Ok(()) => self.telem.add_event(
+                                "info",
+                                "mcu",
+                                "sent sidecar control burst (0xFF11/0x0008/0x0006)",
+                            ),
+                            Err(e) => self
+                                .telem
+                                .add_event("warn", "mcu", format!("control burst: {e}")),
+                        }
+                    }
                     loop {
                         self.poll_mcu();
+                        if cfg.hardware.mcu_control {
+                            let _ = client.control_burst();
+                        }
                         let snap = mcu_proto::read_snapshot(&mut client, true);
                         if snap.responses > 0 && !announced_online {
                             announced_online = true;
