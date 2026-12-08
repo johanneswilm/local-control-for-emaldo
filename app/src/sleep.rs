@@ -136,7 +136,15 @@ impl SleepController {
             let st = self.telem.current();
             let s = st.ev.session.as_str();
             st.ev.available
-                && (s == "charging" || s == "starting" || s == "stopping" || st.ev.ready)
+                && (s == "charging"
+                    || s == "starting"
+                    || s == "stopping"
+                    || st.ev.ready
+                    // The policy wants to charge (auto mode): keep the rail up
+                    // so the gun can power on and become ready in the first
+                    // place (otherwise a silent gun would never be woken and
+                    // could never become ready).
+                    || st.ev.desired_current_a > 0)
         };
         let want = want && !silent && !ev_busy;
         let mut sleeping = self.sleeping.lock().unwrap();

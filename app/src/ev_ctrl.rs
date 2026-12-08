@@ -826,13 +826,17 @@ pub fn start(
             };
             let mut session: Option<Session> = None;
             let mut error_streak = 0u32;
-            // The EV gun is powered from the inverter rail and its controller
-            // needs a few seconds after the rail is up before it answers on
-            // serial. On a fresh driver start, give it ~5 s before the first
-            // read instead of logging an immediate timeout.
-            if ctx.hw().ev_enabled {
-                std::thread::sleep(Duration::from_secs(5));
-            }
+            // The EV gun is powered from the inverter rail. Sleep is a *held*
+            // signal: the inverters auto-wake ~15-20 s after the last
+            // "stay asleep" write, and sleep.rs stops re-asserting it while an
+            // EV session is active (see SleepController). Skip polling until
+            // that auto-wake window has passed so we don't log timeouts against
+            // a still-asleep rail — but keep servicing commands meanwhile.
+            let settle_until = if ctx.hw().ev_enabled {
+                Instant::now() + Duration::from_secs(20)
+            } else {
+                Instant::now()
+            };
             loop {
                 let interval = Duration::from_secs(ctx.hw().ev_poll_interval_secs.max(1));
                 let deadline = Instant::now() + interval;
@@ -866,7 +870,9 @@ pub fn start(
                         Err(RecvTimeoutError::Disconnected) => return,
                     }
                 }
-                tick(&ctx, &mut session, &mut error_streak);
+                if Instant::now() >= settle_until {
+                    tick(&ctx, &mut session, &mut error_streak);
+                }
             }
         })
         .expect("spawn evctrl");
