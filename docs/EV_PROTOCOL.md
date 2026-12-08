@@ -189,6 +189,14 @@ and the per‑phase current is directly the amps the car is drawing.
 
 ## How to actually start charging (confirmed on hardware)
 
+**Prerequisite — power the gun:** the EV-gun board is powered by the inverter
+**AC output**, enabled with Modbus FC16 `0x0FD3 = 1` (`ToggleAlternatingCurrent`)
+to each inverter over RS485. This is *not* the MCU sysfs `inverter_*` run switch:
+without `0x0FD3=1` the gun board has no AC and never answers on USB4 (all reads
+time out). The driver writes it automatically when an EV session wakes
+(`bus::enable_ac_output_all`, after joelagrell's fork), and because sleep is a
+held signal the inverters auto-wake ~15–20 s after it is released.
+
 The vendor app on this unit will **not** start a session on its own — it waits
 for an EV‑mode command from the cloud (see `0x29`/`0x31` in `PROTOCOL.md`).
 On our dead‑cloud box the direct sequence that works against the gun is:
