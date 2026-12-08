@@ -1,3 +1,19 @@
+## Unreleased
+
+- **Proactive current limiting (BAK pack-local cap).** The packs expose a
+  pack-local current cap; the CAN poller now toggles it from the measured
+  bank current with hysteresis (`policy.derate.proactive_current_limit`,
+  trip/release A + hold-off), decoding the pack's state into
+  `battery/current_limiting`. Logged and published as a "Proactive current
+  limiting" binary sensor. Independent of — and in front of — the inverter
+  setpoint.
+- **All protection settings are in the web UI.** Settings → Battery /
+  hardware now edits the whole `policy.derate` block (temperature bands,
+  SOC taper/full/empty, cell-voltage band, rated power ceilings, current
+  limit trip/release/hold-off and the master switches) and the
+  `control.deadman_secs`, next to reserve and absolute min. Previously only
+  a subset was reachable through the page.
+
 ## v0.16.0 — 2026-12-08
 
 - **Ported from Joel Agrell's fork:** 2 s meter polling with a smoothed

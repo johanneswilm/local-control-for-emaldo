@@ -471,6 +471,17 @@ pub struct DerateConfig {
     pub max_charge_w: i32,
     /// Hard ceiling on the whole-bank discharge power (W, 0 = none).
     pub max_discharge_w: i32,
+    /// Proactive current limiting: while `|battery current|` stays above
+    /// `current_limit_trip_a`, ask the packs to cap their own current at
+    /// ~20 A (BAK `7E D3 01 07`), released at `current_limit_release_a`
+    /// with a fixed hold-off (hysteresis). Protective, pack-local; the
+    /// packs refuse it when they cannot comply.
+    pub proactive_current_limit: bool,
+    pub current_limit_trip_a: f64,
+    pub current_limit_release_a: f64,
+    /// Hold the limiter on this many seconds after the current falls
+    /// below the release threshold before asking for it off.
+    pub current_limit_holdoff_s: u64,
 }
 
 impl Default for DerateConfig {
@@ -495,6 +506,10 @@ impl Default for DerateConfig {
             // Three inverters at 3.6 kW each: the whole-bank ceiling.
             max_charge_w: 10800,
             max_discharge_w: 10800,
+            proactive_current_limit: true,
+            current_limit_trip_a: 45.0,
+            current_limit_release_a: 25.0,
+            current_limit_holdoff_s: 60,
         }
     }
 }
@@ -1919,6 +1934,25 @@ mod shared_doc_tests {
         // register path to the vendor app.
         assert!(ControlConfig::default().writes_enabled);
         assert!(!crate::bridge::config::Config::default().control.writes_enabled);
+    }
+
+    #[test]
+    fn derate_and_deadman_defaults_and_parse() {
+        let d = DerateConfig::default();
+        assert!(d.enabled && d.proactive_current_limit);
+        assert_eq!(d.soc_hard_stop_percent, 99.5);
+        assert_eq!(d.max_charge_w, 10800);
+        // A partial section keeps the rest of the defaults.
+        let p: PolicyConfig = serde_json::from_value(
+            serde_json::json!({"derate": {"enabled": false, "max_charge_w": 5000}}),
+        )
+        .unwrap();
+        assert!(!p.derate.enabled);
+        assert_eq!(p.derate.max_charge_w, 5000);
+        assert_eq!(p.derate.max_discharge_w, 10800);
+        let c: ControlConfig = serde_json::from_value(serde_json::json!({"deadman_secs": 30})).unwrap();
+        assert_eq!(c.deadman_secs, 30);
+        assert_eq!(ControlConfig::default().deadman_secs, 120);
     }
 
     #[test]

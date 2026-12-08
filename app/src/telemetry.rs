@@ -61,6 +61,9 @@ pub struct BatteryState {
     /// Highest cell voltage of any pack (mV; 0 = unknown).
     #[serde(default)]
     pub cell_max_mv: u16,
+    /// The packs' proactive current-limiting mode is on (20 A pack cap).
+    #[serde(default)]
+    pub current_limiting: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -189,6 +192,10 @@ pub struct CanBattery {
     /// BAK state block 6: pack is currently taking charge current.
     #[serde(default)]
     pub charging: bool,
+    /// BAK state block 6 byte[3]: proactive current-limiting mode on (20 A
+    /// cap). `None` when the pack did not report its state block.
+    #[serde(default)]
+    pub current_limiting: bool,
     pub last_seen: u64,
 }
 

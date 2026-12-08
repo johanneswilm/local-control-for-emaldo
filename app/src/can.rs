@@ -285,6 +285,12 @@ impl BakData {
     pub fn charging(&self) -> bool {
         self.state.get(2).map(|b| b & 0x40 != 0).unwrap_or(false)
     }
+    /// Proactive current-limiting mode (BAK state block 6 byte[3], read by
+    /// the vendor `GetCurrentLimitingMode`): 1 = limiter on (20 A cap), 0 =
+    /// off. None when the state block was not in the report.
+    pub fn current_limiting(&self) -> Option<bool> {
+        self.state.get(3).map(|b| *b != 0)
+    }
 }
 
 fn be16(d: &[u8], o: usize) -> Option<u16> {
@@ -405,6 +411,7 @@ pub fn parse_battery_cells(m: &DinMessage) -> Option<CanBattery> {
         temp_max_c: tmax,
         charge_mos_open: bak.charge_mos_open(),
         charging: bak.charging(),
+        current_limiting: bak.current_limiting().unwrap_or(false),
         last_seen: crate::telemetry::now_unix(),
     })
 }
@@ -733,6 +740,7 @@ mod tests {
             temp_max_c: 20.0,
             charge_mos_open: false,
             charging: false,
+            current_limiting: false,
             last_seen: 0,
         };
         let packs = vec![

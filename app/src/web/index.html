@@ -603,6 +603,27 @@ body:not(.adv) [data-adv] { display:none !important; }
       <div data-adv><label>Optimizer: min price spread (EUR/kWh)</label><input id="cfg_opt_spread" type="number" step="0.005" value="0.03"></div>
       <div data-adv><label>Optimizer: round-trip efficiency</label><input id="cfg_opt_eta" type="number" step="0.01" value="0.9"></div>
       <div data-adv><label>Optimizer: max charge to SOC (%)</label><input id="cfg_opt_max" type="number" value="100"></div>
+      <div><label><input id="cfg_derate" type="checkbox"> Battery protection (temperature / SOC / cell-voltage derating)</label></div>
+      <div data-adv><label>Charge temp min (°C, below = no charge)</label><input id="cfg_d_charge_min" type="number" step="0.5" value="0"></div>
+      <div data-adv><label>Charge temp max (°C, above = no charge)</label><input id="cfg_d_charge_max" type="number" step="0.5" value="55"></div>
+      <div data-adv><label>Charge derate low band (°C)</label><input id="cfg_d_charge_lo" type="number" step="0.5" value="5"></div>
+      <div data-adv><label>Charge derate high band (°C)</label><input id="cfg_d_charge_hi" type="number" step="0.5" value="45"></div>
+      <div data-adv><label>Discharge temp min (°C)</label><input id="cfg_d_disch_min" type="number" step="0.5" value="-20"></div>
+      <div data-adv><label>Discharge temp max (°C)</label><input id="cfg_d_disch_max" type="number" step="0.5" value="60"></div>
+      <div data-adv><label>Discharge derate high band (°C)</label><input id="cfg_d_disch_hi" type="number" step="0.5" value="50"></div>
+      <div data-adv><label>Charge taper start SOC (%)</label><input id="cfg_d_soc_taper" type="number" step="0.5" value="95"></div>
+      <div data-adv><label>Charge blocked at SOC (%)</label><input id="cfg_d_soc_full" type="number" step="0.5" value="99.5"></div>
+      <div data-adv><label>Discharge taper start SOC (%)</label><input id="cfg_d_soc_dlo" type="number" step="0.5" value="10"></div>
+      <div data-adv><label>Discharge blocked at SOC (%)</label><input id="cfg_d_soc_empty" type="number" step="0.5" value="3"></div>
+      <div data-adv><label>Cell derate high (mV)</label><input id="cfg_d_cell_hi" type="number" step="10" value="3300"></div>
+      <div data-adv><label>Cell discharge floor (mV)</label><input id="cfg_d_cell_lo" type="number" step="10" value="2900"></div>
+      <div data-adv><label>Max whole-bank charge (W, 0 = none)</label><input id="cfg_d_max_charge" type="number" step="100" value="10800"></div>
+      <div data-adv><label>Max whole-bank discharge (W, 0 = none)</label><input id="cfg_d_max_discharge" type="number" step="100" value="10800"></div>
+      <div><label><input id="cfg_d_climit" type="checkbox"> Proactive current limiting (pack-local cap when current is high)</label></div>
+      <div data-adv><label>Current-limit trip (A)</label><input id="cfg_d_climit_trip" type="number" step="1" value="45"></div>
+      <div data-adv><label>Current-limit release (A)</label><input id="cfg_d_climit_rel" type="number" step="1" value="25"></div>
+      <div data-adv><label>Current-limit hold-off (s)</label><input id="cfg_d_climit_hold" type="number" step="1" value="60"></div>
+      <div data-adv><label>Setpoint dead-man (s, 0 = off)</label><input id="cfg_deadman" type="number" step="1" value="120" title="If no setpoint decision arrives for this long while a non-zero setpoint is latched, zero it"></div>
       <div data-adv><label>CAN listen (BMS)</label><select id="cfg_can"><option value="true">on</option><option value="false">off</option></select></div>
       <div data-adv><label>CAN active poll (takeover)</label><select id="cfg_can_poll"><option value="false">off</option><option value="true">on</option></select></div>
       <div data-adv><label>Grid meter</label><select id="cfg_meter"><option value="true">on</option><option value="false">off</option></select></div>

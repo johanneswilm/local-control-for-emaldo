@@ -127,6 +127,7 @@ pub fn publish_state(c: &Client, base: &str, st: &State, policy: &crate::config:
     p("derate/requested_w", st.derate.requested_w.into());
     p("derate/applied_w", st.derate.applied_w.into());
     p("derate/limit", st.derate.limit.clone().into());
+    p("battery/current_limiting", st.battery.current_limiting.into());
     p("pv/power_w", st.pv.power_w.into());
     p("load/net_w", st.load.net_w.into());
     if st.prices.enabled || !st.prices.today.is_empty() {
@@ -378,6 +379,9 @@ pub fn publish_discovery(
     add("binary_sensor", "derate_discharge_blocked", "Discharging blocked (protection)", serde_json::json!({
         "stat_t": format!("{base}/derate/discharge_blocked"), "payload_on": true, "payload_off": false,
         "dev_cla": "problem"}));
+    add("binary_sensor", "current_limiting", "Proactive current limiting", serde_json::json!({
+        "stat_t": format!("{base}/battery/current_limiting"), "payload_on": true, "payload_off": false,
+        "icon": "mdi:current-dc"}));
     add("sensor", "pv_power", "PV power", serde_json::json!({
         "stat_t": format!("{base}/pv/power_w"), "unit_of_meas": "W", "dev_cla": "power", "stat_cla": "measurement"}));
     add("sensor", "load_net_power", "Load net power", serde_json::json!({

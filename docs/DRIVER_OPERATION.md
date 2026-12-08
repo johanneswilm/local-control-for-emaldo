@@ -185,6 +185,12 @@ outside their safe envelope. The two roles split that differently:
   separate, user-facing setting — the derating SOC taper is a protection
   floor and may sit below them.
 
+  Every field of `policy.derate` and `control.deadman_secs` is editable in
+  **Settings → Battery / hardware** (the derating and proactive-current
+  rows; the band fields are under the advanced toggle), and there is a
+  master checkbox for the whole derating block. A pack-local current cap
+  runs alongside (see "Proactive current limiting" below).
+
 The **setpoint dead-man** (`control.deadman_secs`, default 120 s) covers
 the case the telemetry watchdog does not: the process is alive but its
 setpoint decisions have stopped, while a non-zero value is latched in
@@ -352,6 +358,27 @@ address (17/18/19). The packs answer with an echo, block 6 byte[2]
 flips to 0x40 (charging), and charge current flows within seconds.
 There is no `cansend` on the box; a small SocketCAN C program compiled
 with the on-box gcc does the job.
+
+## Proactive current limiting (BAK pack-local cap)
+
+Besides the inverter power setpoint, the packs expose a pack-local
+current cap: **`7E 00 D3 01 07 <chk> 0D`** switches each pack into
+current-limiting mode (~20 A), **`7E 00 D3 03 02 02 04 <chk> 0D`**
+releases it (CHK = xor ^ sum8 of the body, `0D` = CR; same frame layout
+as the charge-MOS `D3` commands). The pack reports its state in BAK
+state block 6 byte[3] (`1` = limiting on, `0` = off), which the CAN
+poller decodes into `CanBattery.current_limiting` and the bank aggregate
+`battery/current_limiting`.
+
+The driver toggles it from the measured bank current with hysteresis
+(`policy.derate.proactive_current_limit`, on by default): apply above
+`current_limit_trip_a`, release below `current_limit_release_a` after
+`current_limit_holdoff_s`, rate-limited to one toggle per ~5 s per run,
+and only when `control.writes_enabled`. This is independent of the
+derating clamp — it makes the packs enforce their own cap rather than
+only relying on the inverter setpoint. Each transition is logged
+(`battery` events) and published as the "Proactive current limiting"
+binary sensor in Home Assistant.
 
 ## The MCU link (sidecar)
 

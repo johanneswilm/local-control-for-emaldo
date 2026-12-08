@@ -1536,6 +1536,30 @@ function fillSettingsFields(CFG) {
   const op = po.optimizer || {};
   $("cfg_opt_margin").value = op.reserve_margin_percent ?? 0;
   $("cfg_sleep").checked = !(po.sleep && po.sleep.enabled === false);
+  const dr = po.derate || {};
+  if ($("cfg_derate")) $("cfg_derate").checked = dr.enabled !== false;
+  const dnum = (id, v, d) => { const e = $(id); if (e) e.value = (v === undefined || v === null) ? d : v; };
+  dnum("cfg_d_charge_min", dr.charge_temp_min_c, 0);
+  dnum("cfg_d_charge_max", dr.charge_temp_max_c, 55);
+  dnum("cfg_d_charge_lo", dr.charge_derate_temp_low_c, 5);
+  dnum("cfg_d_charge_hi", dr.charge_derate_temp_high_c, 45);
+  dnum("cfg_d_disch_min", dr.discharge_temp_min_c, -20);
+  dnum("cfg_d_disch_max", dr.discharge_temp_max_c, 60);
+  dnum("cfg_d_disch_hi", dr.discharge_derate_temp_high_c, 50);
+  dnum("cfg_d_soc_taper", dr.soc_taper_start_percent, 95);
+  dnum("cfg_d_soc_full", dr.soc_hard_stop_percent, 99.5);
+  dnum("cfg_d_soc_dlo", dr.soc_taper_discharge_start_percent, 10);
+  dnum("cfg_d_soc_empty", dr.soc_empty_percent, 3);
+  dnum("cfg_d_cell_hi", dr.cell_derate_high_mv, 3300);
+  dnum("cfg_d_cell_lo", dr.cell_empty_mv, 2900);
+  dnum("cfg_d_max_charge", dr.max_charge_w, 10800);
+  dnum("cfg_d_max_discharge", dr.max_discharge_w, 10800);
+  if ($("cfg_d_climit")) $("cfg_d_climit").checked = dr.proactive_current_limit !== false;
+  dnum("cfg_d_climit_trip", dr.current_limit_trip_a, 45);
+  dnum("cfg_d_climit_rel", dr.current_limit_release_a, 25);
+  dnum("cfg_d_climit_hold", dr.current_limit_holdoff_s, 60);
+  const ct = CFG.control || {};
+  if ($("cfg_deadman")) $("cfg_deadman").value = ct.deadman_secs ?? 120;
   $("cfg_opt_spread").value = op.min_spread_eur_kwh ?? 0.03;
   $("cfg_opt_eta").value = op.round_trip_eff ?? 0.9;
   $("cfg_opt_max").value = op.max_soc_percent ?? 100;
@@ -1669,6 +1693,31 @@ async function saveSettings() {
   pol.reserve_percent = n("cfg_reserve", 15);
   pol.absolute_min_percent = n("cfg_absmin", 10);
   pol.sleep = Object.assign(pol.sleep || {}, { enabled: $("cfg_sleep").checked });
+  const der = Object.assign(pol.derate || {}, {
+    enabled: $("cfg_derate").checked,
+    charge_temp_min_c: n("cfg_d_charge_min", 0),
+    charge_temp_max_c: n("cfg_d_charge_max", 55),
+    charge_derate_temp_low_c: n("cfg_d_charge_lo", 5),
+    charge_derate_temp_high_c: n("cfg_d_charge_hi", 45),
+    discharge_temp_min_c: n("cfg_d_disch_min", -20),
+    discharge_temp_max_c: n("cfg_d_disch_max", 60),
+    discharge_derate_temp_high_c: n("cfg_d_disch_hi", 50),
+    soc_taper_start_percent: n("cfg_d_soc_taper", 95),
+    soc_full_percent: Math.max(n("cfg_d_soc_taper", 95), n("cfg_d_soc_full", 100)),
+    soc_hard_stop_percent: n("cfg_d_soc_full", 99.5),
+    soc_taper_discharge_start_percent: Math.max(n("cfg_d_soc_dlo", 10), n("cfg_d_soc_empty", 3)),
+    soc_empty_percent: n("cfg_d_soc_empty", 3),
+    cell_derate_high_mv: Math.round(n("cfg_d_cell_hi", 3300)),
+    cell_empty_mv: Math.round(n("cfg_d_cell_lo", 2900)),
+    max_charge_w: Math.max(0, Math.round(n("cfg_d_max_charge", 0))),
+    max_discharge_w: Math.max(0, Math.round(n("cfg_d_max_discharge", 0))),
+    proactive_current_limit: $("cfg_d_climit").checked,
+    current_limit_trip_a: n("cfg_d_climit_trip", 45),
+    current_limit_release_a: n("cfg_d_climit_rel", 25),
+    current_limit_holdoff_s: Math.max(0, Math.round(n("cfg_d_climit_hold", 60))),
+  });
+  pol.derate = der;
+  if ($("cfg_deadman")) c.control = Object.assign(c.control || {}, { deadman_secs: Math.max(0, Math.round(n("cfg_deadman", 120))) });
   pol.optimizer = Object.assign(pol.optimizer || {}, {
     min_spread_eur_kwh: n("cfg_opt_spread", 0.03),
     round_trip_eff: n("cfg_opt_eta", 0.9), max_soc_percent: n("cfg_opt_max", 100),
