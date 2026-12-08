@@ -128,6 +128,38 @@ and `docs/API.md` for the REST API.
    protocol the takeover bridge (`bridge/`) implements; the bridge does not
    currently work end to end (bug under active investigation).
 
+### Built-in EV charger (EV-gun) — confirmed 2026-12-08
+
+* The gun is a plain Modbus-RTU slave on `/dev/ttyCH9344USB4` (9600 8N1, slave
+  `0x01`, CRC-16/Modbus **high byte first**), protocol in `EV_PROTOCOL.md`.
+  Identity: firmware `V2.2.4.240311`, serial `V1205203_2346` (records `0x34` =
+  firmware, `0x35` = serial). State `0x0a`: `0x00` idle, `0x02` ready, `0x04`
+  transient. Records `0x00/02/04` = L1/L2/L3 voltage, `0x01/03/05` = current
+  (big-endian IEEE-754 f32). Start = set current (moves state to `0x02`) then
+  `0x10 00 30` (write-ACK `ff ff` is normal, not a refusal).
+* **The EV-gun board is powered by the inverter AC OUTPUT, enabled with Modbus
+  FC16 `0x0FD3 = 1` (`ToggleAlternatingCurrent`) to each inverter over RS485**
+  — *not* by the MCU sysfs `inverter_*` run switches. This is what makes the gun
+  answer serial. Our driver writes it automatically when an EV session wakes
+  (`bus::enable_ac_output_all`, credited to joelagrell's fork). Verified live: a
+  car charged at 12 A three-phase (~8.2 kW).
+* Sleep is a *held* signal: the inverters auto-wake ~15-20 s after the last
+  "stay asleep" write, so starting EV releases sleep and waits for the rail.
+
+### MCU / sidecar — confirmed 2026-12-08
+
+* The MCU is **healthy and not required for any feature** (EV included). It is a
+  normal Din device driven over `/dev/mcu1` via `mcu_driver.ko`; userspace uses
+  **sysfs** (`/sys/class/mcu/mcu1/inverter_*`, `ev_red/green`, `con_power`,
+  `mcu_status`, …) — the vendor app does the same via literal `echo N > …`
+  commands, not raw Bmtp frames (raw `write()` to `/dev/mcu1` fails EFAULT).
+* Idle when unopened; polls while a process holds the device. Din frames parse
+  when driven (`Din_data_analysis`, `Din_xor`), so the link is alive.
+* `temperature = -999` is the MCU's "no reading" sentinel, not a fault. The only
+  MCU-only nicety is gun-status telemetry (`0x100a`/`0x1012`) — cosmetic.
+* No custom sidecar firmware or SWD work is needed. (The vendor firmware image
+  is archived at `firmware/ota/sidecar-1.0.4.bin` for reference/any future need.)
+
 ## Practical notes
 
 * BLE: fixed AES key/IV (`bleredir.py`), service `156df971-…`, write char
