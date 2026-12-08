@@ -361,6 +361,18 @@ pub struct PolicyConfig {
     /// Discharge power limit in watts (0 = no policy limit).
     #[serde(default)]
     pub discharge_limit_w: i32,
+    /// Main-fuse current (A per phase) used by the EV transient assist: when the
+    /// car is charging and grid import would exceed `fuse_limit_a −
+    /// fuse_margin_a`, the battery briefly discharges the shortfall so the house
+    /// stays under the fuse while the EV current ramps down. 0 = no assist.
+    #[serde(default)]
+    pub fuse_limit_a: f64,
+    /// Safety margin (A per phase) kept below `fuse_limit_a` for the assist.
+    #[serde(default = "default_fuse_margin")]
+    pub fuse_margin_a: f64,
+    /// Enable the EV transient battery assist (see `fuse_limit_a`).
+    #[serde(default)]
+    pub ev_fuse_assist: bool,
     /// Anti-reflux: cap battery discharge when grid export would exceed
     /// this many watts (0 = disabled). Basic implementation — not a
     /// substitute for a certified anti-reflux device.
@@ -774,6 +786,9 @@ impl Default for PolicyConfig {
             absolute_min_percent: default_absolute_min(),
             charge_limit_w: 0,
             discharge_limit_w: 0,
+            fuse_limit_a: 0.0,
+            fuse_margin_a: default_fuse_margin(),
+            ev_fuse_assist: false,
             grid_limit_w: 0,
             override_slots: Vec::new(),
             override_repeat: false,
@@ -1049,6 +1064,9 @@ fn default_meter_baud() -> u32 {
 }
 fn default_meter_slave() -> u8 {
     1
+}
+fn default_fuse_margin() -> f64 {
+    1.0
 }
 fn default_meter_interval() -> u64 {
     2

@@ -808,6 +808,30 @@ fn plain_summary(
 }
 
 
+/// Battery discharge (W, positive number) to cover a grid-import spike during
+/// EV charging so house + EV stays under `fuse_limit_a − fuse_margin_a`. Zero
+/// unless the assist is on, the car is charging, import exceeds the budget and
+/// the SOC is above the discharge floor. Bounded by `discharge_limit_w`.
+fn ev_fuse_assist(policy: &crate::config::PolicyConfig, st: &crate::telemetry::State) -> i32 {
+    if !policy.ev_fuse_assist || policy.fuse_limit_a <= 0.0 || st.ev.charging_w <= 200.0 {
+        return 0;
+    }
+    if st.battery.soc_percent <= discharge_floor(policy) {
+        return 0;
+    }
+    let v = if st.meter.voltage_v[0] > 180.0 {
+        st.meter.voltage_v[0]
+    } else {
+        230.0
+    };
+    let budget_w = (policy.fuse_limit_a - policy.fuse_margin_a.max(0.0)) * 3.0 * v;
+    let excess_w = st.grid.net_w - budget_w;
+    if excess_w <= 0.0 {
+        return 0;
+    }
+    (excess_w.round() as i32).min(policy.discharge_limit_w.max(0))
+}
+
 /// The cached plan's action for the current slot, with the reserve clamp
 /// applied fresh every tick (SOC may have crossed the floor since the plan
 /// was computed).
@@ -826,6 +850,12 @@ fn current_action(
         None => (plan.now_power_w, plan.now_intent),
     };
     let mut w = follow_house(intent, w, policy, st);
+    // EV transient fuse assist: cover a spike from the battery so the house
+    // stays under the main fuse while the EV ramps down.
+    let assist = ev_fuse_assist(policy, st);
+    if assist > 0 {
+        w = w.min(-assist);
+    }
     if w < 0 && st.battery.soc_percent <= discharge_floor(policy) {
         w = 0;
     }
@@ -1675,6 +1705,28 @@ mod tests {
         let mut s2 = state_with_soc(50.0);
         s2.grid.net_w = 800.0;
         assert_eq!(compute_setpoint(&c, &s2).0, 0);
+    }
+
+    #[test]
+    fn ev_fuse_assist_covers_spikes_during_charging() {
+        let mut c = cfg_with("optimize");
+        c.ev_fuse_assist = true;
+        c.fuse_limit_a = 16.0;
+        c.fuse_margin_a = 1.0;
+        c.discharge_limit_w = 10000;
+        let mut s = state_with_soc(60.0);
+        s.meter.voltage_v = [230.0, 230.0, 230.0];
+        s.ev.charging_w = 8000.0;
+        // Budget = (16-1)*3*230 = 10350 W. Grid 12000 -> excess 1650 W.
+        s.grid.net_w = 12000.0;
+        assert_eq!(ev_fuse_assist(&c, &s), 1650);
+        // Under budget -> no assist.
+        s.grid.net_w = 9000.0;
+        assert_eq!(ev_fuse_assist(&c, &s), 0);
+        // Not charging -> no assist even over budget.
+        s.grid.net_w = 12000.0;
+        s.ev.charging_w = 0.0;
+        assert_eq!(ev_fuse_assist(&c, &s), 0);
     }
 
     #[test]
