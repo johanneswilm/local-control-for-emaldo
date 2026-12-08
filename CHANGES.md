@@ -1,4 +1,4 @@
-## Unreleased
+## v0.16.0 — 2026-12-08
 
 - **Ported from Joel Agrell's fork:** 2 s meter polling with a smoothed
   `meter.net_w_avg` (the EV fuse limiter now reacts to house spikes ~7× faster),
