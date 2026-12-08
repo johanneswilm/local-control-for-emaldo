@@ -1,4 +1,4 @@
-## Unreleased
+## v0.17.0 — 2026-12-09
 
 - **Fixed: power setpoints were written 10x too small (issue #20).** A
   leftover bench-model factor (`control.power_scale`, default 10) divided
@@ -9,9 +9,6 @@
   configs). The whole-bank ceiling is the physical three-phase maximum,
   3 × 3.6 kW = 10800 W; the Max charge/discharge inputs in the Plan tab are
   clamped to it.
-
-## Unreleased
-
 - **Proactive current limiting (BAK pack-local cap).** The packs expose a
   pack-local current cap; the CAN poller now toggles it from the measured
   bank current with hysteresis (`policy.derate.proactive_current_limit`,
