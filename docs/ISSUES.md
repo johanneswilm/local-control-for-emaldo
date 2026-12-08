@@ -35,6 +35,19 @@ history lives in `CHANGES.md`.
   None of them feed live control; battery/grid truth is CAN + b-sensor.
 
 ## 3. Sidecar Bmtp layer silent (Din layer alive)
+- **Refined 2026-12-08 21:45 — the Din link works; only the MCU sits idle
+  when unopened.** With nothing holding `/dev/mcu1`: zero `irq_work`/`mask`/
+  `batt_per`/`Din_data` (no unsolicited traffic). While a process holds it,
+  `Din_data_analysis` runs and parses real frames (`Din_xor= 73/00/e0`,
+  `memmove = 4/5/11`; occasional `do not find header` for out-of-sync bytes),
+  and the IRQ path fills `batt_per/pwr_status/con_power_status`. So the
+  MCU<->driver **Din link is alive and bidirectional**. `temperature = -999`
+  is the MCU's fixed "no reading" sentinel for that field, not proof the MCU
+  is down. The remaining gap is the **EV-gun controller** (the gun does not
+  answer on USB4 and the MCU reports no EV temperature), which is downstream
+  of (or beside) the MCU Din layer — see issue #21.
+
+
 - **Correction 2026-12-08 21:03 — the sidecar is NOT dead; it is healthy.**
   After the reboot the kernel module `mcu_driver.ko` is successfully polling
   the MCU over its **Din** layer: dmesg shows `Din_data_analysis ... memmove`,
