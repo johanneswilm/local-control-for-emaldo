@@ -13,8 +13,10 @@ This repository ("Local control for Emaldo") is a community effort to keep
 Power Core batteries **fully local**. One Rust binary, `lce`
 (`local-control-for-emaldo`), does the work in one of **two
 roles** — it either keeps the vendor app and takes over its cloud, or it
-replaces the vendor app on the buses — plus shared reverse-engineering and
-test bench tooling. The roles differ in what they keep and what they give up.
+replaces the vendor app on the buses (telemetry, cost-optimal planning, Home
+Assistant, e-ink display and the **built-in EV charger**) — plus shared
+reverse-engineering and test bench tooling. The roles differ in what they keep
+and what they give up.
 
 ## Documentation & screenshots
 
@@ -34,13 +36,19 @@ The two approaches are **one Rust package** (`app/`, binary
 | role | command | what it does |
 |---|---|---|
 | **bridge** | `lce run --config /root/emaldo-local/config.json` | keeps the **stock vendor app** as hardware controller and intercepts its cloud: vendor REST on `:443`, E2E relay `:1050/:1051`, local resolver `:53`, control socket `:1052`, operator UI `:4443`; `mode local` pins the vendor names in a managed `/etc/hosts` block, adds `prohibit` routes for vendor + public-DNS addresses, closes cellular; `mode vendor` undoes all of it. Details: [`app/BRIDGE.md`](app/BRIDGE.md), operations: [`app/OPERATIONS.md`](app/OPERATIONS.md) |
-| **driver** | `lce driver --config /root/emaldo-local/config.json` | becomes the hardware controller itself: Modbus inverter, CAN BMS, b-sensor grid meter, MCU link, Nordpool prices + Open-Meteo PV forecast, on-box planner, web UI on `:4443`, MQTT/Home Assistant discovery. Bus writes are **on by default**; `--read-only` makes a run observe only |
+| **driver** | `lce driver --config /root/emaldo-local/config.json` | becomes the hardware controller itself: Modbus inverter, CAN BMS, b-sensor grid meter, MCU link, **built-in EV charger**, Nordpool prices + Open-Meteo PV forecast, on-box planner, web UI on `:4443`, MQTT/Home Assistant discovery. Bus writes are **on by default**; `--read-only` makes a run observe only |
 
-On the live Power Core both roles currently run side by side from one artifact
-(`/root/emaldo-local/lce`): the bridge unit `lce.service`
-(`Before=monitor.service`, so the front listens before the vendor app dials) and
-the driver unit `lce-driver.service` in read-only telemetry mode. Bridge RSS
-3.8 MB, driver RSS 3.1 MB.
+Both roles ship in one artifact (`/root/emaldo-local/lce`) as two systemd
+units. They are not designed to drive the same bus at once, so a box runs one
+of them as the controller:
+
+- **driver-led** (our current live unit): `lce-driver.service` owns the buses
+  with control writes **on** — telemetry, planner, Home Assistant and the
+  built-in EV charger; the vendor app is stopped.
+- **vendor + bridge** (the stock-arrangement fallback): `lce.service` runs in
+  front of the vendor app (`Before=monitor.service`, so it listens before the
+  app dials), and `lce-driver.service` may run *read-only* beside it for
+  telemetry. Bridge RSS 3.8 MB, driver RSS 3.1 MB.
 
 ## Access & isolation
 
@@ -53,7 +61,7 @@ changing anything on a live box.
 
 | | bridge role | driver role |
 |---|---|---|
-| On the live unit | **yes** — `mode local`: module logs in, E2E session live seconds after a restart, vendor egress closed (8 `prohibit` routes), cellular closed, operator UI with PBKDF2 + cookie session + CSRF header + LAN gate | **yes** — Modbus/CAN/meter telemetry, prices, solar forecast, planner in `optimize` mode, PWA UI; bus attached, control writes enabled and live-verified |
+| On the live unit | **yes** — `mode local`: module logs in, E2E session live seconds after a restart, vendor egress closed (8 `prohibit` routes), cellular closed, operator UI with PBKDF2 + cookie session + CSRF header + LAN gate | **yes** — Modbus/CAN/meter telemetry, prices, solar forecast, planner in `optimize` mode, PWA UI, **built-in EV charger**; bus attached, control writes enabled and live-verified |
 | Control writes | through the vendor app's own E2E commands (`0x1a` override write proven end-to-end in the emulator; the HA optimizer uses this path) | FC16 setpoint writes to `0x0FD8` behind the gates — live-verified end to end: the optimizer's setpoint physically charges/discharges the bank ([`docs/DRIVER_OPERATION.md`](docs/DRIVER_OPERATION.md)) |
 | Home Assistant | no publisher of its own; the stock HA integration is repointed at the bridge through the bridge CA | built-in publisher: retained QoS 1 discovery configs, retained availability with a last will, re-published on every reconnect |
 | Depends on the vendor app | yes | no (it parks the vendor app when it controls the hardware) |
@@ -75,6 +83,7 @@ described in [`docs/DRIVER_OPERATION.md`](docs/DRIVER_OPERATION.md).
 |---|---|---|
 | Per-pack SOC, current, 16 cell voltages, 6 temperatures, health, cycles | **yes** — read from the BMS broadcast on `can0` | summary only, on its own display |
 | Grid and PV power | **yes** — B-Sensor over `/dev/ttyCH9344USB1`, needs `meter_enabled` (off by default on the live unit) | yes |
+| Built-in EV charger | **yes** — start/stop/current over the gun's serial link (`/dev/ttyCH9344USB4`), main-fuse limiting, PV-excess / cheapest-hours / manual modes, web tab + MQTT; the gun is powered by the inverter AC output (`0x0FD3=1`), enabled automatically on wake ([`docs/EV_PROTOCOL.md`](docs/EV_PROTOCOL.md)) | the vendor app has its own (cloud-commanded) charger path |
 | Load power | derived (`pv + grid − battery`) | yes |
 | E-ink display | **yes** — userspace UC8276 backend (`display_backend=spidev`), busy-gated diffs + periodic full refreshes, live on the unit ([`docs/PANEL_UC8276.md`](docs/PANEL_UC8276.md)) | correct, vendor-rendered |
 | MQTT + HA discovery | **yes** — retained QoS 1 discovery, retained availability with a last will, re-published on every CONNECT; sensors **and** controls (`number`/`select` writing to `cmd/#`) | bridge publishes; no controls |
@@ -97,8 +106,8 @@ So an automation in HA that steers the battery through that integration needs
 the bridge; the driver's own planner does not — its register writes land,
 verify, and move real power (charge/discharge cycles observed at the packs;
 `docs/REGISTERS.md`). What remains open is listed in
-[`docs/ISSUES.md`](docs/ISSUES.md): the EV-gun (Vehicle) source and a few
-unvalidated gauge registers.
+[`docs/ISSUES.md`](docs/ISSUES.md): a few unvalidated gauge registers and a
+first full overnight run of the EV auto modes.
 
 The architecture decisions (why one binary with two roles, etc.) are
 recorded in [`docs/DECISIONS.md`](docs/DECISIONS.md).
@@ -116,7 +125,7 @@ app/                 the single Rust package (binary `lce`, two roles)
 bridge/              now only `crates/lce-proto` (vendor wire codec), consumed
                      by app/ as a path dependency
 docs/                shared docs — index in docs/README.md
-  REGISTERS.md  DRIVER_OPERATION.md  PANEL_UC8276.md  ISSUES.md  DECISIONS.md
+  EV_PROTOCOL.md  REGISTERS.md  DRIVER_OPERATION.md  PANEL_UC8276.md  ISSUES.md  DECISIONS.md
   PROTOCOL.md  API.md  BMTPSDK_WIRE_FORMAT.md  BLE-GATT.md  FINDINGS.md
   VENDOR-CONFIG.md  EMALDO_STATE_GATE.md  EMULATOR_BENCH.md  ACCESS.md
   NETWORK_BOOT_FAULTS.md  FACTORY_RESET_RESTORE.md  TAKEOVER_RUNBOOK.md
@@ -139,7 +148,8 @@ LICENSE              GPL-3.0-only
   both approaches to test protocol work without hardware.
 - **Reverse-engineering notes** — `docs/REGISTERS.md` (Modbus/CAN/MCU register
   and frame maps), `docs/PROTOCOL.md` (E2E/MSCT wire format),
-  `docs/API.md` (vendor REST), `docs/FINDINGS.md` (RE findings),
+  `docs/API.md` (vendor REST), `docs/EV_PROTOCOL.md` (built-in EV charger),
+  `docs/FINDINGS.md` (RE findings),
   `docs/BLE-GATT.md`, `docs/VENDOR-CONFIG.md`, `docs/EMALDO_STATE_GATE.md`.
 - **History, keeping it long-term and importing it** — `docs/HISTORY_FORMAT.md`
   (file layout, the raw sample and daily roll-up formats, and how to convert an
