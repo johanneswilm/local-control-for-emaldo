@@ -35,6 +35,25 @@ history lives in `CHANGES.md`.
   None of them feed live control; battery/grid truth is CAN + b-sensor.
 
 ## 3. Sidecar Bmtp layer silent (Din layer alive)
+- **The vendor app drives the MCU/EV through sysfs `echo`, not Bmtp (binary
+  strings, 2026-12-08).** The vendor `emaldo_iot_fw` contains literal shell
+  commands it runs: `echo 0|1 > /sys/class/mcu/mcu1/ev_green`,
+  `.../ev_red`, `.../inverter_{0,1,2}`, and reads `.../con_power`
+  (`EVGun ReadMaxChargingAmpere`). So the **action interface is sysfs writes**
+  (the working Din path) — the app does not push raw Bmtp frames to
+  `/dev/mcu1` for EV. Raw `write()` of Bmtp to `/dev/mcu1` fails with EFAULT
+  ("Bad address"), confirming that is not the interface.
+- **EV gun is not up: `ev_green`/`ev_red` reset to 0 and `temperature=-999`
+  even after the vendor's inverter-on + LED-blink sequence.** Writing
+  `ev_green=1` is accepted but the sysfs value falls back to 0 — the MCU
+  derives the LED from the gun controller's real state, and the controller is
+  reporting nothing. So the enable is via sysfs (which we can do), but the gun
+  controller itself is what is not present/answering. What makes the controller
+  come up is the open question — the vendor works on a healthy unit, so it is
+  a normal-mode path (wiring/CP/power sequence or an MCU-side poll trigger we
+  have not reproduced), not SWD.
+
+
 - **Refined 2026-12-08 21:45 — the Din link works; only the MCU sits idle
   when unopened.** With nothing holding `/dev/mcu1`: zero `irq_work`/`mask`/
   `batt_per`/`Din_data` (no unsolicited traffic). While a process holds it,
