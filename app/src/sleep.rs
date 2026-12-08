@@ -128,7 +128,17 @@ impl SleepController {
         let cfg = self.cfg.get();
         let sc = &cfg.policy.sleep;
         let writes = cfg.control.writes_enabled;
-        let want = want && !silent;
+        // The EV gun is powered from the inverter rail: while a charge session
+        // is running or the charger is ready, keep the inverters on. Turning
+        // them off would drop the gun controller (it then needs ~5 s to come
+        // back), so an EV session overrides any sleep request.
+        let ev_busy = {
+            let st = self.telem.current();
+            let s = st.ev.session.as_str();
+            st.ev.available
+                && (s == "charging" || s == "starting" || s == "stopping" || st.ev.ready)
+        };
+        let want = want && !silent && !ev_busy;
         let mut sleeping = self.sleeping.lock().unwrap();
         let reason = if silent { "dead-man: policy silent".to_string() } else { reason };
 

@@ -826,6 +826,13 @@ pub fn start(
             };
             let mut session: Option<Session> = None;
             let mut error_streak = 0u32;
+            // The EV gun is powered from the inverter rail and its controller
+            // needs a few seconds after the rail is up before it answers on
+            // serial. On a fresh driver start, give it ~5 s before the first
+            // read instead of logging an immediate timeout.
+            if ctx.hw().ev_enabled {
+                std::thread::sleep(Duration::from_secs(5));
+            }
             loop {
                 let interval = Duration::from_secs(ctx.hw().ev_poll_interval_secs.max(1));
                 let deadline = Instant::now() + interval;
