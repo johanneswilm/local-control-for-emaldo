@@ -35,6 +35,14 @@ history lives in `CHANGES.md`.
   None of them feed live control; battery/grid truth is CAN + b-sensor.
 
 ## 3. Sidecar Bmtp layer silent (Din layer alive)
+- **The vendor EV control is ONLY these sysfs echoes (extracted verbatim, in
+  file order, 2026-12-08):**
+  `echo 1 > .../ev_red`, `.../ev_green`; `echo 0 > .../ev_red`,
+  `.../ev_green`; `echo 1 > .../inverter_0/1/2`; `echo 0 > .../inverter_0/1/2`.
+  So bring-up = **inverters on (sysfs) → wait a few s → EV LED on (sysfs)**;
+  there is no MCU frame and no SWD. Our driver should reproduce exactly this
+  sysfs sequence when starting an EV session (and not rely on sleep-release
+  alone). This is what "the vendor app does" — it is all in our code to do.
 - **The vendor app drives the MCU/EV through sysfs `echo`, not Bmtp (binary
   strings, 2026-12-08).** The vendor `emaldo_iot_fw` contains literal shell
   commands it runs: `echo 0|1 > /sys/class/mcu/mcu1/ev_green`,

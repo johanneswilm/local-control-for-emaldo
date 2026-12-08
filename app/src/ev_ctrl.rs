@@ -133,6 +133,9 @@ impl Session {
 /// the start ramp — end the session.
 const COMPLETION_MISSES: u32 = 2;
 const START_GRACE_SECS: u64 = 30;
+/// After switching the inverter rail + EV LEDs on (vendor sysfs sequence),
+/// the gun controller needs a few seconds before it answers on serial.
+const WAKING_SETTLE_SECS: u64 = 5;
 
 pub fn watts_per_amp(hw: &crate::config::HardwareConfig) -> f64 {
     (hw.ev_voltage_v.max(1) * hw.ev_phases.max(1)) as f64
@@ -426,6 +429,25 @@ impl Ctx {
     fn send_current(&self, hw: &crate::config::HardwareConfig, amps: u8) -> Result<(), String> {
         self.with_gun(hw, |gun| gun.set_max_current(amps).map(|_| ()))
     }
+
+    /// Bring the EV gun up the way the vendor app does — purely through the
+    /// MCU sysfs, no serial/MCU frames: switch the three inverters on, then the
+    /// EV LEDs on. The gun controller is powered from the inverter rail and
+    /// needs a few seconds after that before it answers on its serial port, so
+    /// the caller must wait ~5 s afterwards before talking to it.
+    fn ev_enable_sysfs(&self, hw: &crate::config::HardwareConfig) {
+        if !self.cfg.get().control.writes_enabled {
+            return;
+        }
+        let base = std::path::Path::new(&hw.mcu_sysfs);
+        for n in ["inverter_0", "inverter_1", "inverter_2"] {
+            let _ = std::fs::write(base.join(n), b"1");
+        }
+        // EV LEDs (light mode): both on, as the vendor's `echo 1` does.
+        for n in ["ev_green", "ev_red"] {
+            let _ = std::fs::write(base.join(n), b"1");
+        }
+    }
 }
 
 fn journal_send(
@@ -537,30 +559,24 @@ fn handle_command(
                 ctx.journal("ev_gun_start", amps as i32, source, "rejected", &reason);
                 return Err(format!("refused: {reason}"));
             }
-            // Never start above the fuse headroom: the requested current is
-            // remembered, the current actually sent is the fuse-clamped value.
-            let start_amps = match fuse_headroom_amps(&hw, &st) {
-                Some(head) => amps.min(head.max(ev::MIN_CURRENT_A)),
-                None => amps,
-            };
-            let sent = ctx.send_start(&hw, start_amps);
+            // Always bring the rail + LEDs up the vendor way (sysfs) and give
+            // the gun a few seconds before the first serial exchange — this is
+            // the "activate the inverters, wait, then charge" sequence. The
+            // Waking phase does that and starts the gun once the inverters are
+            // healthy (fuse-clamped at that point from `requested_amps`).
+            ctx.ev_enable_sysfs(&hw);
+            let mut s = Session::new(Phase::Waking, amps, true);
+            s.requested_amps = amps;
+            *session = Some(s);
             journal_send(
                 ctx,
                 "ev_gun_start",
-                start_amps as i32,
+                amps as i32,
                 source,
-                &sent,
-                "user request",
+                &Ok(()),
+                "waking rail (sysfs inverters+LED), then start",
             );
-            match sent {
-                Ok(()) => {
-                    let mut s = Session::new(Phase::Starting, start_amps, true);
-                    s.requested_amps = amps;
-                    *session = Some(s);
-                    Ok(format!("charging requested at {amps} A"))
-                }
-                Err(e) => Err(format!("start failed: {e}")),
-            }
+            Ok("waking inverters, then charging".to_string())
         }
     }
 }
@@ -752,15 +768,17 @@ fn tick(ctx: &Ctx, session: &mut Option<Session>, error_streak: &mut u32) {
     if let Some(s) = session.as_mut() {
         if s.phase.active() {
             if s.phase == Phase::Waking {
-                // Waiting for the inverter rail to power the gun. Once the
-                // inverters are healthy, start the gun (fuse-clamped). Give up
-                // after a minute so a rail that never comes up does not leave
-                // the session stuck.
+                // Bring the rail + EV LEDs up the vendor way (sysfs) and keep
+                // re-asserting it (sleep may still be dropping it until the
+                // EV-busy signal is seen). Once the inverters are healthy,
+                // start the gun. Give up after a minute.
+                ctx.ev_enable_sysfs(&hw);
+                let settled = telemetry::now_unix().saturating_sub(s.started_at) >= WAKING_SETTLE_SECS;
                 if telemetry::now_unix().saturating_sub(s.started_at) > 60 {
                     s.phase = Phase::Stopping;
                     s.target_amps = 0;
                     blocked = Some("gave up waiting for inverters to power the EV gun".to_string());
-                } else if gate(&hw, ctx.tz(), &st, ctx.vendor_app(), false).is_ok() {
+                } else if settled && gate(&hw, ctx.tz(), &st, ctx.vendor_app(), false).is_ok() {
                     let start_amps = match fuse_headroom_amps(&hw, &st) {
                         Some(head) => s.requested_amps.min(head.max(ev::MIN_CURRENT_A)),
                         None => s.requested_amps,
