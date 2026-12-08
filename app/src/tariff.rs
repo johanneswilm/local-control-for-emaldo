@@ -117,7 +117,11 @@ impl TariffConfig {
         // proportional parts are split out: `hourly_grid_share` is the
         // fraction of the spot (incl. VAT) that the hourly table covers, and
         // the flat model takes it from `import_markup_spot_share`.
-        let vat = if self.vat_on_import { self.vat_rate.max(0.0) } else { 0.0 };
+        let vat = if self.vat_on_import {
+            self.vat_rate.max(0.0)
+        } else {
+            0.0
+        };
         let spot_ex = spot / (1.0 + vat);
         let (flat, share) = match hour {
             Some(h) if self.hourly_grid_eur.len() == 24 => {
@@ -346,6 +350,8 @@ mod tests {
         // ex VAT; 0.85 EUR would be ~6.3 DKK.
         let dk = TariffConfig::preset_values("dk");
         assert!(dk.import_markup_eur_kwh > 0.01 && dk.import_markup_eur_kwh < 0.15);
-        assert!(dk.hourly_extra_eur_kwh > 0.0 && dk.hourly_extra_eur_kwh < dk.import_markup_eur_kwh);
+        assert!(
+            dk.hourly_extra_eur_kwh > 0.0 && dk.hourly_extra_eur_kwh < dk.import_markup_eur_kwh
+        );
     }
 }

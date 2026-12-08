@@ -48,7 +48,11 @@ impl SleepController {
         let c = Arc::new(SleepController {
             cfg,
             telem,
-            desired: Mutex::new(Desired { sleep: false, reason: String::new(), at: Instant::now() }),
+            desired: Mutex::new(Desired {
+                sleep: false,
+                reason: String::new(),
+                at: Instant::now(),
+            }),
             sleeping: Mutex::new(false),
             last_write: Mutex::new(Instant::now() - Duration::from_secs(3600)),
             dryrun_noted: Mutex::new(false),
@@ -101,14 +105,19 @@ impl SleepController {
     fn drive(&self, mcu_dir: &str, on: bool) -> bool {
         let nodes = Self::nodes(mcu_dir);
         if nodes.is_empty() {
-            self.telem.add_event("error", "sleep", format!("no inverter_* nodes under {mcu_dir}"));
+            self.telem.add_event(
+                "error",
+                "sleep",
+                format!("no inverter_* nodes under {mcu_dir}"),
+            );
             return false;
         }
         let val: &[u8] = if on { b"1" } else { b"0" };
         let mut ok = true;
         for n in &nodes {
             if let Err(e) = std::fs::write(n, val) {
-                self.telem.add_event("error", "sleep", format!("write {}: {e}", n.display()));
+                self.telem
+                    .add_event("error", "sleep", format!("write {}: {e}", n.display()));
                 ok = false;
             }
         }
@@ -123,7 +132,11 @@ impl SleepController {
     fn tick(&self) {
         let (want, reason, silent) = {
             let d = self.desired.lock().unwrap();
-            (d.sleep, d.reason.clone(), d.at.elapsed().as_secs() > DEADMAN_SECS)
+            (
+                d.sleep,
+                d.reason.clone(),
+                d.at.elapsed().as_secs() > DEADMAN_SECS,
+            )
         };
         let cfg = self.cfg.get();
         let sc = &cfg.policy.sleep;
@@ -149,7 +162,11 @@ impl SleepController {
         };
         let want = want && !silent && !ev_busy;
         let mut sleeping = self.sleeping.lock().unwrap();
-        let reason = if silent { "dead-man: policy silent".to_string() } else { reason };
+        let reason = if silent {
+            "dead-man: policy silent".to_string()
+        } else {
+            reason
+        };
 
         match (want, *sleeping) {
             (true, false) => {
@@ -160,8 +177,11 @@ impl SleepController {
                     let mut noted = self.dryrun_noted.lock().unwrap();
                     if !*noted {
                         *noted = true;
-                        self.telem.add_event("info", "sleep",
-                            format!("DRY-RUN: would switch inverters off ({reason})"));
+                        self.telem.add_event(
+                            "info",
+                            "sleep",
+                            format!("DRY-RUN: would switch inverters off ({reason})"),
+                        );
                     }
                     return;
                 }
@@ -172,11 +192,13 @@ impl SleepController {
                         s.sleep.since = crate::telemetry::now_unix();
                         s.sleep.reason = reason.clone();
                     });
-                    self.telem.add_event("info", "sleep", format!("inverters off ({reason})"));
+                    self.telem
+                        .add_event("info", "sleep", format!("inverters off ({reason})"));
                 }
             }
             (true, true) => {
-                let due = self.last_write.lock().unwrap().elapsed().as_secs() >= sc.reassert_secs.max(1);
+                let due =
+                    self.last_write.lock().unwrap().elapsed().as_secs() >= sc.reassert_secs.max(1);
                 if due {
                     self.drive(&sc.mcu_dir, false);
                 }
@@ -188,8 +210,15 @@ impl SleepController {
                         s.sleep.sleeping = false;
                         s.sleep.reason = String::new();
                     });
-                    let why = if silent { "policy silent (dead-man)" } else if !sc.enabled { "sleep disabled" } else { "slot ended" };
-                    self.telem.add_event("info", "sleep", format!("inverters on ({why})"));
+                    let why = if silent {
+                        "policy silent (dead-man)"
+                    } else if !sc.enabled {
+                        "sleep disabled"
+                    } else {
+                        "slot ended"
+                    };
+                    self.telem
+                        .add_event("info", "sleep", format!("inverters on ({why})"));
                 }
             }
             (false, false) => {
@@ -244,7 +273,11 @@ mod tests {
         let c = SleepController {
             cfg: cfg.clone(),
             telem: telem.clone(),
-            desired: Mutex::new(Desired { sleep: false, reason: String::new(), at: Instant::now() }),
+            desired: Mutex::new(Desired {
+                sleep: false,
+                reason: String::new(),
+                at: Instant::now(),
+            }),
             sleeping: Mutex::new(false),
             last_write: Mutex::new(Instant::now() - Duration::from_secs(3600)),
             dryrun_noted: Mutex::new(false),
@@ -283,7 +316,11 @@ mod tests {
         let c = SleepController {
             cfg,
             telem,
-            desired: Mutex::new(Desired { sleep: true, reason: "t".into(), at: Instant::now() - Duration::from_secs(DEADMAN_SECS + 5) }),
+            desired: Mutex::new(Desired {
+                sleep: true,
+                reason: "t".into(),
+                at: Instant::now() - Duration::from_secs(DEADMAN_SECS + 5),
+            }),
             sleeping: Mutex::new(false),
             last_write: Mutex::new(Instant::now() - Duration::from_secs(3600)),
             dryrun_noted: Mutex::new(false),
@@ -304,7 +341,11 @@ mod tests {
         let c = SleepController {
             cfg,
             telem,
-            desired: Mutex::new(Desired { sleep: true, reason: "t".into(), at: Instant::now() }),
+            desired: Mutex::new(Desired {
+                sleep: true,
+                reason: "t".into(),
+                at: Instant::now(),
+            }),
             sleeping: Mutex::new(false),
             last_write: Mutex::new(Instant::now() - Duration::from_secs(3600)),
             dryrun_noted: Mutex::new(false),

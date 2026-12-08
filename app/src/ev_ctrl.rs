@@ -161,7 +161,11 @@ pub fn fuse_headroom_amps(hw: &crate::config::HardwareConfig, st: &telemetry::St
     // discharges, grid import drops below the EV's draw and `grid − ev` goes
     // negative, which would wrongly look like free headroom. `load` includes
     // the EV, so subtracting the EV gives the rest of the house.
-    let total = if st.load.derived { st.load.net_w } else { st.grid.net_w };
+    let total = if st.load.derived {
+        st.load.net_w
+    } else {
+        st.grid.net_w
+    };
     let house_w = (total - st.ev.charging_w).max(0.0);
     let headroom_w = fuse_w - house_w;
     if headroom_w <= 0.0 {
@@ -263,7 +267,11 @@ fn gate(
         if !st.meter.available {
             return Err("no grid meter reading".into());
         }
-        let total = if st.load.derived { st.load.net_w } else { st.grid.net_w };
+        let total = if st.load.derived {
+            st.load.net_w
+        } else {
+            st.grid.net_w
+        };
         let house_w = total - st.ev.charging_w;
         let fuse_w = hw.ev_grid_fuse_a as f64 * watts_per_amp(hw);
         if house_w >= fuse_w {
@@ -583,11 +591,7 @@ fn handle_command(
 
 /// Decide, for the configured mode, whether to charge right now and at what
 /// current (already fuse-capped). `manual` never auto-charges.
-fn auto_target(
-    hw: &crate::config::HardwareConfig,
-    tz: i32,
-    st: &telemetry::State,
-) -> (bool, u8) {
+fn auto_target(hw: &crate::config::HardwareConfig, tz: i32, st: &telemetry::State) -> (bool, u8) {
     let fuse_cap = fuse_headroom_amps(hw, st).unwrap_or(ev::MAX_CURRENT_A);
     // Honour the user's absolute current cap too.
     let cap = if hw.ev_max_current_a > 0 {
@@ -685,7 +689,11 @@ fn auto_step(
                 desired as i32,
                 "policy",
                 &sent,
-                if mode == "cheapest" { "cheapest-hours charging" } else { "PV-excess charging" },
+                if mode == "cheapest" {
+                    "cheapest-hours charging"
+                } else {
+                    "PV-excess charging"
+                },
             );
             match sent {
                 Ok(()) => {
@@ -784,7 +792,14 @@ fn tick(ctx: &Ctx, session: &mut Option<Session>, error_streak: &mut u32) {
                         None => s.requested_amps,
                     };
                     let sent = ctx.send_start(&hw, start_amps);
-                    journal_send(ctx, "ev_gun_start", start_amps as i32, "policy", &sent, "inverters awake");
+                    journal_send(
+                        ctx,
+                        "ev_gun_start",
+                        start_amps as i32,
+                        "policy",
+                        &sent,
+                        "inverters awake",
+                    );
                     if sent.is_ok() {
                         s.phase = Phase::Starting;
                         s.target_amps = start_amps;
@@ -807,7 +822,14 @@ fn tick(ctx: &Ctx, session: &mut Option<Session>, error_streak: &mut u32) {
                 if let Some(head) = fuse_headroom_amps(&hw, &st) {
                     if head < ev::MIN_CURRENT_A {
                         let sent = ctx.send_stop(&hw);
-                        journal_send(ctx, "ev_gun_stop", 0, "policy", &sent, "fuse headroom exhausted");
+                        journal_send(
+                            ctx,
+                            "ev_gun_stop",
+                            0,
+                            "policy",
+                            &sent,
+                            "fuse headroom exhausted",
+                        );
                         s.phase = Phase::Stopping;
                         s.target_amps = 0;
                         blocked = Some("stopped: house load at the main fuse".to_string());
@@ -821,7 +843,11 @@ fn tick(ctx: &Ctx, session: &mut Option<Session>, error_streak: &mut u32) {
                                 want as i32,
                                 "policy",
                                 &sent,
-                                if want < s.requested_amps { "main-fuse throttle" } else { "back to requested current" },
+                                if want < s.requested_amps {
+                                    "main-fuse throttle"
+                                } else {
+                                    "back to requested current"
+                                },
                             );
                             if sent.is_ok() {
                                 s.target_amps = want;
@@ -849,7 +875,10 @@ fn tick(ctx: &Ctx, session: &mut Option<Session>, error_streak: &mut u32) {
                             journal_send(ctx, "ev_gun_stop", 0, "policy", &sent, "car draw ended");
                             s.phase = Phase::Stopping;
                             s.target_amps = 0;
-                            blocked = Some("session ended: the car stopped drawing (charge complete)".to_string());
+                            blocked = Some(
+                                "session ended: the car stopped drawing (charge complete)"
+                                    .to_string(),
+                            );
                         }
                     } else {
                         s.no_draw_streak = 0;

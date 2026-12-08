@@ -70,11 +70,16 @@ pub fn parse(body: &str) -> Result<Vec<Point>, String> {
     let raw: Raw = serde_json::from_str(body).map_err(|e| format!("json: {e}"))?;
     let mut out = Vec::new();
     for e in raw.properties.timeseries {
-        let Some(t) = parse_iso_z(&e.time) else { continue };
+        let Some(t) = parse_iso_z(&e.time) else {
+            continue;
+        };
         let det = &e.data.instant.details;
         out.push(Point {
             time: t,
-            air_temp_c: det.get("air_temperature").and_then(|v| v.as_f64()).unwrap_or(f64::NAN),
+            air_temp_c: det
+                .get("air_temperature")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(f64::NAN),
             cloud_pct: det
                 .get("cloud_area_fraction")
                 .and_then(|v| v.as_f64())

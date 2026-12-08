@@ -57,7 +57,11 @@ fn run(program: &str, args: &[&str]) -> Result<String, CmdError> {
             "{program} {} -> {}: {}",
             args.join(" "),
             out.status,
-            if stderr.is_empty() { stdout.clone() } else { stderr }
+            if stderr.is_empty() {
+                stdout.clone()
+            } else {
+                stderr
+            }
         )));
     }
     Ok(stdout)
@@ -96,7 +100,8 @@ fn replace_hosts_block(path: &str, block: Option<&str>) -> Result<(), CmdError> 
         }
     }
     let out = out.replace("\n\n\n", "\n\n");
-    write_atomic(&PathBuf::from(path), out.as_bytes()).map_err(|e| CmdError(format!("hosts: {e}")))?;
+    write_atomic(&PathBuf::from(path), out.as_bytes())
+        .map_err(|e| CmdError(format!("hosts: {e}")))?;
     Ok(())
 }
 
@@ -105,8 +110,11 @@ pub fn status(bridge: &Bridge) -> Value {
     let cfg = bridge.cfg.get();
     let hosts = std::fs::read_to_string(&cfg.hosts_file).unwrap_or_default();
     let pinned = hosts.contains(HOSTS_BEGIN);
-    let pin_line = hosts_block(&hosts)
-        .and_then(|b| b.lines().find(|l| !l.starts_with('#')).map(|l| l.trim().to_string()));
+    let pin_line = hosts_block(&hosts).and_then(|b| {
+        b.lines()
+            .find(|l| !l.starts_with('#'))
+            .map(|l| l.trim().to_string())
+    });
     let units: Vec<Value> = cfg
         .monitor_units
         .iter()
@@ -182,7 +190,11 @@ pub fn lte_up(bridge: &Bridge) -> Value {
     } else {
         usb_set(&cfg.lte_usb_device, true)
     };
-    bridge.note(Level::Warn, "lte", "cellular module bound again: the app will redial");
+    bridge.note(
+        Level::Warn,
+        "lte",
+        "cellular module bound again: the app will redial",
+    );
     json!({"bind": out, "modem_bound": usb_bound(&cfg.lte_usb_device)})
 }
 
@@ -259,22 +271,32 @@ pub fn resolver_down(bridge: &Arc<Bridge>) -> Value {
     }
     let (host, _) = bridge.relay_hosts();
     let ip = host.split(':').next().unwrap_or("").to_string();
-    let front = match crate::bridge::dns::start(bridge.clone(), crate::bridge::dns::pinned(&cfg, &ip)) {
-        Ok(addr) => json!({"listening": addr.to_string()}),
-        Err(e) => {
-            // Bind refused: either the front from an earlier start owns the
-            // port, or something else does. Only pin when the port answers for
-            // a vendor name, otherwise the box would be left without DNS.
-            match crate::bridge::dns::probe(&cfg, cfg.dns_hosts.first().map(|s| s.as_str()).unwrap_or("")) {
-                Some(true) => json!({"listening": "already running"}),
-                Some(false) => {
-                    bridge.note(Level::Warn, "dns", format!("resolver port busy and not answering ({e}): resolver left as is"));
-                    return json!({"skipped": format!("dns port busy: {e}")});
+    let front =
+        match crate::bridge::dns::start(bridge.clone(), crate::bridge::dns::pinned(&cfg, &ip)) {
+            Ok(addr) => json!({"listening": addr.to_string()}),
+            Err(e) => {
+                // Bind refused: either the front from an earlier start owns the
+                // port, or something else does. Only pin when the port answers for
+                // a vendor name, otherwise the box would be left without DNS.
+                match crate::bridge::dns::probe(
+                    &cfg,
+                    cfg.dns_hosts.first().map(|s| s.as_str()).unwrap_or(""),
+                ) {
+                    Some(true) => json!({"listening": "already running"}),
+                    Some(false) => {
+                        bridge.note(
+                            Level::Warn,
+                            "dns",
+                            format!(
+                                "resolver port busy and not answering ({e}): resolver left as is"
+                            ),
+                        );
+                        return json!({"skipped": format!("dns port busy: {e}")});
+                    }
+                    None => json!({"listening": "unknown", "note": e.to_string()}),
                 }
-                None => json!({"listening": "unknown", "note": e.to_string()}),
             }
-        }
-    };
+        };
     let file = crate::bridge::dns::use_local_resolver(bridge, &ip);
     json!({"front": front, "resolv": file})
 }
@@ -297,17 +319,18 @@ const DOH_IFACE: &str = "eth0";
 pub fn claim_doh_literals(_bridge: &Bridge) -> Value {
     let mut claimed = Vec::new();
     for addr in DOH_LITERALS {
-        let have = run(
-            "ip",
-            &["addr", "show", "dev", DOH_IFACE],
-        )
-        .map(|o| o.contains(addr))
-        .unwrap_or(false);
+        let have = run("ip", &["addr", "show", "dev", DOH_IFACE])
+            .map(|o| o.contains(addr))
+            .unwrap_or(false);
         if have {
             claimed.push(json!({"addr": addr, "claimed": true, "already": true}));
             continue;
         }
-        let ok = run("ip", &["addr", "add", &format!("{addr}/32"), "dev", DOH_IFACE]).is_ok();
+        let ok = run(
+            "ip",
+            &["addr", "add", &format!("{addr}/32"), "dev", DOH_IFACE],
+        )
+        .is_ok();
         claimed.push(json!({"addr": addr, "claimed": ok}));
     }
     json!({"doh_literals": claimed})
@@ -330,7 +353,10 @@ pub fn egress_down(bridge: &Bridge) -> Value {
     bridge.note(
         Level::Warn,
         "egress",
-        format!("vendor and public-DNS addresses blackholed ({} addrs)", cfg.vendor_block_addrs.len()),
+        format!(
+            "vendor and public-DNS addresses blackholed ({} addrs)",
+            cfg.vendor_block_addrs.len()
+        ),
     );
     json!({"routes": added})
 }
@@ -524,7 +550,8 @@ pub fn pin_app_config(bridge: &Bridge, ip: &str) -> Result<Value, CmdError> {
     } else {
         format!("{}\n{block}", rest.trim_end())
     };
-    write_atomic(Path::new(&path), out.as_bytes()).map_err(|e| CmdError(format!("app config: {e}")))?;
+    write_atomic(Path::new(&path), out.as_bytes())
+        .map_err(|e| CmdError(format!("app config: {e}")))?;
     bridge.note(
         Level::Warn,
         "mode",
@@ -570,13 +597,19 @@ pub fn unpin_app_config(bridge: &Bridge) -> Result<Value, CmdError> {
         );
         return Ok(json!({"file": path, "pinned": false, "removed": true}));
     }
-    write_atomic(Path::new(&path), out.as_bytes()).map_err(|e| CmdError(format!("app config: {e}")))?;
+    write_atomic(Path::new(&path), out.as_bytes())
+        .map_err(|e| CmdError(format!("app config: {e}")))?;
     bridge.note(
         Level::Warn,
         "mode",
-        format!("vendor app endpoint pin removed ({} app url(s) restored)", restored.len()),
+        format!(
+            "vendor app endpoint pin removed ({} app url(s) restored)",
+            restored.len()
+        ),
     );
-    Ok(json!({"file": path, "pinned": false, "removed": false, "restored_app_urls": restored.len()}))
+    Ok(
+        json!({"file": path, "pinned": false, "removed": false, "restored_app_urls": restored.len()}),
+    )
 }
 
 /// Whether the app's own config still points at this bridge.
@@ -604,8 +637,7 @@ pub fn set_local(bridge: &Arc<Bridge>) -> Result<Value, CmdError> {
     let ip = host.split(':').next().unwrap_or("").to_string();
     if ip.is_empty() || ip == "0.0.0.0" {
         return Err(CmdError(
-            "cannot determine the battery's LAN address; set relay_advertise_host"
-                .into(),
+            "cannot determine the battery's LAN address; set relay_advertise_host".into(),
         ));
     }
     backup_vendor_db(bridge)?;
@@ -617,12 +649,14 @@ pub fn set_local(bridge: &Arc<Bridge>) -> Result<Value, CmdError> {
     } else {
         json!({"skipped": "pin_app_url=false"})
     };
-    bridge.cfg.update(|c| {
-        if c.mode == CloudMode::Passthrough {
-            c.mode = CloudMode::Off;
-        }
-    })
-    .map_err(|e| CmdError(e.to_string()))?;
+    bridge
+        .cfg
+        .update(|c| {
+            if c.mode == CloudMode::Passthrough {
+                c.mode = CloudMode::Off;
+            }
+        })
+        .map_err(|e| CmdError(e.to_string()))?;
     // The hosts pin only covers the system resolver: the app can still reach
     // the vendor through its DNS-over-HTTPS client and through the cellular
     // fallback, so local mode closes both.
@@ -645,7 +679,9 @@ pub fn set_local(bridge: &Arc<Bridge>) -> Result<Value, CmdError> {
     // the SoC) so it picks up the pin immediately.
     let restarted = restart_vendor_app(bridge);
     bridge.note(Level::Warn, "mode", "switched to local mode");
-    Ok(json!({"hosts": out, "app_config": app_config, "lte": lte, "egress": egress, "doh_literals": doh_literals, "resolver": resolver, "app_restarted": restarted}))
+    Ok(
+        json!({"hosts": out, "app_config": app_config, "lte": lte, "egress": egress, "doh_literals": doh_literals, "resolver": resolver, "app_restarted": restarted}),
+    )
 }
 
 /// Switch to vendor mode: drop the pins, stop the bridge's cloud leg, restart
@@ -667,7 +703,9 @@ pub fn set_vendor(bridge: &Arc<Bridge>) -> Result<Value, CmdError> {
         "switched to vendor mode: the app is back on its original cloud path; \
          the bridge stays up only to serve Home Assistant",
     );
-    Ok(json!({"hosts": out, "app_config": app_config, "lte": lte, "egress": egress, "resolver": resolver, "app_restarted": restarted}))
+    Ok(
+        json!({"hosts": out, "app_config": app_config, "lte": lte, "egress": egress, "resolver": resolver, "app_restarted": restarted}),
+    )
 }
 
 /// Restart the vendor app through its supervisor (controlled window; no SoC
@@ -679,11 +717,12 @@ pub fn restart_vendor_app(bridge: &Bridge) -> Value {
     // against a scratch config has neither them nor the vendor app; asking it
     // for `systemctl restart monitor.service` reaches the host's systemd and
     // can raise a polkit prompt on the operator's desktop.
-    if !Path::new(&cfg.vendor_db_dir).exists() && cfg.monitor_units.iter().all(|u| {
-        !Path::new(&format!("/etc/systemd/system/{u}"))
-            .exists()
-            && !Path::new(&format!("/lib/systemd/system/{u}")).exists()
-    }) {
+    if !Path::new(&cfg.vendor_db_dir).exists()
+        && cfg.monitor_units.iter().all(|u| {
+            !Path::new(&format!("/etc/systemd/system/{u}")).exists()
+                && !Path::new(&format!("/lib/systemd/system/{u}")).exists()
+        })
+    {
         bridge.log.write(
             Level::Info,
             "mode",
@@ -716,7 +755,11 @@ pub fn backup_vendor_db(bridge: &Bridge) -> Result<Value, CmdError> {
     let name = format!("db-{}.tar.gz", unix_s());
     let dst = Path::new(&cfg.backup_dir).join(&name);
     let parent = src.parent().unwrap_or(Path::new("/"));
-    let base = src.file_name().unwrap_or_default().to_string_lossy().to_string();
+    let base = src
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
     let dst_s = dst.to_string_lossy().into_owned();
     let parent_s = parent.to_string_lossy().into_owned();
     let args: Vec<&str> = vec![
@@ -728,7 +771,11 @@ pub fn backup_vendor_db(bridge: &Bridge) -> Result<Value, CmdError> {
     ];
     run("tar", &args)?;
     let size = std::fs::metadata(&dst).map(|m| m.len()).unwrap_or(0);
-    bridge.note(Level::Info, "backup", format!("vendor db -> {name} ({size} B)"));
+    bridge.note(
+        Level::Info,
+        "backup",
+        format!("vendor db -> {name} ({size} B)"),
+    );
     prune_backups(bridge);
     Ok(json!({"file": name, "bytes": size}))
 }
@@ -738,7 +785,16 @@ fn prune_backups(bridge: &Bridge) {
     let cfg = bridge.cfg.get();
     let dir = Path::new(&cfg.backup_dir);
     let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.file_name().map(|n| n.to_string_lossy().starts_with("db-")).unwrap_or(false)).collect())
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name()
+                        .map(|n| n.to_string_lossy().starts_with("db-"))
+                        .unwrap_or(false)
+                })
+                .collect()
+        })
         .unwrap_or_default();
     entries.sort();
     while entries.len() > 6 {
@@ -770,7 +826,12 @@ pub fn list_backups(bridge: &Bridge) -> Value {
                 .collect()
         })
         .unwrap_or_default();
-    out.sort_by(|a, b| b["name"].as_str().unwrap_or("").cmp(a["name"].as_str().unwrap_or("")));
+    out.sort_by(|a, b| {
+        b["name"]
+            .as_str()
+            .unwrap_or("")
+            .cmp(a["name"].as_str().unwrap_or(""))
+    });
     Value::Array(out)
 }
 
@@ -793,13 +854,21 @@ pub fn restore_backup(bridge: &Arc<Bridge>, name: &str) -> Result<Value, CmdErro
     }
     match run(
         "tar",
-        ["-xzf", archive.to_string_lossy().as_ref(), "-C", "/root"]
-            .as_slice(),
+        ["-xzf", archive.to_string_lossy().as_ref(), "-C", "/root"].as_slice(),
     ) {
         Ok(_) => {
-            bridge.note(Level::Warn, "backup", format!("restored {name}; previous state kept at {}", moved.display()));
+            bridge.note(
+                Level::Warn,
+                "backup",
+                format!(
+                    "restored {name}; previous state kept at {}",
+                    moved.display()
+                ),
+            );
             let restarted = restart_vendor_app(bridge);
-            Ok(json!({"restored": name, "previous": moved.display().to_string(), "app_restarted": restarted}))
+            Ok(
+                json!({"restored": name, "previous": moved.display().to_string(), "app_restarted": restarted}),
+            )
         }
         Err(e) => {
             // Put the previous state back rather than leave the app without one.
@@ -824,7 +893,10 @@ pub fn install_ca(bridge: &Bridge, ca_pem: &str) -> Result<Value, CmdError> {
     }
     write_atomic(&dst, ca_pem.as_bytes()).map_err(|e| CmdError(format!("ca write: {e}")))?;
     let how = match run("update-ca-certificates", &[]) {
-        Ok(out) => format!("update-ca-certificates: {}", out.lines().last().unwrap_or("")),
+        Ok(out) => format!(
+            "update-ca-certificates: {}",
+            out.lines().last().unwrap_or("")
+        ),
         Err(_) => {
             const BUNDLE: &str = "/etc/ssl/certs/ca-certificates.crt";
             let marker = "/etc/ssl/.emaldo-local-ca-added";
@@ -837,13 +909,18 @@ pub fn install_ca(bridge: &Bridge, ca_pem: &str) -> Result<Value, CmdError> {
                 }
                 bundle.extend_from_slice(ca_pem.as_bytes());
                 bundle.push(b'\n');
-                std::fs::write(BUNDLE, &bundle).map_err(|e| CmdError(format!("write {BUNDLE}: {e}")))?;
+                std::fs::write(BUNDLE, &bundle)
+                    .map_err(|e| CmdError(format!("write {BUNDLE}: {e}")))?;
                 let _ = std::fs::write(marker, b"emaldo-local\n");
                 format!("appended to {BUNDLE}")
             }
         }
     };
-    bridge.note(Level::Info, "tls", format!("CA installed at {} ({how})", dst.display()));
+    bridge.note(
+        Level::Info,
+        "tls",
+        format!("CA installed at {} ({how})", dst.display()),
+    );
     Ok(json!({"path": dst.display().to_string(), "method": how}))
 }
 

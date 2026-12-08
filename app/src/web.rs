@@ -26,8 +26,7 @@ static SW_JS: &[u8] = include_bytes!("../static/sw.js");
 static ICON_SVG: &[u8] = include_bytes!("../static/icon.svg");
 
 /// Command handler shared by the REST API and MQTT cmd topics.
-pub type CmdHandler =
-    Arc<dyn Fn(&str, &serde_json::Value) -> Result<String, String> + Send + Sync>;
+pub type CmdHandler = Arc<dyn Fn(&str, &serde_json::Value) -> Result<String, String> + Send + Sync>;
 
 pub struct WebServer {
     cfg: Arc<ConfigStore>,
@@ -97,8 +96,14 @@ impl WebServer {
                         // for the LAN, and the CELLULAR address counts as
                         // outside it.
                         let web = me.cfg.get().web.clone();
-                        if web.lan_only && !crate::bridge::config::lan_allowed(&web.lan_cidrs, peer.ip()) {
-                            me.telem.add_event("warn", "web", format!("refused {peer}: outside lan_cidrs"));
+                        if web.lan_only
+                            && !crate::bridge::config::lan_allowed(&web.lan_cidrs, peer.ip())
+                        {
+                            me.telem.add_event(
+                                "warn",
+                                "web",
+                                format!("refused {peer}: outside lan_cidrs"),
+                            );
                             drop(stream);
                             continue;
                         }
@@ -146,7 +151,11 @@ impl WebServer {
                     Ok((stream, peer)) => {
                         let web = me.cfg.get().web.clone();
                         if !crate::bridge::config::lan_allowed(&web.lan_cidrs, peer.ip()) {
-                            me.telem.add_event("warn", "web", format!("http: refused {peer}: outside lan_cidrs"));
+                            me.telem.add_event(
+                                "warn",
+                                "web",
+                                format!("http: refused {peer}: outside lan_cidrs"),
+                            );
                             drop(stream);
                             continue;
                         }
@@ -201,7 +210,12 @@ impl WebServer {
             }
         }
         if content_len > 64 * 1024 {
-            let _ = respond(reader.get_mut(), 413, "application/json", br#"{"error":"too large"}"#);
+            let _ = respond(
+                reader.get_mut(),
+                413,
+                "application/json",
+                br#"{"error":"too large"}"#,
+            );
             return;
         }
         let mut body = vec![0u8; content_len];
@@ -290,7 +304,8 @@ impl WebServer {
                 let req: serde_json::Value = match serde_json::from_slice(&body) {
                     Ok(v) => v,
                     Err(_) => {
-                        let _ = respond(stream, 400, "application/json", br#"{"error":"bad json"}"#);
+                        let _ =
+                            respond(stream, 400, "application/json", br#"{"error":"bad json"}"#);
                         return;
                     }
                 };
@@ -299,10 +314,16 @@ impl WebServer {
                 let enable = req["enable"].as_u64().unwrap_or(0) != 0;
                 // One-shot by default: the table runs 24 h (every slot once),
                 // then the policy loop clears it. repeat=1 keeps it daily.
-                let repeat = req["repeat"].as_bool().unwrap_or_else(|| req["repeat"].as_u64().unwrap_or(0) != 0);
+                let repeat = req["repeat"]
+                    .as_bool()
+                    .unwrap_or_else(|| req["repeat"].as_u64().unwrap_or(0) != 0);
                 if high > 100 || low > 100 || high < low {
-                    let _ = respond(stream, 400, "application/json",
-                        br#"{"ok":false,"error":"markers must be 0-100 with high >= low"}"#);
+                    let _ = respond(
+                        stream,
+                        400,
+                        "application/json",
+                        br#"{"ok":false,"error":"markers must be 0-100 with high >= low"}"#,
+                    );
                     return;
                 }
                 // Same input shape as the bridge: raw slot bytes or named
@@ -313,16 +334,22 @@ impl WebServer {
                     .iter()
                     .map(|s| match s {
                         serde_json::Value::Number(n) => n.as_u64().unwrap_or(0x80) as u8,
-                        serde_json::Value::String(t) => {
-                            lce_proto::cmds::slot_action(t, low, high)
-                                .unwrap_or(lce_proto::cmds::SLOT_NONE)
-                        }
+                        serde_json::Value::String(t) => lce_proto::cmds::slot_action(t, low, high)
+                            .unwrap_or(lce_proto::cmds::SLOT_NONE),
                         _ => lce_proto::cmds::SLOT_NONE,
                     })
                     .collect();
                 if enable && slots.len() != lce_proto::cmds::SLOTS_PER_DAY {
-                    let _ = respond(stream, 400, "application/json", format!(
-                        r#"{{"ok":false,"error":"{} slots: expected 96"}}"#, slots.len()).as_bytes());
+                    let _ = respond(
+                        stream,
+                        400,
+                        "application/json",
+                        format!(
+                            r#"{{"ok":false,"error":"{} slots: expected 96"}}"#,
+                            slots.len()
+                        )
+                        .as_bytes(),
+                    );
                     return;
                 }
                 let mut cfg = self.cfg.get();
@@ -337,16 +364,34 @@ impl WebServer {
                 };
                 match self.cfg.save(&cfg) {
                     Ok(()) => {
-                        self.telem.add_event("info", "config", format!(
-                            "schedule {} ({} slots, high {high}% low {low}%, {})",
-                            if enable { "written" } else { "cleared" }, slots.len(),
-                            if repeat { "repeats daily" } else { "one-shot, 24 h" }));
-                        let _ = respond_json(stream, 200, &serde_json::json!(
-                            {"ok": true, "result": {"slots": slots.len(), "enable": enable, "repeat": repeat}}));
+                        self.telem.add_event(
+                            "info",
+                            "config",
+                            format!(
+                                "schedule {} ({} slots, high {high}% low {low}%, {})",
+                                if enable { "written" } else { "cleared" },
+                                slots.len(),
+                                if repeat {
+                                    "repeats daily"
+                                } else {
+                                    "one-shot, 24 h"
+                                }
+                            ),
+                        );
+                        let _ = respond_json(
+                            stream,
+                            200,
+                            &serde_json::json!(
+                            {"ok": true, "result": {"slots": slots.len(), "enable": enable, "repeat": repeat}}),
+                        );
                     }
                     Err(e) => {
-                        let _ = respond(stream, 500, "application/json",
-                            format!(r#"{{"ok":false,"error":"save failed: {e}"}}"#).as_bytes());
+                        let _ = respond(
+                            stream,
+                            500,
+                            "application/json",
+                            format!(r#"{{"ok":false,"error":"save failed: {e}"}}"#).as_bytes(),
+                        );
                     }
                 }
             }
@@ -380,14 +425,23 @@ impl WebServer {
                 match self.on_cmd.lock().unwrap().clone() {
                     Some(f) => match f(cmd, &req) {
                         Ok(msg) => {
-                            let _ = respond_json(stream, 200, &serde_json::json!({"ok": true, "result": msg}));
+                            let _ = respond_json(
+                                stream,
+                                200,
+                                &serde_json::json!({"ok": true, "result": msg}),
+                            );
                         }
                         Err(e) => {
                             let _ = respond_json(stream, 400, &serde_json::json!({"error": e}));
                         }
                     },
                     None => {
-                        let _ = respond(stream, 409, "application/json", br#"{"error":"command handler not ready"}"#);
+                        let _ = respond(
+                            stream,
+                            409,
+                            "application/json",
+                            br#"{"error":"command handler not ready"}"#,
+                        );
                     }
                 }
             }
@@ -398,11 +452,18 @@ impl WebServer {
                 // Same envelope the bridge role answers: the state under
                 // `telemetry`, itself under the role tag, so one page can
                 // render either.
-                let mut v = serde_json::to_value(self.telem.current()).unwrap_or(serde_json::json!({}));
+                let mut v =
+                    serde_json::to_value(self.telem.current()).unwrap_or(serde_json::json!({}));
                 if let Some(obj) = v.as_object_mut() {
                     obj.insert("role".into(), serde_json::json!("driver"));
-                    obj.insert("version".into(), serde_json::json!(env!("CARGO_PKG_VERSION")));
-                    obj.insert("uptime_s".into(), serde_json::json!(self.started.elapsed().as_secs()));
+                    obj.insert(
+                        "version".into(),
+                        serde_json::json!(env!("CARGO_PKG_VERSION")),
+                    );
+                    obj.insert(
+                        "uptime_s".into(),
+                        serde_json::json!(self.started.elapsed().as_secs()),
+                    );
                 }
                 let _ = respond_json(stream, 200, &v);
             }
@@ -427,9 +488,15 @@ impl WebServer {
                     return;
                 }
                 let from: i64 = query_of("from").and_then(|v| v.parse().ok()).unwrap_or(0);
-                let to: i64 = query_of("to").and_then(|v| v.parse().ok()).unwrap_or(i64::MAX);
+                let to: i64 = query_of("to")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(i64::MAX);
                 let h = self.cfg.get().history;
-                let raw_days = if h.raw_days == 0 { crate::history::DEFAULT_RAW_DAYS } else { h.raw_days };
+                let raw_days = if h.raw_days == 0 {
+                    crate::history::DEFAULT_RAW_DAYS
+                } else {
+                    h.raw_days
+                };
                 let dir = self.history_dir();
                 let samples: Vec<_> = crate::history::load_window(&dir, raw_days)
                     .into_iter()
@@ -459,7 +526,11 @@ impl WebServer {
                 let h = self.cfg.get().history;
                 let samples = crate::history::load_window(
                     &self.history_dir(),
-                    if h.raw_days == 0 { crate::history::DEFAULT_RAW_DAYS } else { h.raw_days },
+                    if h.raw_days == 0 {
+                        crate::history::DEFAULT_RAW_DAYS
+                    } else {
+                        h.raw_days
+                    },
                 );
                 let _ = respond_json(stream, 200, &serde_json::json!({ "samples": samples }));
             }
@@ -473,14 +544,13 @@ impl WebServer {
                 let h = self.cfg.get().history;
                 let body = crate::history::export_jsonl(
                     &self.history_dir(),
-                    if h.raw_days == 0 { crate::history::DEFAULT_RAW_DAYS } else { h.raw_days },
+                    if h.raw_days == 0 {
+                        crate::history::DEFAULT_RAW_DAYS
+                    } else {
+                        h.raw_days
+                    },
                 );
-                let _ = respond(
-                    stream,
-                    200,
-                    "application/x-ndjson",
-                    body.as_bytes(),
-                );
+                let _ = respond(stream, 200, "application/x-ndjson", body.as_bytes());
             }
             ("GET", "/api/v1/backtest") => {
                 if !self.check_auth(stream, &headers) {
@@ -546,9 +616,13 @@ impl WebServer {
                 let mode = req["mode"].as_str().unwrap_or("optimize");
                 if mode != "optimize" {
                     // Auto (and the manual modes) have no price-driven plan.
-                    let _ = respond_json(stream, 200, &serde_json::json!({
-                        "ok": true, "plannable": false, "planner": planner, "mode": mode,
-                    }));
+                    let _ = respond_json(
+                        stream,
+                        200,
+                        &serde_json::json!({
+                            "ok": true, "plannable": false, "planner": planner, "mode": mode,
+                        }),
+                    );
                     return;
                 }
                 let cfg = self.cfg.get();
@@ -570,16 +644,24 @@ impl WebServer {
                     &ctx,
                 ) {
                     Some(plan) => {
-                        let _ = respond_json(stream, 200, &serde_json::json!({
-                            "ok": true, "plannable": true, "planner": planner, "mode": mode,
-                            "plan": plan,
-                        }));
+                        let _ = respond_json(
+                            stream,
+                            200,
+                            &serde_json::json!({
+                                "ok": true, "plannable": true, "planner": planner, "mode": mode,
+                                "plan": plan,
+                            }),
+                        );
                     }
                     None => {
-                        let _ = respond_json(stream, 200, &serde_json::json!({
-                            "ok": true, "plannable": false, "planner": planner, "mode": mode,
-                            "note": "no prices / PV yet",
-                        }));
+                        let _ = respond_json(
+                            stream,
+                            200,
+                            &serde_json::json!({
+                                "ok": true, "plannable": false, "planner": planner, "mode": mode,
+                                "note": "no prices / PV yet",
+                            }),
+                        );
                     }
                 }
             }
@@ -595,8 +677,13 @@ impl WebServer {
                 let apply = req["apply"].as_bool().unwrap_or(true);
                 // Nominatim allows ~1 request/second; keep a 2 s gap.
                 if let Err(wait) = self.allow_ext_call("nominatim", Duration::from_secs(2)) {
-                    let _ = respond(stream, 429, "application/json",
-                        format!(r#"{{"ok":false,"error":"rate limited","retry_after":{wait}}}"#).as_bytes());
+                    let _ = respond(
+                        stream,
+                        429,
+                        "application/json",
+                        format!(r#"{{"ok":false,"error":"rate limited","retry_after":{wait}}}"#)
+                            .as_bytes(),
+                    );
                     return;
                 }
                 match crate::geo::geocode(query) {
@@ -606,29 +693,52 @@ impl WebServer {
                             cfg.solar.latitude = loc.latitude;
                             cfg.solar.longitude = loc.longitude;
                             if let Err(e) = self.cfg.save(&cfg) {
-                                let _ = respond(stream, 500, "application/json",
-                                    format!(r#"{{"ok":false,"error":"save failed: {e}"}}"#).as_bytes());
+                                let _ = respond(
+                                    stream,
+                                    500,
+                                    "application/json",
+                                    format!(r#"{{"ok":false,"error":"save failed: {e}"}}"#)
+                                        .as_bytes(),
+                                );
                                 return;
                             }
                             if let Some(f) = self.on_config_change.lock().unwrap().clone() {
                                 f();
                             }
                         }
-                        self.telem.add_event("info", "geo", format!(
-                            "geocoded {:?} -> {:.4},{:.4}", query, loc.latitude, loc.longitude));
-                        let _ = respond_json(stream, 200, &serde_json::json!({
+                        self.telem.add_event(
+                            "info",
+                            "geo",
+                            format!(
+                                "geocoded {:?} -> {:.4},{:.4}",
+                                query, loc.latitude, loc.longitude
+                            ),
+                        );
+                        let _ = respond_json(
+                            stream,
+                            200,
+                            &serde_json::json!({
                             "ok": true, "result": {
                                 "latitude": loc.latitude, "longitude": loc.longitude,
                                 "display_name": loc.display_name, "applied": apply,
-                            }}));
+                            }}),
+                        );
                     }
                     Ok(None) => {
-                        let _ = respond(stream, 404, "application/json",
-                            br#"{"ok":false,"error":"no match"}"#);
+                        let _ = respond(
+                            stream,
+                            404,
+                            "application/json",
+                            br#"{"ok":false,"error":"no match"}"#,
+                        );
                     }
                     Err(e) => {
-                        let _ = respond(stream, 502, "application/json",
-                            format!(r#"{{"ok":false,"error":"geocode failed: {e}"}}"#).as_bytes());
+                        let _ = respond(
+                            stream,
+                            502,
+                            "application/json",
+                            format!(r#"{{"ok":false,"error":"geocode failed: {e}"}}"#).as_bytes(),
+                        );
                     }
                 }
             }
@@ -642,8 +752,12 @@ impl WebServer {
                 let req: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
                 let owner = req["owner"].as_str().unwrap_or("").trim().to_string();
                 if owner.is_empty() {
-                    let _ = respond(stream, 400, "application/json",
-                        br#"{"ok":false,"error":"owner required"}"#);
+                    let _ = respond(
+                        stream,
+                        400,
+                        "application/json",
+                        br#"{"ok":false,"error":"owner required"}"#,
+                    );
                     return;
                 }
                 // Only meaningful for a Danish price area (DK1/DK2): the
@@ -656,8 +770,13 @@ impl WebServer {
                 }
                 // Energi Data Service rate-limits hard; keep a 60 s gap.
                 if let Err(wait) = self.allow_ext_call("eds", Duration::from_secs(60)) {
-                    let _ = respond(stream, 429, "application/json",
-                        format!(r#"{{"ok":false,"error":"rate limited","retry_after":{wait}}}"#).as_bytes());
+                    let _ = respond(
+                        stream,
+                        429,
+                        "application/json",
+                        format!(r#"{{"ok":false,"error":"rate limited","retry_after":{wait}}}"#)
+                            .as_bytes(),
+                    );
                     return;
                 }
                 let today = crate::timectl::date_string(crate::telemetry::now_unix() as i64, 3600);
@@ -667,29 +786,54 @@ impl WebServer {
                         cfg.policy.optimizer.tariff.hourly_grid_eur = t.eur_kwh.to_vec();
                         cfg.policy.optimizer.tariff.enabled = true;
                         if let Err(e) = self.cfg.save(&cfg) {
-                            let _ = respond(stream, 500, "application/json",
-                                format!(r#"{{"ok":false,"error":"save failed: {e}"}}"#).as_bytes());
+                            let _ = respond(
+                                stream,
+                                500,
+                                "application/json",
+                                format!(r#"{{"ok":false,"error":"save failed: {e}"}}"#).as_bytes(),
+                            );
                             return;
                         }
                         if let Some(f) = self.on_config_change.lock().unwrap().clone() {
                             f();
                         }
-                        self.telem.add_event("info", "tariff", format!(
-                            "DK grid tariff for {} (code {}, valid from {}) mean {:.4} EUR/kWh",
-                            t.owner, t.code, t.valid_from, t.mean()));
-                        let _ = respond_json(stream, 200, &serde_json::json!({
+                        self.telem.add_event(
+                            "info",
+                            "tariff",
+                            format!(
+                                "DK grid tariff for {} (code {}, valid from {}) mean {:.4} EUR/kWh",
+                                t.owner,
+                                t.code,
+                                t.valid_from,
+                                t.mean()
+                            ),
+                        );
+                        let _ = respond_json(
+                            stream,
+                            200,
+                            &serde_json::json!({
                             "ok": true, "result": {
                                 "owner": t.owner, "code": t.code, "valid_from": t.valid_from,
                                 "mean_eur_kwh": t.mean(), "hourly_eur_kwh": t.eur_kwh,
-                            }}));
+                            }}),
+                        );
                     }
                     Ok(None) => {
-                        let _ = respond(stream, 404, "application/json",
-                            br#"{"ok":false,"error":"no tariff for that owner/date"}"#);
+                        let _ = respond(
+                            stream,
+                            404,
+                            "application/json",
+                            br#"{"ok":false,"error":"no tariff for that owner/date"}"#,
+                        );
                     }
                     Err(e) => {
-                        let _ = respond(stream, 502, "application/json",
-                            format!(r#"{{"ok":false,"error":"tariff fetch failed: {e}"}}"#).as_bytes());
+                        let _ = respond(
+                            stream,
+                            502,
+                            "application/json",
+                            format!(r#"{{"ok":false,"error":"tariff fetch failed: {e}"}}"#)
+                                .as_bytes(),
+                        );
                     }
                 }
             }
@@ -703,8 +847,13 @@ impl WebServer {
                 // MET Norway requires identifying requests and forbids
                 // aggressive polling; keep a 5 min gap.
                 if let Err(wait) = self.allow_ext_call("metno", Duration::from_secs(300)) {
-                    let _ = respond(stream, 429, "application/json",
-                        format!(r#"{{"ok":false,"error":"rate limited","retry_after":{wait}}}"#).as_bytes());
+                    let _ = respond(
+                        stream,
+                        429,
+                        "application/json",
+                        format!(r#"{{"ok":false,"error":"rate limited","retry_after":{wait}}}"#)
+                            .as_bytes(),
+                    );
                     return;
                 }
                 match crate::metno::fetch(cfg.solar.latitude, cfg.solar.longitude) {
@@ -715,8 +864,12 @@ impl WebServer {
                         let _ = respond_json(stream, 200, &serde_json::json!({ "points": out }));
                     }
                     Err(e) => {
-                        let _ = respond(stream, 502, "application/json",
-                            format!(r#"{{"ok":false,"error":"metno failed: {e}"}}"#).as_bytes());
+                        let _ = respond(
+                            stream,
+                            502,
+                            "application/json",
+                            format!(r#"{{"ok":false,"error":"metno failed: {e}"}}"#).as_bytes(),
+                        );
                     }
                 }
             }
@@ -730,33 +883,57 @@ impl WebServer {
                 let days = req["days"].as_u64().unwrap_or(14) as u32;
                 let cfg = self.cfg.get();
                 if !cfg.solar.enabled {
-                    let _ = respond(stream, 400, "application/json",
-                        br#"{"ok":false,"error":"solar not configured"}"#);
+                    let _ = respond(
+                        stream,
+                        400,
+                        "application/json",
+                        br#"{"ok":false,"error":"solar not configured"}"#,
+                    );
                     return;
                 }
                 let today = crate::timectl::date_string(crate::telemetry::now_unix() as i64, 0);
                 // Open-Meteo backfill is heavy; allow at most once per 10 min.
-                if let Err(wait) = self.allow_ext_call("openmeteo_backfill", Duration::from_secs(600)) {
-                    let _ = respond(stream, 429, "application/json",
-                        format!(r#"{{"ok":false,"error":"rate limited","retry_after":{wait}}}"#).as_bytes());
+                if let Err(wait) =
+                    self.allow_ext_call("openmeteo_backfill", Duration::from_secs(600))
+                {
+                    let _ = respond(
+                        stream,
+                        429,
+                        "application/json",
+                        format!(r#"{{"ok":false,"error":"rate limited","retry_after":{wait}}}"#)
+                            .as_bytes(),
+                    );
                     return;
                 }
                 match crate::solar::history(&cfg.solar, days, &today) {
                     Ok(hist) => {
                         let dir = self.history_dir();
                         let cal = crate::solarcal::backfill(&dir, &cfg.solar, &hist);
-                        self.telem.add_event("info", "solar", format!(
-                            "calibration backfill {}d: learned={} samples={} global={:.2}",
-                            days, cal.learned, cal.samples, cal.global));
-                        let _ = respond_json(stream, 200, &serde_json::json!({
+                        self.telem.add_event(
+                            "info",
+                            "solar",
+                            format!(
+                                "calibration backfill {}d: learned={} samples={} global={:.2}",
+                                days, cal.learned, cal.samples, cal.global
+                            ),
+                        );
+                        let _ = respond_json(
+                            stream,
+                            200,
+                            &serde_json::json!({
                             "ok": true, "result": {
                                 "learned": cal.learned, "samples": cal.samples,
                                 "global": cal.global, "hourly": cal.hourly,
-                            }}));
+                            }}),
+                        );
                     }
                     Err(e) => {
-                        let _ = respond(stream, 502, "application/json",
-                            format!(r#"{{"ok":false,"error":"backfill failed: {e}"}}"#).as_bytes());
+                        let _ = respond(
+                            stream,
+                            502,
+                            "application/json",
+                            format!(r#"{{"ok":false,"error":"backfill failed: {e}"}}"#).as_bytes(),
+                        );
                     }
                 }
             }
@@ -772,8 +949,12 @@ impl WebServer {
                     "bridge" => "lce.service",
                     "driver" => "lce-driver.service",
                     other => {
-                        let _ = respond(stream, 400, "application/json",
-                            format!(r#"{{"error":"unknown role {other}"}}"#).as_bytes());
+                        let _ = respond(
+                            stream,
+                            400,
+                            "application/json",
+                            format!(r#"{{"error":"unknown role {other}"}}"#).as_bytes(),
+                        );
                         return;
                     }
                 };
@@ -781,8 +962,14 @@ impl WebServer {
                     .args(["enable", "--now", target])
                     .output();
                 let ok = out.map(|o| o.status.success()).unwrap_or(false);
-                self.telem.add_event(if ok { "warn" } else { "error" }, "mode",
-                    format!("role switch to {target}: {}", if ok { "started" } else { "failed" }));
+                self.telem.add_event(
+                    if ok { "warn" } else { "error" },
+                    "mode",
+                    format!(
+                        "role switch to {target}: {}",
+                        if ok { "started" } else { "failed" }
+                    ),
+                );
                 let msg = serde_json::json!({"ok": ok, "unit": target});
                 let _ = respond_json(stream, 200, &msg);
                 if ok {
@@ -811,11 +998,26 @@ impl WebServer {
                         // The driver's cmd hook takes (cmd, args); a walk is sync, so
                         // hand it the armed command and report the acceptance.
                         match f("walk", &serde_json::Value::Null) {
-                            Ok(msg) => { let _ = respond_json(stream, 200, &serde_json::json!({"ok": true, "result": msg})); }
-                            Err(e) => { let _ = respond_json(stream, 400, &serde_json::json!({"error": e})); }
+                            Ok(msg) => {
+                                let _ = respond_json(
+                                    stream,
+                                    200,
+                                    &serde_json::json!({"ok": true, "result": msg}),
+                                );
+                            }
+                            Err(e) => {
+                                let _ = respond_json(stream, 400, &serde_json::json!({"error": e}));
+                            }
                         }
                     }
-                    None => { let _ = respond(stream, 409, "application/json", br#"{"error":"command handler not ready"}"#); }
+                    None => {
+                        let _ = respond(
+                            stream,
+                            409,
+                            "application/json",
+                            br#"{"error":"command handler not ready"}"#,
+                        );
+                    }
                 }
             }
             ("POST", "/api/v1/cmd") => {
@@ -827,10 +1029,25 @@ impl WebServer {
                 let args = req["args"].clone();
                 match self.on_cmd.lock().unwrap().clone() {
                     Some(f) => match f(&cmd, &args) {
-                        Ok(msg) => { let _ = respond_json(stream, 200, &serde_json::json!({"ok": true, "result": msg})); }
-                        Err(e) => { let _ = respond_json(stream, 400, &serde_json::json!({"error": e})); }
+                        Ok(msg) => {
+                            let _ = respond_json(
+                                stream,
+                                200,
+                                &serde_json::json!({"ok": true, "result": msg}),
+                            );
+                        }
+                        Err(e) => {
+                            let _ = respond_json(stream, 400, &serde_json::json!({"error": e}));
+                        }
                     },
-                    None => { let _ = respond(stream, 409, "application/json", br#"{"error":"command handler not ready"}"#); }
+                    None => {
+                        let _ = respond(
+                            stream,
+                            409,
+                            "application/json",
+                            br#"{"error":"command handler not ready"}"#,
+                        );
+                    }
                 }
             }
             ("POST", "/api/v1/password") => {
@@ -850,7 +1067,11 @@ impl WebServer {
     /// matter, so both read the shared `paths.state_dir` when set.
     fn history_dir(&self) -> std::path::PathBuf {
         let sd = self.cfg.get().paths.state_dir;
-        if sd.is_empty() { self.cfg.dir() } else { std::path::PathBuf::from(sd) }
+        if sd.is_empty() {
+            self.cfg.dir()
+        } else {
+            std::path::PathBuf::from(sd)
+        }
     }
 
     /// The whole config document (secrets masked) for the settings pane, and
@@ -911,11 +1132,21 @@ impl WebServer {
     /// error response and returns false.
     fn check_auth(&self, stream: &mut impl Write, headers: &HashMap<String, String>) -> bool {
         if self.cfg.get().admin.password_hash.is_empty() {
-            let _ = respond(stream, 200, "application/json", br#"{"setup_required":true}"#);
+            let _ = respond(
+                stream,
+                200,
+                "application/json",
+                br#"{"setup_required":true}"#,
+            );
             return false;
         }
         if !self.authed(headers) {
-            let _ = respond(stream, 401, "application/json", br#"{"error":"unauthorized"}"#);
+            let _ = respond(
+                stream,
+                401,
+                "application/json",
+                br#"{"error":"unauthorized"}"#,
+            );
             return false;
         }
         true
@@ -923,7 +1154,12 @@ impl WebServer {
 
     fn handle_setup(&self, stream: &mut impl Write, body: &[u8]) {
         if !self.cfg.get().admin.password_hash.is_empty() {
-            let _ = respond(stream, 403, "application/json", br#"{"error":"setup already completed"}"#);
+            let _ = respond(
+                stream,
+                403,
+                "application/json",
+                br#"{"error":"setup already completed"}"#,
+            );
             return;
         }
         let req: serde_json::Value = match serde_json::from_slice(body) {
@@ -935,7 +1171,12 @@ impl WebServer {
         };
         let pw = req["password"].as_str().unwrap_or("");
         if pw.len() < 8 {
-            let _ = respond(stream, 400, "application/json", br#"{"error":"password required (min 8 chars)"}"#);
+            let _ = respond(
+                stream,
+                400,
+                "application/json",
+                br#"{"error":"password required (min 8 chars)"}"#,
+            );
             return;
         }
         let mut cfg = self.cfg.get();
@@ -963,7 +1204,12 @@ impl WebServer {
                 let _ = respond(stream, 200, "application/json", br#"{"ok":true}"#);
             }
             Err(e) => {
-                let _ = respond(stream, 500, "application/json", format!(r#"{{"error":"save failed: {e}"}}"#).as_bytes());
+                let _ = respond(
+                    stream,
+                    500,
+                    "application/json",
+                    format!(r#"{{"error":"save failed: {e}"}}"#).as_bytes(),
+                );
             }
         }
     }
@@ -981,14 +1227,19 @@ impl WebServer {
         if cfg.admin.password_hash.is_empty()
             || util::hash_password(pw, &cfg.admin.password_salt) != cfg.admin.password_hash
         {
-            let _ = respond(stream, 401, "application/json", br#"{"error":"invalid password"}"#);
+            let _ = respond(
+                stream,
+                401,
+                "application/json",
+                br#"{"error":"invalid password"}"#,
+            );
             return;
         }
         let tok = util::new_token();
-        self.sessions
-            .lock()
-            .unwrap()
-            .insert(tok.clone(), Instant::now() + Duration::from_secs(30 * 24 * 3600));
+        self.sessions.lock().unwrap().insert(
+            tok.clone(),
+            Instant::now() + Duration::from_secs(30 * 24 * 3600),
+        );
         let body = format!(r#"{{"token":"{tok}"}}"#);
         let sec = if secure { "; Secure" } else { "" };
         let resp = format!(
@@ -1012,11 +1263,21 @@ impl WebServer {
         let cur = req["current"].as_str().unwrap_or("");
         let fresh = req["new"].as_str().unwrap_or("");
         if !self.check_password(cur) {
-            let _ = respond(stream, 401, "application/json", br#"{"error":"current password does not match"}"#);
+            let _ = respond(
+                stream,
+                401,
+                "application/json",
+                br#"{"error":"current password does not match"}"#,
+            );
             return;
         }
         if fresh.len() < 8 {
-            let _ = respond(stream, 400, "application/json", br#"{"error":"new password must be at least 8 characters"}"#);
+            let _ = respond(
+                stream,
+                400,
+                "application/json",
+                br#"{"error":"new password must be at least 8 characters"}"#,
+            );
             return;
         }
         let mut cfg = self.cfg.get();
@@ -1025,11 +1286,17 @@ impl WebServer {
         cfg.admin.password_hash = util::hash_password(fresh, &salt);
         match self.cfg.save(&cfg) {
             Ok(()) => {
-                self.telem.add_event("warn", "auth", "admin password changed");
+                self.telem
+                    .add_event("warn", "auth", "admin password changed");
                 let _ = respond(stream, 200, "application/json", br#"{"ok":true}"#);
             }
             Err(e) => {
-                let _ = respond(stream, 500, "application/json", format!(r#"{{"error":"save failed: {e}"}}"#).as_bytes());
+                let _ = respond(
+                    stream,
+                    500,
+                    "application/json",
+                    format!(r#"{{"error":"save failed: {e}"}}"#).as_bytes(),
+                );
             }
         }
     }
@@ -1042,7 +1309,12 @@ impl WebServer {
     }
 
     /// Drop the caller's session (best effort; returns 200 regardless).
-    fn handle_logout(&self, stream: &mut impl Write, headers: &HashMap<String, String>, secure: bool) {
+    fn handle_logout(
+        &self,
+        stream: &mut impl Write,
+        headers: &HashMap<String, String>,
+        secure: bool,
+    ) {
         let mut tok = String::new();
         if let Some(a) = headers.get("authorization") {
             tok = a.trim_start_matches("Bearer ").to_string();
@@ -1120,8 +1392,13 @@ impl WebServer {
         for cand in candidates {
             if let Ok(mut addrs) = cand.to_socket_addrs() {
                 if let Some(a) = addrs.next() {
-                    if TcpStream::connect_timeout(&a, std::time::Duration::from_millis(200)).is_ok() {
-                        let scheme = if cand.ends_with(":8883") { "mqtts" } else { "mqtt" };
+                    if TcpStream::connect_timeout(&a, std::time::Duration::from_millis(200)).is_ok()
+                    {
+                        let scheme = if cand.ends_with(":8883") {
+                            "mqtts"
+                        } else {
+                            "mqtt"
+                        };
                         return serde_json::json!({
                             "found": true,
                             "broker_url": format!("{scheme}://{cand}"),
@@ -1138,7 +1415,12 @@ impl WebServer {
         let mut in_cfg: config::Config = match serde_json::from_slice(body) {
             Ok(c) => c,
             Err(e) => {
-                let _ = respond(stream, 400, "application/json", format!(r#"{{"error":"bad json: {e}"}}"#).as_bytes());
+                let _ = respond(
+                    stream,
+                    400,
+                    "application/json",
+                    format!(r#"{{"error":"bad json: {e}"}}"#).as_bytes(),
+                );
                 return;
             }
         };
@@ -1149,12 +1431,16 @@ impl WebServer {
         let old_dk = area_is_dk(&self.cfg.get().prices.area);
         if old_dk && !new_dk && !in_cfg.policy.optimizer.tariff.hourly_grid_eur.is_empty() {
             in_cfg.policy.optimizer.tariff.hourly_grid_eur.clear();
-            self.telem.add_event("info", "tariff",
-                "price area left DK — cleared the DK hourly grid-tariff overlay");
+            self.telem.add_event(
+                "info",
+                "tariff",
+                "price area left DK — cleared the DK hourly grid-tariff overlay",
+            );
         }
         match self.cfg.save(&in_cfg) {
             Ok(()) => {
-                self.telem.add_event("info", "config", "configuration updated");
+                self.telem
+                    .add_event("info", "config", "configuration updated");
                 if let Some(f) = self.on_config_change.lock().unwrap().clone() {
                     f();
                 }
@@ -1162,7 +1448,12 @@ impl WebServer {
                 let _ = respond_json(stream, 200, &masked);
             }
             Err(e) => {
-                let _ = respond(stream, 500, "application/json", format!(r#"{{"error":"save failed: {e}"}}"#).as_bytes());
+                let _ = respond(
+                    stream,
+                    500,
+                    "application/json",
+                    format!(r#"{{"error":"save failed: {e}"}}"#).as_bytes(),
+                );
             }
         }
     }
@@ -1230,7 +1521,9 @@ fn set_dotted(root: &mut serde_json::Value, path: &str, v: serde_json::Value) {
             map.insert((*part).to_string(), v);
             return;
         }
-        cur = map.entry((*part).to_string()).or_insert(serde_json::json!({}));
+        cur = map
+            .entry((*part).to_string())
+            .or_insert(serde_json::json!({}));
     }
 }
 
@@ -1257,7 +1550,11 @@ fn respond(stream: &mut impl Write, code: u16, ctype: &str, body: &[u8]) -> std:
     stream.write_all(body)
 }
 
-fn respond_json(stream: &mut impl Write, code: u16, v: &impl serde::Serialize) -> std::io::Result<()> {
+fn respond_json(
+    stream: &mut impl Write,
+    code: u16,
+    v: &impl serde::Serialize,
+) -> std::io::Result<()> {
     let body = serde_json::to_vec(v).unwrap_or_else(|_| b"{}".to_vec());
     respond(stream, code, "application/json", &body)
 }

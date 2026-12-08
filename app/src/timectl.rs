@@ -102,7 +102,10 @@ mod tests {
     #[test]
     fn ymd_str_parse() {
         assert_eq!(ymd_to_unix_days_from_str("1970-01-01"), Some(0));
-        assert_eq!(ymd_to_unix_days_from_str("2026-11-25"), Some(1795564800 / 86400));
+        assert_eq!(
+            ymd_to_unix_days_from_str("2026-11-25"),
+            Some(1795564800 / 86400)
+        );
         assert_eq!(ymd_to_unix_days_from_str("2026-11-25x"), None);
         assert_eq!(ymd_to_unix_days_from_str("bogus"), None);
     }

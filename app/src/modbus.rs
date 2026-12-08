@@ -27,7 +27,11 @@ pub fn crc16(data: &[u8]) -> [u8; 2] {
     for &b in data {
         crc ^= b as u16;
         for _ in 0..8 {
-            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xA001 } else { crc >> 1 };
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xA001
+            } else {
+                crc >> 1
+            };
         }
     }
     [(crc & 0xFF) as u8, (crc >> 8) as u8]
@@ -61,7 +65,10 @@ pub fn frame_gap() -> Duration {
     static GAP: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
     *GAP.get_or_init(|| {
         Duration::from_millis(
-            std::env::var("EMALDO_FRAME_GAP_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(25),
+            std::env::var("EMALDO_FRAME_GAP_MS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(25),
         )
     })
 }
@@ -85,7 +92,12 @@ fn note_frame(port: &SerialPort) {
 
 fn idle_for(port: &SerialPort) -> Option<Duration> {
     let key = port as *const SerialPort as usize;
-    LAST_FRAME.with(|m| m.borrow().iter().find(|(k, _)| *k == key).map(|(_, t)| t.elapsed()))
+    LAST_FRAME.with(|m| {
+        m.borrow()
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, t)| t.elapsed())
+    })
 }
 
 /// Append-only frame trace when `EMALDO_FRAME_PROBE` names a file (or
@@ -93,7 +105,11 @@ fn idle_for(port: &SerialPort) -> Option<Duration> {
 pub fn probe(msg: &str) {
     if let Ok(path) = std::env::var("EMALDO_FRAME_PROBE") {
         use std::io::Write;
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
             let _ = writeln!(f, "{msg}");
         }
     }
@@ -115,7 +131,6 @@ fn total_len(buf: &[u8]) -> Option<usize> {
         _ => None,
     }
 }
-
 
 /// Discard everything that has been transmitted towards us since the last
 /// entry - a late answer to a request nobody waits for any more, or the
@@ -258,13 +273,21 @@ fn expect_frame(
             Ok(n) if buf.len() + n > want.max(8) + 32 => {
                 // Never chase an oversized buffer: it is a late answer.
                 if probe_on() {
-                    probe(&format!("[{}] buffer {}B > want={want}: retry", "port", buf.len() + n));
+                    probe(&format!(
+                        "[{}] buffer {}B > want={want}: retry",
+                        "port",
+                        buf.len() + n
+                    ));
                 }
                 return Err(ModbusError::Stale);
             }
             Ok(n) => {
                 if probe_on() {
-                    probe(&format!("[{}] read fc={fc:#04x} want={want} n={n} {:02x?}", "port", &chunk[..n.min(20)]));
+                    probe(&format!(
+                        "[{}] read fc={fc:#04x} want={want} n={n} {:02x?}",
+                        "port",
+                        &chunk[..n.min(20)]
+                    ));
                 }
                 buf.extend_from_slice(&chunk[..n]);
             }
@@ -341,7 +364,14 @@ fn read_registers_inner(
     timeout: Duration,
     settle: bool,
 ) -> Result<Vec<u8>, ModbusError> {
-    let mut req = vec![slave, fc, (addr >> 8) as u8, addr as u8, (count >> 8) as u8, count as u8];
+    let mut req = vec![
+        slave,
+        fc,
+        (addr >> 8) as u8,
+        addr as u8,
+        (count >> 8) as u8,
+        count as u8,
+    ];
     req.extend_from_slice(&crc16(&req));
     let tx = send(port, &req, settle)?;
     let frame = expect_frame(port, slave, fc, count, timeout, tx)?;
@@ -448,7 +478,11 @@ fn write_inner(
     // Echo: slave, fc, addr hi/lo, count hi/lo, crc
     if frame.len() != 8 || frame[2..6] != req[2..6] {
         if probe_on() {
-            probe(&format!("fc16 echo mismatch {:02x?} want {:02x?}", frame, &req[..8]));
+            probe(&format!(
+                "fc16 echo mismatch {:02x?} want {:02x?}",
+                frame,
+                &req[..8]
+            ));
         }
         return Err(ModbusError::BadLength);
     }
@@ -475,7 +509,14 @@ pub fn write_single_register(
     timeout: Duration,
 ) -> Result<(), ModbusError> {
     let fc = FC_WRITE_SINGLE;
-    let mut req = vec![slave, fc, (addr >> 8) as u8, addr as u8, (value >> 8) as u8, value as u8];
+    let mut req = vec![
+        slave,
+        fc,
+        (addr >> 8) as u8,
+        addr as u8,
+        (value >> 8) as u8,
+        value as u8,
+    ];
     req.extend_from_slice(&crc16(&req));
     if probe_on() {
         probe(&format!("[{}] fc06 {addr:#06x}", "port"));
@@ -502,14 +543,23 @@ mod tests {
             unsafe {
                 assert_eq!(libc::grantpt(master), 0);
                 assert_eq!(libc::unlockpt(master), 0);
-                let name = std::ffi::CStr::from_ptr(libc::ptsname(master)).to_string_lossy().into_owned();
+                let name = std::ffi::CStr::from_ptr(libc::ptsname(master))
+                    .to_string_lossy()
+                    .into_owned();
                 (master, name)
             }
         };
         let _ = master;
         let mut p = crate::serial::SerialPort::open(&path, 9600).expect("pty");
         assert!(matches!(
-            read_registers_quiet(&mut p, FC_READ_HOLDING, 1, 0x0fdd, 1, Duration::from_millis(50)),
+            read_registers_quiet(
+                &mut p,
+                FC_READ_HOLDING,
+                1,
+                0x0fdd,
+                1,
+                Duration::from_millis(50)
+            ),
             Err(ModbusError::BadLength)
         ));
     }

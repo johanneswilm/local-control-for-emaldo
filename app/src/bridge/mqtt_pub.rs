@@ -112,9 +112,8 @@ pub fn state_from_bridge(b: &Bridge) -> Option<telemetry::State> {
                 let faults = it.get("faults").and_then(|v| v.as_u64()).unwrap_or(0);
                 if faults != 0 {
                     let slot = it.get("slot").and_then(|v| v.as_u64()).unwrap_or(0);
-                    st.faults.push(format!(
-                        "pack {slot} reports fault flags 0x{faults:08x}"
-                    ));
+                    st.faults
+                        .push(format!("pack {slot} reports fault flags 0x{faults:08x}"));
                 }
             }
             if !items.is_empty() {
@@ -181,7 +180,12 @@ fn run(bridge: Arc<Bridge>) {
         }
         let want = format!(
             "{}|{}|{}|{}|{}|{}",
-            m.broker_url, m.topic_prefix, m.discovery_prefix, m.unique_prefix, m.username, m.tls_insecure
+            m.broker_url,
+            m.topic_prefix,
+            m.discovery_prefix,
+            m.unique_prefix,
+            m.username,
+            m.tls_insecure
         );
         if want != sig {
             if let Some(old) = client.take() {
@@ -222,9 +226,19 @@ fn run(bridge: Arc<Bridge>) {
                     let mut st = b2.telem.current();
                     st.meter.available = true;
                     let n = discovery::publish_discovery(
-                        &c, &dpfx, &dev2, &device_name(&b2), &st, &prefix, &uniq,
+                        &c,
+                        &dpfx,
+                        &dev2,
+                        &device_name(&b2),
+                        &st,
+                        &prefix,
+                        &uniq,
                     );
-                    b2.note(Level::Info, "mqtt", format!("published {n} discovery configs"));
+                    b2.note(
+                        Level::Info,
+                        "mqtt",
+                        format!("published {n} discovery configs"),
+                    );
                 }
             }));
             bridge.note(
@@ -259,7 +273,10 @@ fn run(bridge: Arc<Bridge>) {
             None => {
                 if online {
                     online = false;
-                    c.publish_retained(&format!("{}/status", prefix.trim_end_matches('/')), b"offline");
+                    c.publish_retained(
+                        &format!("{}/status", prefix.trim_end_matches('/')),
+                        b"offline",
+                    );
                 }
             }
         }

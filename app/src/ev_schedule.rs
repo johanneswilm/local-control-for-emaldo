@@ -70,7 +70,11 @@ pub fn cheapest_should_charge(
         .iter()
         .filter(|s| s.start > now_unix && s.start < deadline)
         .collect();
-    future.sort_by(|a, b| a.eur_kwh.partial_cmp(&b.eur_kwh).unwrap_or(std::cmp::Ordering::Equal));
+    future.sort_by(|a, b| {
+        a.eur_kwh
+            .partial_cmp(&b.eur_kwh)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
 
     // Reserve cheapest slots until the target is covered.
     let mut reserved = 0.0;
@@ -135,7 +139,10 @@ mod tests {
         ];
         // Deadline far away (23:00). Current slot at 0.30 > threshold(0.15) -> wait.
         let charge = cheapest_should_charge(now, 6 * 3600, "23:00", 2.0, 6, &slots, vpa);
-        assert!(!charge, "current 0.30 is pricier than the 0.15 threshold -> wait");
+        assert!(
+            !charge,
+            "current 0.30 is pricier than the 0.15 threshold -> wait"
+        );
     }
 
     #[test]
@@ -147,7 +154,15 @@ mod tests {
             slot(1000 + 900, 0.30),
             slot(1000 + 1800, 0.32),
         ];
-        assert!(cheapest_should_charge(now, 6 * 3600, "23:00", 1.0, 6, &slots, vpa));
+        assert!(cheapest_should_charge(
+            now,
+            6 * 3600,
+            "23:00",
+            1.0,
+            6,
+            &slots,
+            vpa
+        ));
     }
 
     #[test]
@@ -157,7 +172,15 @@ mod tests {
         // Only 1 future slot, need 2 kWh but one slot gives ~1 kWh -> can't
         // finish -> charge now regardless of price.
         let slots = vec![slot(now, 0.9), slot(1000 + 900, 0.9)];
-        assert!(cheapest_should_charge(now, 21 * 3600, "22:00", 5.0, 6, &slots, vpa));
+        assert!(cheapest_should_charge(
+            now,
+            21 * 3600,
+            "22:00",
+            5.0,
+            6,
+            &slots,
+            vpa
+        ));
     }
 
     #[test]

@@ -9,12 +9,24 @@ const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012
 pub fn b64_encode(data: &[u8]) -> String {
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for chunk in data.chunks(3) {
-        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
         let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32;
         out.push(B64[(n >> 18) as usize & 63] as char);
         out.push(B64[(n >> 12) as usize & 63] as char);
-        out.push(if chunk.len() > 1 { B64[(n >> 6) as usize & 63] as char } else { '=' });
-        out.push(if chunk.len() > 2 { B64[n as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 1 {
+            B64[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            B64[n as usize & 63] as char
+        } else {
+            '='
+        });
     }
     out
 }
@@ -39,8 +51,7 @@ pub fn b64_decode(s: &str) -> Option<Vec<u8>> {
         if chunk.len() < 2 {
             return None;
         }
-        let n = chunk.iter().fold(0u32, |a, &v| (a << 6) | v as u32)
-            << (6 * (4 - chunk.len()));
+        let n = chunk.iter().fold(0u32, |a, &v| (a << 6) | v as u32) << (6 * (4 - chunk.len()));
         out.push((n >> 16) as u8);
         if chunk.len() > 2 {
             out.push((n >> 8) as u8);
@@ -85,7 +96,10 @@ pub fn device_id(state_dir: &std::path::Path) -> String {
     }
     let id = format!(
         "emaldo-{}",
-        random_bytes(6).iter().map(|x| format!("{x:02x}")).collect::<String>()
+        random_bytes(6)
+            .iter()
+            .map(|x| format!("{x:02x}"))
+            .collect::<String>()
     );
     let _ = std::fs::create_dir_all(state_dir);
     let _ = std::fs::write(&p, &id);
@@ -119,7 +133,15 @@ mod tests {
 
     #[test]
     fn b64_roundtrip() {
-        for data in [&b""[..], &b"f"[..], &b"fo"[..], &b"foo"[..], &b"foob"[..], &b"fooba"[..], &b"foobar"[..]] {
+        for data in [
+            &b""[..],
+            &b"f"[..],
+            &b"fo"[..],
+            &b"foo"[..],
+            &b"foob"[..],
+            &b"fooba"[..],
+            &b"foobar"[..],
+        ] {
             assert_eq!(b64_decode(&b64_encode(data)).unwrap(), data);
         }
         assert_eq!(b64_encode(b"foobar"), "Zm9vYmFy");
@@ -128,7 +150,13 @@ mod tests {
     #[test]
     fn hash_stable() {
         let salt = new_salt();
-        assert_eq!(hash_password("secret", &salt), hash_password("secret", &salt));
-        assert_ne!(hash_password("secret", &salt), hash_password("other", &salt));
+        assert_eq!(
+            hash_password("secret", &salt),
+            hash_password("secret", &salt)
+        );
+        assert_ne!(
+            hash_password("secret", &salt),
+            hash_password("other", &salt)
+        );
     }
 }

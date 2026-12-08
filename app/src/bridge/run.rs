@@ -89,7 +89,9 @@ fn bind_retry<T, E: std::fmt::Display, F: FnMut() -> Result<T, E>>(
                 delay = (delay * 2).min(std::time::Duration::from_millis(3000));
             }
             Err(e) => {
-                bridge.log.write(log::Level::Error, tag, format!("cannot bind {what}: {e}"));
+                bridge
+                    .log
+                    .write(log::Level::Error, tag, format!("cannot bind {what}: {e}"));
                 return None;
             }
         }
@@ -205,22 +207,22 @@ fn boot(config_path: &Path, state_override: Option<&str>) -> Result<Boot, String
     if Path::new(&c.state_dir) != Path::new(&cfg.get().state_dir) {
         let _ = cfg.update(|x| x.state_dir = c.state_dir.clone());
     }
-    let cfg = config::Store::<config::Config>::load(config_path)
-        .map_err(|e| format!("config: {e}"))?;
+    let cfg =
+        config::Store::<config::Config>::load(config_path).map_err(|e| format!("config: {e}"))?;
 
     // Identity: seeded by the installer from the captured provisioning, or
     // generated for a sandbox. The module pins its e2e identity, so a live
     // unit needs the captured values.
     let ident = config::Store::<config::Identity>::load(&state_dir.join("identity.json"))
         .map_err(|e| format!("identity: {e}"))?;
-    let generated = ident
-        .update(|i| i.ensure_generated())
-        .unwrap_or(false);
+    let generated = ident.update(|i| i.ensure_generated()).unwrap_or(false);
 
     let bridge = Arc::new(
         state::Bridge::new(cfg.clone(), ident.clone(), &state_dir).map_err(|e| e.to_string())?,
     );
-    bridge.log.set_level(log::Level::parse(&bridge.cfg.get().log_level));
+    bridge
+        .log
+        .set_level(log::Level::parse(&bridge.cfg.get().log_level));
     if generated {
         let seeded = bridge.ident.get();
         if seeded.end_id.is_empty() || seeded.group_id.is_empty() || seeded.end_secret.is_empty() {
@@ -266,7 +268,11 @@ fn run(config_path: &Path, state_override: Option<&str>) -> std::process::ExitCo
             "local-control-for-emaldo {} starting: mode {:?} · device {} · state {} · logs {}",
             env!("CARGO_PKG_VERSION"),
             cfg.mode,
-            if id.device_id.is_empty() { "unset" } else { id.device_id.as_str() },
+            if id.device_id.is_empty() {
+                "unset"
+            } else {
+                id.device_id.as_str()
+            },
             boot.state_dir.display(),
             cfg.log_dir
         ),
@@ -286,7 +292,9 @@ fn run(config_path: &Path, state_override: Option<&str>) -> std::process::ExitCo
             let server = match tls::server_config(&certs) {
                 Ok(s) => s,
                 Err(e) => {
-                    bridge.log.write(log::Level::Error, "tls", format!("server config: {e}"));
+                    bridge
+                        .log
+                        .write(log::Level::Error, "tls", format!("server config: {e}"));
                     return std::process::ExitCode::from(1);
                 }
             };
@@ -313,9 +321,20 @@ fn run(config_path: &Path, state_override: Option<&str>) -> std::process::ExitCo
             let api_handler = Arc::new(api::Api {
                 bridge: bridge.clone(),
             });
-            match bind_retry(&bridge, "api", format!("{}:{}", cfg.api_bind, cfg.api_port), || {
-                net::serve_tls(&cfg.api_bind, cfg.api_port, server.clone(), api_handler.clone(), bridge.access.clone())
-            }) {
+            match bind_retry(
+                &bridge,
+                "api",
+                format!("{}:{}", cfg.api_bind, cfg.api_port),
+                || {
+                    net::serve_tls(
+                        &cfg.api_bind,
+                        cfg.api_port,
+                        server.clone(),
+                        api_handler.clone(),
+                        bridge.access.clone(),
+                    )
+                },
+            ) {
                 Some(port) => bridge.log.write(
                     log::Level::Info,
                     "api",
@@ -324,7 +343,7 @@ fn run(config_path: &Path, state_override: Option<&str>) -> std::process::ExitCo
                 None => return std::process::ExitCode::from(1),
             }
 
-                    // Local policy at start: a unit that boots into local mode keeps the
+            // Local policy at start: a unit that boots into local mode keeps the
             // cellular path closed (the app would otherwise redial before any
             // operator gets a chance).
             if cfg.mode != config::CloudMode::Passthrough {
@@ -358,19 +377,36 @@ fn run(config_path: &Path, state_override: Option<&str>) -> std::process::ExitCo
 
             // --- operator UI ----------------------------------------------
             let ui_handler = Arc::new(ui::Ui::new(bridge.clone()));
-            match bind_retry(&bridge, "ui", format!("{}:{}", cfg.ui_bind, cfg.ui_port), || {
-                net::serve_tls(&cfg.ui_bind, cfg.ui_port, server.clone(), ui_handler.clone(), bridge.access.clone())
-            }) {
+            match bind_retry(
+                &bridge,
+                "ui",
+                format!("{}:{}", cfg.ui_bind, cfg.ui_port),
+                || {
+                    net::serve_tls(
+                        &cfg.ui_bind,
+                        cfg.ui_port,
+                        server.clone(),
+                        ui_handler.clone(),
+                        bridge.access.clone(),
+                    )
+                },
+            ) {
                 Some(port) => bridge.log.write(
                     log::Level::Info,
                     "ui",
-                    format!("operator UI on https://{}:{port}", ip.map(|a| a.to_string()).unwrap_or_else(|| cfg.ui_bind.clone())),
+                    format!(
+                        "operator UI on https://{}:{port}",
+                        ip.map(|a| a.to_string())
+                            .unwrap_or_else(|| cfg.ui_bind.clone())
+                    ),
                 ),
                 None => return std::process::ExitCode::from(1),
             }
         }
         Err(e) => {
-            bridge.log.write(log::Level::Error, "tls", format!("certificate: {e}"));
+            bridge
+                .log
+                .write(log::Level::Error, "tls", format!("certificate: {e}"));
             return std::process::ExitCode::from(1);
         }
     }
@@ -415,7 +451,9 @@ fn run(config_path: &Path, state_override: Option<&str>) -> std::process::ExitCo
     });
     let _ = crate::bridge::config::write_atomic(
         &boot.state_dir.join("running.json"),
-        serde_json::to_vec_pretty(&summary).unwrap_or_default().as_slice(),
+        serde_json::to_vec_pretty(&summary)
+            .unwrap_or_default()
+            .as_slice(),
     );
 
     // --- telemetry poller -------------------------------------------------
@@ -447,7 +485,12 @@ fn run(config_path: &Path, state_override: Option<&str>) -> std::process::ExitCo
         if cfg.policy.enabled {
             let act = crate::bridge::actuate::E2eActuator::new(bridge.clone(), relay.clone());
             // `Store` clones share the live config, so the engine sees edits at once.
-            crate::policy::Engine::new(Arc::new(bridge.cfg.clone()), bridge.telem.clone(), act, None);
+            crate::policy::Engine::new(
+                Arc::new(bridge.cfg.clone()),
+                bridge.telem.clone(),
+                act,
+                None,
+            );
         }
     }
 
@@ -467,19 +510,29 @@ fn run(config_path: &Path, state_override: Option<&str>) -> std::process::ExitCo
         // keys sessions by group, so a rotation is issued on its own timer.
         if cfg.chat_rotate_s > 0 && n.is_multiple_of((cfg.chat_rotate_s / 2).max(1)) {
             if let (_, true) = api::rotate_chat(&bridge) {
-                bridge.log.write(log::Level::Info, "e2e", "chat secret rotated");
+                bridge
+                    .log
+                    .write(log::Level::Info, "e2e", "chat secret rotated");
             }
         }
     }
 
-    bridge.log.write(log::Level::Info, "stop", "stopping: relay and poller closing");
+    bridge.log.write(
+        log::Level::Info,
+        "stop",
+        "stopping: relay and poller closing",
+    );
     relay.stop();
     let _ = poll.join();
     let _ = std::fs::remove_file(boot.state_dir.join("running.json"));
     std::process::ExitCode::SUCCESS
 }
 
-fn certs_cli(config_path: &Path, state_override: Option<&str>, args: &[String]) -> std::process::ExitCode {
+fn certs_cli(
+    config_path: &Path,
+    state_override: Option<&str>,
+    args: &[String],
+) -> std::process::ExitCode {
     let boot = match boot(config_path, state_override) {
         Ok(b) => b,
         Err(e) => {
@@ -522,7 +575,11 @@ fn certs_cli(config_path: &Path, state_override: Option<&str>, args: &[String]) 
     std::process::ExitCode::SUCCESS
 }
 
-fn mode_cli(config_path: &Path, state_override: Option<&str>, sub: Vec<String>) -> std::process::ExitCode {
+fn mode_cli(
+    config_path: &Path,
+    state_override: Option<&str>,
+    sub: Vec<String>,
+) -> std::process::ExitCode {
     let boot = match boot(config_path, state_override) {
         Ok(b) => b,
         Err(e) => {
@@ -536,7 +593,9 @@ fn mode_cli(config_path: &Path, state_override: Option<&str>, sub: Vec<String>) 
         "status" => Ok(mode::status(&bridge)),
         "local" => mode::set_local(&bridge),
         "vendor" => mode::set_vendor(&bridge),
-        other => Err(mode::CmdError(format!("unknown mode {other:?}; use status, local or vendor"))),
+        other => Err(mode::CmdError(format!(
+            "unknown mode {other:?}; use status, local or vendor"
+        ))),
     };
     match result {
         Ok(v) => {
@@ -580,7 +639,8 @@ fn hash_password_cli(_config_path: &Path) -> std::process::ExitCode {
             let user = config::new_user(&v);
             println!(
                 "{}",
-                serde_json::to_string_pretty(&std::collections::BTreeMap::from([(name, user)])).unwrap()
+                serde_json::to_string_pretty(&std::collections::BTreeMap::from([(name, user)]))
+                    .unwrap()
             );
             eprintln!("put that object under \"users\" in the config, then restart the bridge.");
             return std::process::ExitCode::SUCCESS;
@@ -596,7 +656,11 @@ fn hash_password_cli(_config_path: &Path) -> std::process::ExitCode {
 /// The cellular fallback path the vendor app dials. `off` unbinds the modem and
 /// takes the interface down (local mode does this automatically), `on` puts the
 /// modem back on the bus.
-fn lte_cli(config_path: &Path, state_override: Option<&str>, args: &[String]) -> std::process::ExitCode {
+fn lte_cli(
+    config_path: &Path,
+    state_override: Option<&str>,
+    args: &[String],
+) -> std::process::ExitCode {
     let boot = match boot(config_path, state_override) {
         Ok(b) => b,
         Err(e) => {
@@ -720,9 +784,7 @@ fn config_apply(v: &mut serde_json::Value, key: &str, raw: &str) -> Result<(), S
                 known.join(", ")
             ));
         }
-        let child = obj
-            .get_mut(*p)
-            .expect("presence checked just above");
+        let child = obj.get_mut(*p).expect("presence checked just above");
         if n + 1 == parts.len() {
             *child = parse_value_for(child, raw);
             return Ok(());
@@ -817,7 +879,11 @@ mod config_cli_tests {
         config_apply(&mut v, "policy.reserve_percent", "35").unwrap();
         config_apply(&mut v, "prices.area", "SE4").unwrap();
         assert_eq!(v["policy"]["enabled"], serde_json::json!(true));
-        assert_eq!(v["policy"]["reserve_percent"], serde_json::json!(35.0), "a float field stays a float");
+        assert_eq!(
+            v["policy"]["reserve_percent"],
+            serde_json::json!(35.0),
+            "a float field stays a float"
+        );
         // Float-valued keys keep their type, and a decimal is not a string.
         config_apply(&mut v, "solar.latitude", "55.72486").unwrap();
         config_apply(&mut v, "solar.performance_ratio", "0.8").unwrap();

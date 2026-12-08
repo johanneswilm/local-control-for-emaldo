@@ -65,7 +65,12 @@ impl Bus {
     }
 
     pub fn len(&self) -> usize {
-        self.ports.lock().unwrap().iter().filter(|p| p.is_some()).count()
+        self.ports
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|p| p.is_some())
+            .count()
     }
 
     fn with_port<T>(
@@ -104,7 +109,9 @@ impl Bus {
         count: u16,
         timeout: Duration,
     ) -> Result<Vec<u8>, String> {
-        self.with_port(|p| modbus::read_registers(p, modbus::FC_READ_HOLDING, slave, addr, count, timeout))
+        self.with_port(|p| {
+            modbus::read_registers(p, modbus::FC_READ_HOLDING, slave, addr, count, timeout)
+        })
     }
 
     pub fn write_single(
@@ -157,13 +164,23 @@ impl Bus {
             // spoken by this firmware).
             let pair = retry_stale_port(port, |port| {
                 let a = modbus::read_registers_quiet(
-                    port, modbus::FC_READ_HOLDING, slave, slow.0, slow.1, timeout,
+                    port,
+                    modbus::FC_READ_HOLDING,
+                    slave,
+                    slow.0,
+                    slow.1,
+                    timeout,
                 );
                 match a {
                     Err(e) => Err(e),
                     Ok(sb) => {
                         let f = modbus::read_registers(
-                            port, modbus::FC_READ_HOLDING, slave, fast.0, fast.1, timeout,
+                            port,
+                            modbus::FC_READ_HOLDING,
+                            slave,
+                            fast.0,
+                            fast.1,
+                            timeout,
                         );
                         Ok((sb, f))
                     }
@@ -185,7 +202,10 @@ impl Bus {
                     out.push((hex(&sb), String::new()));
                 }
                 (s, f) => {
-                    let e = s.err().map(|e| e.to_string()).or_else(|| f.err().map(|e| e.to_string()));
+                    let e = s
+                        .err()
+                        .map(|e| e.to_string())
+                        .or_else(|| f.err().map(|e| e.to_string()));
                     errs.push((i, e.unwrap_or_default()));
                 }
             }
@@ -205,7 +225,9 @@ impl Bus {
     ) -> Result<Vec<u8>, String> {
         // Quiet first: called standalone (controller), so the port may have
         // a poll reply still arriving from the last cycle.
-        self.with_port_at(idx, |p| modbus::read_registers_quiet(p, modbus::FC_READ_HOLDING, slave, addr, count, timeout))
+        self.with_port_at(idx, |p| {
+            modbus::read_registers_quiet(p, modbus::FC_READ_HOLDING, slave, addr, count, timeout)
+        })
     }
 
     /// FC16 block write to one port by index.
@@ -218,7 +240,9 @@ impl Bus {
         timeout: Duration,
     ) -> Result<Vec<u8>, String> {
         self.with_port_at(idx, |p| {
-            retry_stale_port(p, |p| modbus::read_registers_fast(p, modbus::FC_READ_HOLDING, slave, addr, count, timeout))
+            retry_stale_port(p, |p| {
+                modbus::read_registers_fast(p, modbus::FC_READ_HOLDING, slave, addr, count, timeout)
+            })
         })
     }
 
@@ -232,7 +256,9 @@ impl Bus {
         timeout: Duration,
     ) -> Result<(), String> {
         self.with_port_at(idx, |p| {
-            retry_stale_port(p, |p| modbus::write_multiple_registers(p, slave, addr, values, timeout))
+            retry_stale_port(p, |p| {
+                modbus::write_multiple_registers(p, slave, addr, values, timeout)
+            })
         })
     }
 
@@ -246,7 +272,9 @@ impl Bus {
         timeout: Duration,
     ) -> Result<(), String> {
         self.with_port_at(idx, |p| {
-            retry_stale_port(p, |p| modbus::write_single_register(p, slave, addr, value, timeout))
+            retry_stale_port(p, |p| {
+                modbus::write_single_register(p, slave, addr, value, timeout)
+            })
         })
     }
 
@@ -259,7 +287,9 @@ impl Bus {
         values: &[u16],
         timeout: Duration,
     ) -> Result<(), String> {
-        self.with_port_at(idx, |p| modbus::write_multiple_registers(p, slave, addr, values, timeout))
+        self.with_port_at(idx, |p| {
+            modbus::write_multiple_registers(p, slave, addr, values, timeout)
+        })
     }
 
     /// FC06 single write to one port by index.
@@ -272,7 +302,9 @@ impl Bus {
         value: u16,
         timeout: Duration,
     ) -> Result<(), String> {
-        self.with_port_at(idx, |p| modbus::write_single_register(p, slave, addr, value, timeout))
+        self.with_port_at(idx, |p| {
+            modbus::write_single_register(p, slave, addr, value, timeout)
+        })
     }
 
     /// FC03 single-register read from one port by index.
@@ -289,7 +321,9 @@ impl Bus {
         count: u16,
         timeout: Duration,
     ) -> Result<Vec<u8>, String> {
-        self.with_port_at(idx, |p| modbus::read_registers_quiet(p, modbus::FC_READ_HOLDING, slave, addr, count, timeout))
+        self.with_port_at(idx, |p| {
+            modbus::read_registers_quiet(p, modbus::FC_READ_HOLDING, slave, addr, count, timeout)
+        })
     }
 
     /// Write an FC16 block to the setpoint on EVERY attached inverter,
@@ -321,14 +355,25 @@ impl Bus {
             };
             let res = (|| -> Result<(), String> {
                 let b = retry_stale_port(port, |p| {
-                    modbus::read_registers_fast(p, modbus::FC_READ_HOLDING, slave, blk_start, blk_len, timeout)
+                    modbus::read_registers_fast(
+                        p,
+                        modbus::FC_READ_HOLDING,
+                        slave,
+                        blk_start,
+                        blk_len,
+                        timeout,
+                    )
                 })
                 .map_err(|e| format!("read block: {e}"))?;
                 if (b.len() as u16) < blk_len * 2 {
                     return Err(format!("short block {}B", b.len()));
                 }
-                let mut vals: Vec<u16> =
-                    b.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+                let mut vals: Vec<u16> = b
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                    .collect();
                 if idx >= vals.len() {
                     return Err("reg outside block".into());
                 }
@@ -355,8 +400,10 @@ impl Bus {
                 if want_cap {
                     vals[cap_idx] = value;
                 }
-                retry_stale_port(port, |p| modbus::write_multiple_registers(p, slave, blk_start, &vals, timeout))
-                    .map_err(|e| format!("write: {e}"))?;
+                retry_stale_port(port, |p| {
+                    modbus::write_multiple_registers(p, slave, blk_start, &vals, timeout)
+                })
+                .map_err(|e| format!("write: {e}"))?;
                 // The 8-byte FC16 echo (validated in write_multiple_registers)
                 // carries the exact block address and count that was written,
                 // so it IS the inverter's acknowledgement of this block. No
@@ -421,7 +468,10 @@ pub fn retry_stale_s<T>(mut f: impl FnMut() -> Result<T, String>) -> Result<T, S
 }
 
 fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(" ")
+    b.iter()
+        .map(|x| format!("{x:02x}"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(test)]
@@ -433,14 +483,19 @@ mod tests {
         let b = Bus::new();
         assert!(!b.is_connected());
         assert_eq!(b.len(), 0);
-        assert!(b.read_holding(1, 0x0FA0, 1, Duration::from_millis(10)).is_err());
+        assert!(b
+            .read_holding(1, 0x0FA0, 1, Duration::from_millis(10))
+            .is_err());
     }
 
     #[test]
     fn fanout_on_empty_is_empty() {
         let b = Bus::new();
-        let (reads, errs) = b.read_all_inverters(1, (0x0FA0, 1), (0x0FAF, 1), Duration::from_millis(10));
+        let (reads, errs) =
+            b.read_all_inverters(1, (0x0FA0, 1), (0x0FAF, 1), Duration::from_millis(10));
         assert!(reads.is_empty() && errs.is_empty());
-        assert!(b.write_setpoint_all(1, 0x0FD8, 6, 0x0FDD, 300, Duration::from_millis(10), true).is_empty());
+        assert!(b
+            .write_setpoint_all(1, 0x0FD8, 6, 0x0FDD, 300, Duration::from_millis(10), true)
+            .is_empty());
     }
 }

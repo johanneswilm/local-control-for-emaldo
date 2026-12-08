@@ -431,7 +431,9 @@ impl<T: serde::de::DeserializeOwned + Serialize + Default> Store<T> {
             Err(e) => return Err(e),
         };
         let state = StoreState::default();
-        state.stamp.store(stamp_of(path), std::sync::atomic::Ordering::Relaxed);
+        state
+            .stamp
+            .store(stamp_of(path), std::sync::atomic::Ordering::Relaxed);
         let s = Store {
             path: path.to_path_buf(),
             value: std::sync::Arc::new(RwLock::new(value)),
@@ -472,7 +474,9 @@ impl<T: serde::de::DeserializeOwned + Serialize + Default> Store<T> {
             let now = stamp_of(&self.path);
             let last = self.inner.stamp.load(std::sync::atomic::Ordering::Relaxed);
             if now != last {
-                self.inner.conflict.store(true, std::sync::atomic::Ordering::Relaxed);
+                self.inner
+                    .conflict
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
             }
         }
         let bytes = self.document()?;
@@ -488,9 +492,8 @@ impl<T: serde::de::DeserializeOwned + Serialize + Default> Store<T> {
     /// Without this a bridge save would drop the driver's settings and vice
     /// versa, since neither struct knows the other's fields.
     fn document(&self) -> std::io::Result<Vec<u8>> {
-        let mut doc: serde_json::Value =
-            serde_json::to_value(&*self.value.read().unwrap())
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        let mut doc: serde_json::Value = serde_json::to_value(&*self.value.read().unwrap())
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         let base = std::fs::read_to_string(&self.path).unwrap_or_default();
         let other = crate::config::shared::parse(&base)
             .ok()
@@ -505,7 +508,9 @@ impl<T: serde::de::DeserializeOwned + Serialize + Default> Store<T> {
     /// it, i.e. an edit made by hand (or another tool) has just been replaced by
     /// the bridge's in-memory copy. Cleared on read.
     pub fn conflict(&self) -> bool {
-        self.inner.conflict.swap(false, std::sync::atomic::Ordering::Relaxed)
+        self.inner
+            .conflict
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
     }
 }
 
@@ -657,8 +662,14 @@ mod tests {
         assert!(verify_user(&u, "correct horse"));
         assert!(!verify_user(&u, "wrong"));
         // deterministic for the same salt, salted across users
-        assert_eq!(hash_password("correct horse", &u.salt, u.iterations), u.hash);
-        assert_ne!(hash_password("correct horse", "deadbeef", u.iterations), u.hash);
+        assert_eq!(
+            hash_password("correct horse", &u.salt, u.iterations),
+            u.hash
+        );
+        assert_ne!(
+            hash_password("correct horse", "deadbeef", u.iterations),
+            u.hash
+        );
     }
 
     #[test]
@@ -693,7 +704,13 @@ mod lan_tests {
         assert!(!lan_allowed(&cidrs, ip("203.0.113.7")));
         assert!(!lan_allowed(&cidrs, ip("fe80::2")));
         // A malformed prefix never grants access.
-        assert!(!lan_allowed(&["192.168.240.0/33".to_string()], ip("192.168.240.5")));
-        assert!(!lan_allowed(&["not-a-prefix".to_string()], ip("192.168.240.5")));
+        assert!(!lan_allowed(
+            &["192.168.240.0/33".to_string()],
+            ip("192.168.240.5")
+        ));
+        assert!(!lan_allowed(
+            &["not-a-prefix".to_string()],
+            ip("192.168.240.5")
+        ));
     }
 }

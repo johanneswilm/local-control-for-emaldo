@@ -56,7 +56,16 @@ fn send_paged(sock: &CanSocket, typ: u8, src: u8, dst: u8, data: &[u8]) -> Resul
         let end = (off + 8).min(data.len());
         let chunk = &data[off..end];
         let complete = page == 1;
-        sock.send(din_id(typ, complete, if complete { p } else { page as u8 }, src, dst), chunk)?;
+        sock.send(
+            din_id(
+                typ,
+                complete,
+                if complete { p } else { page as u8 },
+                src,
+                dst,
+            ),
+            chunk,
+        )?;
         off = end;
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -125,7 +134,10 @@ fn decode_tunnel(data: &[u8]) -> Option<CanBattery> {
             } else {
                 (
                     bak.temps_c.iter().cloned().fold(f64::INFINITY, f64::min),
-                    bak.temps_c.iter().cloned().fold(f64::NEG_INFINITY, f64::max),
+                    bak.temps_c
+                        .iter()
+                        .cloned()
+                        .fold(f64::NEG_INFINITY, f64::max),
                 )
             };
             return Some(CanBattery {
@@ -256,7 +268,10 @@ pub fn probe(iface: &str, seconds: u64) -> Result<Vec<CanBattery>, String> {
     while Instant::now() < deadline {
         let got = poll_once(&sock, &packs, Duration::from_millis(1200));
         for b in got {
-            if let Some(old) = best.iter_mut().find(|x| x.cabinet == b.cabinet && x.position == b.position) {
+            if let Some(old) = best
+                .iter_mut()
+                .find(|x| x.cabinet == b.cabinet && x.position == b.position)
+            {
                 *old = b;
             } else {
                 best.push(b);
@@ -276,7 +291,11 @@ pub fn start(iface: String, telem: Arc<TelemStore>, cfg: Arc<crate::config::Stor
             match run_loop(&iface, &telem, &cfg) {
                 Ok(()) => {}
                 Err(e) => {
-                    telem.add_event("warn", "can", format!("active poll {iface}: {e} (retry 5s)"));
+                    telem.add_event(
+                        "warn",
+                        "can",
+                        format!("active poll {iface}: {e} (retry 5s)"),
+                    );
                     std::thread::sleep(Duration::from_secs(5));
                 }
             }
@@ -300,7 +319,8 @@ fn run_loop(iface: &str, telem: &TelemStore, cfg: &crate::config::Store) -> Resu
     let mut last_disc = Instant::now();
     // Charge-MOS re-assert bookkeeping: last time we sent D3 05 per pack,
     // and which packs we already alarmed about (log on state change only).
-    let mut mos_asserted: std::collections::HashMap<(u8, u8), Instant> = std::collections::HashMap::new();
+    let mut mos_asserted: std::collections::HashMap<(u8, u8), Instant> =
+        std::collections::HashMap::new();
     let mut mos_alarmed: std::collections::HashSet<(u8, u8)> = std::collections::HashSet::new();
     let mut spread_alarmed = false;
     loop {
@@ -326,18 +346,35 @@ fn run_loop(iface: &str, telem: &TelemStore, cfg: &crate::config::Store) -> Resu
                             "pack {}-{}: charge MOS open — battery will not charge (BAK state block 6)",
                             b.cabinet, b.position));
                     }
-                    let due = mos_asserted.get(&id).map(|t| t.elapsed() > Duration::from_secs(60)).unwrap_or(true);
+                    let due = mos_asserted
+                        .get(&id)
+                        .map(|t| t.elapsed() > Duration::from_secs(60))
+                        .unwrap_or(true);
                     if due && cfg.get().control.writes_enabled {
-                        let _ = send_paged(&sock, TYPE_TUNNEL, 0x00, (b.cabinet << 4) | (b.position & 0x0F), &charge_mos_on_frame());
+                        let _ = send_paged(
+                            &sock,
+                            TYPE_TUNNEL,
+                            0x00,
+                            (b.cabinet << 4) | (b.position & 0x0F),
+                            &charge_mos_on_frame(),
+                        );
                         mos_asserted.insert(id, Instant::now());
-                        telem.add_event("warn", "can", format!(
-                            "pack {}-{}: re-asserted charge MOS closed (7E D3 01 05)",
-                            b.cabinet, b.position));
+                        telem.add_event(
+                            "warn",
+                            "can",
+                            format!(
+                                "pack {}-{}: re-asserted charge MOS closed (7E D3 01 05)",
+                                b.cabinet, b.position
+                            ),
+                        );
                     }
                 } else {
                     if mos_alarmed.remove(&id) {
-                        telem.add_event("info", "can", format!(
-                            "pack {}-{}: charge MOS closed again", b.cabinet, b.position));
+                        telem.add_event(
+                            "info",
+                            "can",
+                            format!("pack {}-{}: charge MOS closed again", b.cabinet, b.position),
+                        );
                     }
                     mos_asserted.remove(&id);
                 }
@@ -346,8 +383,11 @@ fn run_loop(iface: &str, telem: &TelemStore, cfg: &crate::config::Store) -> Resu
             let mut spread: Option<(u16, u16)> = None;
             telem.update(|s| {
                 for b in &list {
-                    if let Some(old) =
-                        s.can.batteries.iter_mut().find(|x| x.cabinet == b.cabinet && x.position == b.position)
+                    if let Some(old) = s
+                        .can
+                        .batteries
+                        .iter_mut()
+                        .find(|x| x.cabinet == b.cabinet && x.position == b.position)
                     {
                         *old = b.clone();
                     } else {
@@ -384,7 +424,11 @@ fn run_loop(iface: &str, telem: &TelemStore, cfg: &crate::config::Store) -> Resu
                     }
                 } else if spread_alarmed {
                     spread_alarmed = false;
-                    telem.add_event("info", "can", format!("pack SoC spread back to {min}-{max}%"));
+                    telem.add_event(
+                        "info",
+                        "can",
+                        format!("pack SoC spread back to {min}-{max}%"),
+                    );
                 }
             }
         }
@@ -440,7 +484,11 @@ mod tests {
             let msb_first = mask & 0xF0 != 0;
             let mut seats = Vec::new();
             for bit in 0..8u8 {
-                let set = if msb_first { mask & (0x80 >> bit) != 0 } else { mask & (1 << bit) != 0 };
+                let set = if msb_first {
+                    mask & (0x80 >> bit) != 0
+                } else {
+                    mask & (1 << bit) != 0
+                };
                 if set {
                     seats.push(bit + 1);
                 }

@@ -71,7 +71,8 @@ impl Log {
     }
 
     pub fn set_level(&self, level: Level) {
-        self.level.store(lvl_byte(level), std::sync::atomic::Ordering::Relaxed);
+        self.level
+            .store(lvl_byte(level), std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn write(&self, level: Level, tag: &str, msg: impl AsRef<str>) {
@@ -79,7 +80,8 @@ impl Log {
             return;
         }
         let ts = lce_proto::codec::unix_s();
-        let line = serde_json::json!({"ts": ts, "lvl": level.name(), "tag": tag, "msg": msg.as_ref()});
+        let line =
+            serde_json::json!({"ts": ts, "lvl": level.name(), "tag": tag, "msg": msg.as_ref()});
         let line = format!("{line}\n");
         let _ = self.ring.lock().map(|mut r| {
             r.push_back(line.trim_end().to_string());
@@ -87,12 +89,18 @@ impl Log {
                 r.pop_front();
             }
         });
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&self.path) {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+        {
             if f.write_all(line.as_bytes()).is_ok() {
                 let _ = f.flush();
             }
         }
-        let n = self.bytes.fetch_add(line.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        let n = self
+            .bytes
+            .fetch_add(line.len() as u64, std::sync::atomic::Ordering::Relaxed);
         if n > self.max_bytes {
             self.rotate();
         }
@@ -137,7 +145,11 @@ mod tests {
         }
         let mut n = 0;
         for i in 0..3 {
-            let p = dir.join(if i == 0 { "t.log".to_string() } else { format!("t.log.{i}") });
+            let p = dir.join(if i == 0 {
+                "t.log".to_string()
+            } else {
+                format!("t.log.{i}")
+            });
             if p.exists() {
                 n += 1;
                 assert!(std::fs::metadata(&p).unwrap().len() <= 200 * 1024);

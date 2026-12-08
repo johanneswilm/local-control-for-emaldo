@@ -120,8 +120,16 @@ fn simulate(
     let eta = o.round_trip_eff.clamp(0.5, 1.0).sqrt();
     let floor_wh = capacity_wh * soc_lo / 100.0;
     let cap_wh = capacity_wh * soc_hi / 100.0;
-    let charge_w = if policy.charge_limit_w > 0 { policy.charge_limit_w as f64 } else { 3000.0 };
-    let discharge_w = if policy.discharge_limit_w > 0 { policy.discharge_limit_w as f64 } else { 3000.0 };
+    let charge_w = if policy.charge_limit_w > 0 {
+        policy.charge_limit_w as f64
+    } else {
+        3000.0
+    };
+    let discharge_w = if policy.discharge_limit_w > 0 {
+        policy.discharge_limit_w as f64
+    } else {
+        3000.0
+    };
 
     let mut wh = capacity_wh * soc_start / 100.0;
     let mut cost = 0.0;
@@ -136,7 +144,10 @@ fn simulate(
         // see online (up to 48 slots ahead).
         let end = (k + 48).min(slots.len());
         let window = &slots[k..end];
-        let prices: Vec<(i64, f64)> = window.iter().map(|w| (w.t, tariff.import_price(w.price))).collect();
+        let prices: Vec<(i64, f64)> = window
+            .iter()
+            .map(|w| (w.t, tariff.import_price(w.price)))
+            .collect();
         let spots: Vec<(i64, f64)> = window.iter().map(|w| (w.t, w.price)).collect();
         let triples: Vec<(i64, f64, f64)> = tariff::resolve(&spots, tariff);
         let pv: Vec<(i64, f64)> = window.iter().map(|w| (w.t, w.pv)).collect();
@@ -160,7 +171,11 @@ fn simulate(
                 wear_eur_per_kwh: o.wear_eur_per_kwh,
                 self_consumption_w: o.self_consumption_w,
                 forced_idle: &[],
-                ev_slots: if o.ev_no_discharge && s.veh > 500.0 { &[s.t] } else { &[] },
+                ev_slots: if o.ev_no_discharge && s.veh > 500.0 {
+                    &[s.t]
+                } else {
+                    &[]
+                },
                 sell_from_battery: o.sell_from_battery,
                 estimated_from: None,
                 now: s.t,
@@ -200,7 +215,14 @@ fn simulate(
         };
 
         // Apply the battery flow to the pack, clamped to limits and bands.
-        let pack = Pack { eta, floor_wh, cap_wh, charge_w, discharge_w, slot_h };
+        let pack = Pack {
+            eta,
+            floor_wh,
+            cap_wh,
+            charge_w,
+            discharge_w,
+            slot_h,
+        };
         let (wh2, w) = pack.step(wh, action_w);
         wh = wh2;
         throughput += w.abs() * slot_h / 1000.0;
@@ -248,11 +270,15 @@ impl Pack {
     /// the cap. Returns the new pack energy and the power actually applied.
     fn step(&self, wh: f64, w: f64) -> (f64, f64) {
         if w > 0.0 {
-            let w = w.min(self.charge_w).min((self.cap_wh - wh).max(0.0) / self.slot_h / self.eta);
+            let w = w
+                .min(self.charge_w)
+                .min((self.cap_wh - wh).max(0.0) / self.slot_h / self.eta);
             (wh + w * self.slot_h * self.eta, w)
         } else if w < 0.0 {
             // What the pack can deliver after the discharge loss.
-            let w = (-w).min(self.discharge_w).min((wh - self.floor_wh).max(0.0) * self.eta / self.slot_h);
+            let w = (-w)
+                .min(self.discharge_w)
+                .min((wh - self.floor_wh).max(0.0) * self.eta / self.slot_h);
             (wh - w * self.slot_h / self.eta, -w)
         } else {
             (wh, 0.0)
@@ -271,10 +297,18 @@ enum Strategy {
 pub fn run(samples: &[Sample], policy: &PolicyConfig) -> Report {
     let slots = group_by_slot(samples);
     let o = &policy.optimizer;
-    let capacity_wh = if o.capacity_wh > 0.0 { o.capacity_wh } else { 15000.0 };
+    let capacity_wh = if o.capacity_wh > 0.0 {
+        o.capacity_wh
+    } else {
+        15000.0
+    };
     // Start each simulation from the first recorded sample's SOC, so the three
     // strategies are compared from the same pack state (fallback 50 %).
-    let soc_start = samples.iter().find(|s| s.soc > 0.0).map(|s| s.soc).unwrap_or(50.0);
+    let soc_start = samples
+        .iter()
+        .find(|s| s.soc > 0.0)
+        .map(|s| s.soc)
+        .unwrap_or(50.0);
     let sim = Sim {
         policy,
         tariff: &o.tariff,
@@ -365,7 +399,13 @@ mod tests {
         (0..n)
             .map(|i| {
                 let hod = (i / 4) % 24;
-                let price = if hod < 6 { 0.08 } else if (17..21).contains(&hod) { 0.45 } else { 0.20 };
+                let price = if hod < 6 {
+                    0.08
+                } else if (17..21).contains(&hod) {
+                    0.45
+                } else {
+                    0.20
+                };
                 let pv = if (11..15).contains(&hod) { 2000.0 } else { 0.0 };
                 sample(base + i * 900, 400.0, pv, price, 50.0)
             })
@@ -410,16 +450,30 @@ mod tests {
             out_wh += -w * pack.slot_h;
             e = e2;
         }
-        assert!((out_wh - 900.0).abs() < 1e-6, "got {out_wh} Wh back from 1000");
+        assert!(
+            (out_wh - 900.0).abs() < 1e-6,
+            "got {out_wh} Wh back from 1000"
+        );
     }
 
     #[test]
     fn pack_never_delivers_more_than_it_holds_above_the_floor() {
-        let pack = Pack { eta: 0.9f64.sqrt(), floor_wh: 1000.0, cap_wh: 15000.0, charge_w: 4000.0, discharge_w: 4000.0, slot_h: 0.25 };
+        let pack = Pack {
+            eta: 0.9f64.sqrt(),
+            floor_wh: 1000.0,
+            cap_wh: 15000.0,
+            charge_w: 4000.0,
+            discharge_w: 4000.0,
+            slot_h: 0.25,
+        };
         // 100 Wh above the floor, asked for a full slot at 4 kW.
         let (wh, w) = pack.step(1100.0, -4000.0);
         assert!((wh - 1000.0).abs() < 1e-9);
-        assert!((-w * pack.slot_h - 100.0 * pack.eta).abs() < 1e-9, "delivered {} Wh", -w * pack.slot_h);
+        assert!(
+            (-w * pack.slot_h - 100.0 * pack.eta).abs() < 1e-9,
+            "delivered {} Wh",
+            -w * pack.slot_h
+        );
     }
 
     #[test]

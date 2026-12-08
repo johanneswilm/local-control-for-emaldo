@@ -206,8 +206,7 @@ impl Client {
         let mut t = if use_tls {
             let cfg = tls::client_config(self.tls_insecure);
             let name = tls::server_name(&host)?;
-            let conn = rustls::ClientConnection::new(cfg, name)
-                .map_err(|e| format!("tls: {e}"))?;
+            let conn = rustls::ClientConnection::new(cfg, name).map_err(|e| format!("tls: {e}"))?;
             Transport::Tls(Box::new(rustls::StreamOwned::new(conn, sock)))
         } else {
             Transport::Plain(sock)
@@ -257,9 +256,7 @@ impl Client {
                     write_packet(&mut t, 0x82, &full).map_err(|e| format!("subscribe: {e}"))?;
                     continue;
                 }
-                let hdr = 0x30u8
-                    | ((p.qos & 0x03) << 1)
-                    | if p.retain { 1 } else { 0 };
+                let hdr = 0x30u8 | ((p.qos & 0x03) << 1) | if p.retain { 1 } else { 0 };
                 let mut body = encode_str(&p.topic);
                 if p.qos == 1 {
                     mid = mid.wrapping_add(1);
@@ -388,7 +385,8 @@ fn parse_url(url: &str) -> Result<(String, u16, bool), String> {
     let (host, port) = match hostport.rsplit_once(':') {
         Some((h, p)) => (
             h.to_string(),
-            p.parse::<u16>().map_err(|_| format!("bad port in {url:?}"))?,
+            p.parse::<u16>()
+                .map_err(|_| format!("bad port in {url:?}"))?,
         ),
         None => (hostport.to_string(), default_port),
     };
@@ -534,8 +532,14 @@ mod tests {
 
     #[test]
     fn url_parse() {
-        assert_eq!(parse_url("mqtt://10.0.0.2:1883").unwrap(), ("10.0.0.2".into(), 1883, false));
-        assert_eq!(parse_url("mqtts://broker.local").unwrap(), ("broker.local".into(), 8883, true));
+        assert_eq!(
+            parse_url("mqtt://10.0.0.2:1883").unwrap(),
+            ("10.0.0.2".into(), 1883, false)
+        );
+        assert_eq!(
+            parse_url("mqtts://broker.local").unwrap(),
+            ("broker.local".into(), 8883, true)
+        );
         assert!(parse_url("http://x").is_err());
     }
 }
@@ -577,7 +581,11 @@ mod conn_wire_tests {
         std::thread::sleep(Duration::from_millis(500));
         c.close();
         let buf = handle.join().unwrap();
-        eprintln!("captured {} bytes: {:02x?}", buf.len(), &buf[..buf.len().min(64)]);
+        eprintln!(
+            "captured {} bytes: {:02x?}",
+            buf.len(),
+            &buf[..buf.len().min(64)]
+        );
         assert_eq!(buf[0], 0x10, "CONNECT fixed header");
         // variable header: length-prefixed name, level, flags, keepalive
         assert_eq!(&buf[2..4], &[0x00, 0x04], "protocol name length");
@@ -590,7 +598,11 @@ mod conn_wire_tests {
         assert_eq!(&buf[14..14 + clen], b"HMvTESTDEVICE1", "client id");
         let mut p = 14 + clen;
         let wlen = u16::from_be_bytes([buf[p], buf[p + 1]]) as usize;
-        assert_eq!(&buf[p + 2..p + 2 + wlen], b"emaldo/powercore/status", "will topic");
+        assert_eq!(
+            &buf[p + 2..p + 2 + wlen],
+            b"emaldo/powercore/status",
+            "will topic"
+        );
         p += 2 + wlen;
         let mlen = u16::from_be_bytes([buf[p], buf[p + 1]]) as usize;
         assert_eq!(&buf[p + 2..p + 2 + mlen], b"offline", "will message");

@@ -24,8 +24,8 @@ use std::time::Instant;
 
 use serde_json::{json, Value};
 
-use lce_proto::codec::rand_hex;
 use lce_proto::cmds;
+use lce_proto::codec::rand_hex;
 
 use crate::bridge::config::{new_user, verify_user, CloudMode};
 use crate::bridge::log::Level;
@@ -109,7 +109,10 @@ impl Ui {
     fn with_cookie(&self, resp: Resp, sid: &str) -> Resp {
         resp.header(
             "set-cookie",
-            &format!("emaldo_sid={sid}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={}", self.bridge.cfg.get().session_hours.max(1) * 3600),
+            &format!(
+                "emaldo_sid={sid}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={}",
+                self.bridge.cfg.get().session_hours.max(1) * 3600
+            ),
         )
     }
 
@@ -159,7 +162,9 @@ impl Handler for Ui {
             "/app.js" => return Resp::bytes("application/javascript", APP_JS),
             "/ca.pem" => {
                 let ca = std::fs::read_to_string(self.bridge.state_dir.join("ca.pem"))
-                    .unwrap_or_else(|_| "no generated CA (an external certificate is in use)".into());
+                    .unwrap_or_else(|_| {
+                        "no generated CA (an external certificate is in use)".into()
+                    });
                 return Resp::bytes("application/x-pem-file", ca);
             }
             "/healthz" => return Resp::json(serde_json::to_vec(&json!({"ok": true})).unwrap()),
@@ -180,15 +185,19 @@ impl Handler for Ui {
             match found {
                 Some(u) if verify_user(&u, pass) => {
                     let sid = self.issue(user);
-                    self.bridge.note(Level::Info, "ui", format!("login: {user}"));
+                    self.bridge
+                        .note(Level::Info, "ui", format!("login: {user}"));
                     return self.with_cookie(
                         Resp::json(serde_json::to_vec(&json!({"ok": true})).unwrap()),
                         &sid,
                     );
                 }
                 _ => {
-                    self.bridge
-                        .note(Level::Warn, "ui", format!("failed login: {user} from {}", req.peer));
+                    self.bridge.note(
+                        Level::Warn,
+                        "ui",
+                        format!("failed login: {user} from {}", req.peer),
+                    );
                     return Resp::text(401, "unknown user or wrong password");
                 }
             }
@@ -200,7 +209,12 @@ impl Handler for Ui {
                 return Resp::text(403, "an operator user already exists");
             }
             let b = Ui::body_json(req);
-            let user = b.get("user").and_then(|v| v.as_str()).unwrap_or("operator").trim().to_string();
+            let user = b
+                .get("user")
+                .and_then(|v| v.as_str())
+                .unwrap_or("operator")
+                .trim()
+                .to_string();
             let pass = b.get("password").and_then(|v| v.as_str()).unwrap_or("");
             if user.is_empty() || user.len() > 32 {
                 return Resp::text(400, "username must be 1-32 characters");
@@ -251,7 +265,10 @@ impl Handler for Ui {
             ("GET", "/api/v1/status") => {
                 let mut snap = self.bridge.snapshot();
                 if let Some(obj) = snap.as_object_mut() {
-                    obj.insert("mode_status".into(), crate::bridge::mode::status(&self.bridge));
+                    obj.insert(
+                        "mode_status".into(),
+                        crate::bridge::mode::status(&self.bridge),
+                    );
                     obj.insert("events".into(), json!(self.bridge.events(40)));
                     obj.insert("operator".into(), json!(session.user));
                     // The policy engine runs against the shared telemetry model
@@ -284,28 +301,43 @@ impl Handler for Ui {
             // can serve either. The driver role implements them in web.rs.
             ("GET", "/api/v1/history") => {
                 let dir = std::path::PathBuf::from(&self.bridge.cfg.get().state_dir);
-                Resp::json(serde_json::to_vec(&json!({"samples": crate::history::load(&dir)}))
-                    .unwrap_or_else(|_| b"{\"samples\":[]}".to_vec()))
+                Resp::json(
+                    serde_json::to_vec(&json!({"samples": crate::history::load(&dir)}))
+                        .unwrap_or_else(|_| b"{\"samples\":[]}".to_vec()),
+                )
             }
             ("GET", "/api/v1/stream") => self.stream(),
-            ("GET", "/api/v1/events") => Resp::json(
-                serde_json::to_vec(&json!(self.bridge.events(200))).unwrap(),
-            ),
+            ("GET", "/api/v1/events") => {
+                Resp::json(serde_json::to_vec(&json!(self.bridge.events(200))).unwrap())
+            }
             ("POST", "/api/v1/role") => self.api_role(&Ui::body_json(req)),
-            ("GET", "/api/v1/role") => Resp::json(role_probe(
-                &cfg.users,
-                self.cookie(req).is_some(),
-            )),
-            ("GET", "/api/v1/schedule") => Resp::json(serde_json::to_vec(&self.schedule_view()).unwrap()),
+            ("GET", "/api/v1/role") => {
+                Resp::json(role_probe(&cfg.users, self.cookie(req).is_some()))
+            }
+            ("GET", "/api/v1/schedule") => {
+                Resp::json(serde_json::to_vec(&self.schedule_view()).unwrap())
+            }
             ("POST", "/api/v1/schedule") => self.api_schedule(&Ui::body_json(req)),
             ("GET", "/api/v1/settings") => Resp::json(
-                serde_json::to_vec(&self.bridge.telemetry("settings").map(|s| s.value).unwrap_or(json!({})))
-                    .unwrap(),
+                serde_json::to_vec(
+                    &self
+                        .bridge
+                        .telemetry("settings")
+                        .map(|s| s.value)
+                        .unwrap_or(json!({})),
+                )
+                .unwrap(),
             ),
             ("POST", "/api/v1/settings/reserve") => self.api_reserve(&Ui::body_json(req)),
-            ("POST", "/api/v1/settings/selling_protection") => self.api_selling(&Ui::body_json(req)),
-            ("POST", "/api/v1/settings/manual_selling") => self.api_manual_selling(&Ui::body_json(req)),
-            ("POST", "/api/v1/settings/emergency_charge") => self.api_emergency(&Ui::body_json(req)),
+            ("POST", "/api/v1/settings/selling_protection") => {
+                self.api_selling(&Ui::body_json(req))
+            }
+            ("POST", "/api/v1/settings/manual_selling") => {
+                self.api_manual_selling(&Ui::body_json(req))
+            }
+            ("POST", "/api/v1/settings/emergency_charge") => {
+                self.api_emergency(&Ui::body_json(req))
+            }
             ("POST", "/api/v1/settings/ev_mode") => self.api_ev_mode(&Ui::body_json(req)),
             ("POST", "/api/v1/settings/thirdparty_pv") => self.api_pv(&Ui::body_json(req)),
             ("POST", "/api/v1/refresh") => self.api_refresh(&Ui::body_json(req)),
@@ -324,20 +356,31 @@ impl Handler for Ui {
                     .unwrap(),
                 )
             }
-            ("GET", "/api/v1/relay") => Resp::json(serde_json::to_vec(&self.bridge.relay_status()).unwrap()),
-            ("GET", "/api/v1/config") => Resp::json(serde_json::to_vec(&config_view(&cfg)).unwrap()),
+            ("GET", "/api/v1/relay") => {
+                Resp::json(serde_json::to_vec(&self.bridge.relay_status()).unwrap())
+            }
+            ("GET", "/api/v1/config") => {
+                Resp::json(serde_json::to_vec(&config_view(&cfg)).unwrap())
+            }
             ("POST", "/api/v1/config") => self.api_config(&Ui::body_json(req)),
-            ("GET", "/api/v1/mode") => Resp::json(serde_json::to_vec(&crate::bridge::mode::status(&self.bridge)).unwrap()),
+            ("GET", "/api/v1/mode") => {
+                Resp::json(serde_json::to_vec(&crate::bridge::mode::status(&self.bridge)).unwrap())
+            }
             ("POST", "/api/v1/mode") => self.api_mode(&Ui::body_json(req)),
             ("POST", "/api/v1/lte") => self.api_lte(&Ui::body_json(req)),
-            ("GET", "/api/v1/backups") => Resp::json(serde_json::to_vec(&crate::bridge::mode::list_backups(&self.bridge)).unwrap()),
+            ("GET", "/api/v1/backups") => Resp::json(
+                serde_json::to_vec(&crate::bridge::mode::list_backups(&self.bridge)).unwrap(),
+            ),
             ("POST", "/api/v1/backups") => self.api_backup(&Ui::body_json(req)),
             ("POST", "/api/v1/restart") => self.api_restart(&Ui::body_json(req)),
             ("POST", "/api/v1/password") => self.api_password(&session.user, &Ui::body_json(req)),
             ("POST", "/api/v1/session/extend") => {
                 let sid2 = self.issue(&session.user);
                 let _ = self.sessions.lock().unwrap().remove(&sid);
-                self.with_cookie(Resp::json(json!({"ok": true}).to_string().into_bytes()), &sid2)
+                self.with_cookie(
+                    Resp::json(json!({"ok": true}).to_string().into_bytes()),
+                    &sid2,
+                )
             }
             _ => Resp::text(404, "not found"),
         }
@@ -375,7 +418,9 @@ impl Ui {
                     obj.insert("kind".into(), json!("state"));
                     obj.insert("role".into(), json!("bridge"));
                 }
-                let Ok(b) = serde_json::to_vec(&v) else { continue };
+                let Ok(b) = serde_json::to_vec(&v) else {
+                    continue;
+                };
                 let mut frame = b"data: ".to_vec();
                 frame.extend_from_slice(&b);
                 frame.extend_from_slice(b"\n\n");
@@ -405,7 +450,9 @@ impl Ui {
     fn reply<T: serde::Serialize>(r: Result<T, crate::bridge::e2e::Error>) -> Resp {
         match r {
             Ok(v) => Resp::json(serde_json::to_vec(&json!({"ok": true, "result": v})).unwrap()),
-            Err(e) => Resp::json(serde_json::to_vec(&json!({"ok": false, "error": e.to_string()})).unwrap()),
+            Err(e) => Resp::json(
+                serde_json::to_vec(&json!({"ok": false, "error": e.to_string()})).unwrap(),
+            ),
         }
     }
 
@@ -440,7 +487,11 @@ impl Ui {
         let low = body.get("low").and_then(|v| v.as_u64()).unwrap_or(20) as u8;
         let enable = flag(body, "enable", 0);
         if high > 100 || low > 100 || high < low {
-            return Resp::json(json!({"ok": false, "error": "markers must be 0-100 with high >= low"}).to_string().into_bytes());
+            return Resp::json(
+                json!({"ok": false, "error": "markers must be 0-100 with high >= low"})
+                    .to_string()
+                    .into_bytes(),
+            );
         }
         // Accept either raw slot bytes or named actions (which are resolved
         // against the markers, exactly like the integration's optimizer).
@@ -454,7 +505,11 @@ impl Ui {
                 .collect()
         });
         let Some(slots) = slots else {
-            return Resp::json(json!({"ok": false, "error": "slots required"}).to_string().into_bytes());
+            return Resp::json(
+                json!({"ok": false, "error": "slots required"})
+                    .to_string()
+                    .into_bytes(),
+            );
         };
         if slots.len() != 96 && slots.len() != 192 {
             return Resp::json(
@@ -464,35 +519,71 @@ impl Ui {
             );
         }
         let Some(relay) = self.relay() else {
-            return Resp::json(json!({"ok": false, "error": "relay not running"}).to_string().into_bytes());
+            return Resp::json(
+                json!({"ok": false, "error": "relay not running"})
+                    .to_string()
+                    .into_bytes(),
+            );
         };
-        match crate::bridge::e2e::write_override(&self.bridge, &relay, high, low, enable != 0, &slots) {
-            Ok(()) => Resp::json(json!({"ok": true, "slots": slots.len()}).to_string().into_bytes()),
+        match crate::bridge::e2e::write_override(
+            &self.bridge,
+            &relay,
+            high,
+            low,
+            enable != 0,
+            &slots,
+        ) {
+            Ok(()) => Resp::json(
+                json!({"ok": true, "slots": slots.len()})
+                    .to_string()
+                    .into_bytes(),
+            ),
             Err(e) => Self::reply::<()>(Err(e)),
         }
     }
 
     fn api_reserve(&self, body: &Value) -> Resp {
         let Some(relay) = self.relay() else {
-            return Resp::json(json!({"ok": false, "error": "relay not running"}).to_string().into_bytes());
+            return Resp::json(
+                json!({"ok": false, "error": "relay not running"})
+                    .to_string()
+                    .into_bytes(),
+            );
         };
         // The current markers ride along on every write, so read them back when
         // the caller did not supply them (a wrong default would silently change
         // the battery range).
         let current = self.current_reserve();
-        let mode = body.get("mode").and_then(|v| v.as_u64()).unwrap_or(current.2) as u8;
-        let smart = body.get("smart").and_then(|v| v.as_u64()).unwrap_or(current.0) as u8;
-        let emergency = body.get("emergency").and_then(|v| v.as_u64()).unwrap_or(current.1) as u8;
+        let mode = body
+            .get("mode")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(current.2) as u8;
+        let smart = body
+            .get("smart")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(current.0) as u8;
+        let emergency = body
+            .get("emergency")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(current.1) as u8;
         let weekday = arr(body, "weekday");
         let weekend = arr(body, "weekend");
         let sync = body.get("sync").and_then(|v| v.as_u64()).unwrap_or(0) as u8;
         let enable = flag(body, "enable", 0);
         if !(1..=3).contains(&mode) {
-            return Resp::json(json!({"ok": false, "error": "mode must be 1..3"}).to_string().into_bytes());
+            return Resp::json(
+                json!({"ok": false, "error": "mode must be 1..3"})
+                    .to_string()
+                    .into_bytes(),
+            );
         }
         let payload = cmds::encode_reserve_mode(
             mode,
-            if mode == 2 && weekday.is_empty() && weekend.is_empty() { 1 } else { 0 },
+            if mode == 2 && weekday.is_empty() && weekend.is_empty() {
+                1
+            } else {
+                0
+            },
             smart,
             emergency,
             &weekday,
@@ -526,10 +617,17 @@ impl Ui {
 
     fn api_selling(&self, body: &Value) -> Resp {
         let Some(relay) = self.relay() else {
-            return Resp::json(json!({"ok": false, "error": "relay not running"}).to_string().into_bytes());
+            return Resp::json(
+                json!({"ok": false, "error": "relay not running"})
+                    .to_string()
+                    .into_bytes(),
+            );
         };
         let on = Ui::flag(body, "on");
-        let kwh = body.get("threshold_kwh").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+        let kwh = body
+            .get("threshold_kwh")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as u32;
         let payload = cmds::encode_selling_protection(on, kwh);
         Self::reply(crate::bridge::e2e::write_setting(
             &self.bridge,
@@ -542,7 +640,11 @@ impl Ui {
 
     fn api_manual_selling(&self, body: &Value) -> Resp {
         let Some(relay) = self.relay() else {
-            return Resp::json(json!({"ok": false, "error": "relay not running"}).to_string().into_bytes());
+            return Resp::json(
+                json!({"ok": false, "error": "relay not running"})
+                    .to_string()
+                    .into_bytes(),
+            );
         };
         let on = Ui::flag(body, "on");
         let kwh = body.get("target_kwh").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
@@ -559,7 +661,11 @@ impl Ui {
 
     fn api_emergency(&self, body: &Value) -> Resp {
         let Some(relay) = self.relay() else {
-            return Resp::json(json!({"ok": false, "error": "relay not running"}).to_string().into_bytes());
+            return Resp::json(
+                json!({"ok": false, "error": "relay not running"})
+                    .to_string()
+                    .into_bytes(),
+            );
         };
         let on = Ui::flag(body, "on");
         let start = body.get("start").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
@@ -580,7 +686,11 @@ impl Ui {
     ///   `instant` with `mode` (4=InstantFull, 5=InstantFixed) + `kwh` -> `0x31`.
     fn api_ev_mode(&self, body: &Value) -> Resp {
         let Some(relay) = self.relay() else {
-            return Resp::json(json!({"ok": false, "error": "relay not running"}).to_string().into_bytes());
+            return Resp::json(
+                json!({"ok": false, "error": "relay not running"})
+                    .to_string()
+                    .into_bytes(),
+            );
         };
         let kind = body.get("kind").and_then(|v| v.as_str()).unwrap_or("");
         let (cmd, payload, label) = match kind {
@@ -617,7 +727,11 @@ impl Ui {
 
     fn api_pv(&self, body: &Value) -> Resp {
         let Some(relay) = self.relay() else {
-            return Resp::json(json!({"ok": false, "error": "relay not running"}).to_string().into_bytes());
+            return Resp::json(
+                json!({"ok": false, "error": "relay not running"})
+                    .to_string()
+                    .into_bytes(),
+            );
         };
         let on = Ui::flag(body, "on");
         Self::reply(crate::bridge::e2e::write_setting(
@@ -631,7 +745,11 @@ impl Ui {
 
     fn api_refresh(&self, body: &Value) -> Resp {
         let Some(relay) = self.relay() else {
-            return Resp::json(json!({"ok": false, "error": "relay not running"}).to_string().into_bytes());
+            return Resp::json(
+                json!({"ok": false, "error": "relay not running"})
+                    .to_string()
+                    .into_bytes(),
+            );
         };
         let what = body
             .get("what")
@@ -639,10 +757,14 @@ impl Ui {
             .unwrap_or("all")
             .to_string();
         let out = match what.as_str() {
-            "power" => crate::bridge::e2e::read_power_flow(&self.bridge, &relay).map(|v| json!({"power_flow": v})),
-            "settings" => crate::bridge::e2e::read_settings(&self.bridge, &relay).map(|v| json!({"settings": v})),
-            "batteries" => crate::bridge::e2e::read_batteries(&self.bridge, &relay, &[0, 1, 2]).map(|v| json!({"battery": v})),
-            "accessories" => crate::bridge::e2e::read_accessories(&self.bridge, &relay).map(|v| json!({"accessories": v})),
+            "power" => crate::bridge::e2e::read_power_flow(&self.bridge, &relay)
+                .map(|v| json!({"power_flow": v})),
+            "settings" => crate::bridge::e2e::read_settings(&self.bridge, &relay)
+                .map(|v| json!({"settings": v})),
+            "batteries" => crate::bridge::e2e::read_batteries(&self.bridge, &relay, &[0, 1, 2])
+                .map(|v| json!({"battery": v})),
+            "accessories" => crate::bridge::e2e::read_accessories(&self.bridge, &relay)
+                .map(|v| json!({"accessories": v})),
             _ => {
                 let mut out = serde_json::Map::new();
                 let mut errors: Vec<String> = Vec::new();
@@ -665,7 +787,11 @@ impl Ui {
                     Err(e) => errors.push(format!("settings: {e}")),
                 }
                 if out.is_empty() {
-                    return Resp::json(json!({"ok": false, "errors": errors}).to_string().into_bytes());
+                    return Resp::json(
+                        json!({"ok": false, "errors": errors})
+                            .to_string()
+                            .into_bytes(),
+                    );
                 }
                 out.insert("errors".into(), json!(errors));
                 Ok(Value::Object(out))
@@ -673,7 +799,11 @@ impl Ui {
         };
         match out {
             Ok(v) => Resp::json(json!({"ok": true, "result": v}).to_string().into_bytes()),
-            Err(e) => Resp::json(json!({"ok": false, "error": e.to_string()}).to_string().into_bytes()),
+            Err(e) => Resp::json(
+                json!({"ok": false, "error": e.to_string()})
+                    .to_string()
+                    .into_bytes(),
+            ),
         }
     }
 
@@ -740,7 +870,11 @@ impl Ui {
             let lvl = Level::parse(&self.bridge.cfg.get().log_level);
             self.bridge.log.set_level(lvl);
         }
-        Resp::json(json!({"ok": true, "changed": changed, "rejected": rejected}).to_string().into_bytes())
+        Resp::json(
+            json!({"ok": true, "changed": changed, "rejected": rejected})
+                .to_string()
+                .into_bytes(),
+        )
     }
 
     fn api_mode(&self, body: &Value) -> Resp {
@@ -748,13 +882,29 @@ impl Ui {
         let r = match m {
             "local" => crate::bridge::mode::set_local(&self.bridge),
             "vendor" => crate::bridge::mode::set_vendor(&self.bridge),
-            "bridge" => self.bridge.cfg.update(|c| c.mode = CloudMode::Bridge).map(|_| json!({"cloud_leg": "bridge"})).map_err(|e| crate::bridge::mode::CmdError(e.to_string())),
-            "off" => self.bridge.cfg.update(|c| c.mode = CloudMode::Off).map(|_| json!({"cloud_leg": "off"})).map_err(|e| crate::bridge::mode::CmdError(e.to_string())),
-            _ => Err(crate::bridge::mode::CmdError("mode must be local, vendor, bridge or off".into())),
+            "bridge" => self
+                .bridge
+                .cfg
+                .update(|c| c.mode = CloudMode::Bridge)
+                .map(|_| json!({"cloud_leg": "bridge"}))
+                .map_err(|e| crate::bridge::mode::CmdError(e.to_string())),
+            "off" => self
+                .bridge
+                .cfg
+                .update(|c| c.mode = CloudMode::Off)
+                .map(|_| json!({"cloud_leg": "off"}))
+                .map_err(|e| crate::bridge::mode::CmdError(e.to_string())),
+            _ => Err(crate::bridge::mode::CmdError(
+                "mode must be local, vendor, bridge or off".into(),
+            )),
         };
         match r {
             Ok(v) => Resp::json(json!({"ok": true, "result": v}).to_string().into_bytes()),
-            Err(e) => Resp::json(json!({"ok": false, "error": e.to_string()}).to_string().into_bytes()),
+            Err(e) => Resp::json(
+                json!({"ok": false, "error": e.to_string()})
+                    .to_string()
+                    .into_bytes(),
+            ),
         }
     }
 
@@ -776,23 +926,35 @@ impl Ui {
     }
 
     fn api_backup(&self, body: &Value) -> Resp {
-        let action = body.get("action").and_then(|v| v.as_str()).unwrap_or("create");
+        let action = body
+            .get("action")
+            .and_then(|v| v.as_str())
+            .unwrap_or("create");
         let r = match action {
             "create" => crate::bridge::mode::backup_vendor_db(&self.bridge),
             "restore" => {
                 let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("");
                 crate::bridge::mode::restore_backup(&self.bridge, name)
             }
-            other => Err(crate::bridge::mode::CmdError(format!("unknown action {other}"))),
+            other => Err(crate::bridge::mode::CmdError(format!(
+                "unknown action {other}"
+            ))),
         };
         match r {
             Ok(v) => Resp::json(json!({"ok": true, "result": v}).to_string().into_bytes()),
-            Err(e) => Resp::json(json!({"ok": false, "error": e.to_string()}).to_string().into_bytes()),
+            Err(e) => Resp::json(
+                json!({"ok": false, "error": e.to_string()})
+                    .to_string()
+                    .into_bytes(),
+            ),
         }
     }
 
     fn api_restart(&self, body: &Value) -> Resp {
-        let target = body.get("target").and_then(|v| v.as_str()).unwrap_or("bridge");
+        let target = body
+            .get("target")
+            .and_then(|v| v.as_str())
+            .unwrap_or("bridge");
         match target {
             "app" => Resp::json(
                 json!({"ok": true, "result": crate::bridge::mode::restart_vendor_app(&self.bridge)})
@@ -861,19 +1023,32 @@ impl Ui {
         let current = body.get("current").and_then(|v| v.as_str()).unwrap_or("");
         let fresh = body.get("new").and_then(|v| v.as_str()).unwrap_or("");
         let Some(u) = self.bridge.cfg.get().users.get(user).cloned() else {
-            return Resp::json(json!({"ok": false, "error": "unknown user"}).to_string().into_bytes());
+            return Resp::json(
+                json!({"ok": false, "error": "unknown user"})
+                    .to_string()
+                    .into_bytes(),
+            );
         };
         if !verify_user(&u, current) {
-            return Resp::json(json!({"ok": false, "error": "current password does not match"}).to_string().into_bytes());
+            return Resp::json(
+                json!({"ok": false, "error": "current password does not match"})
+                    .to_string()
+                    .into_bytes(),
+            );
         }
         if fresh.len() < 10 {
-            return Resp::json(json!({"ok": false, "error": "new password must be at least 10 characters"}).to_string().into_bytes());
+            return Resp::json(
+                json!({"ok": false, "error": "new password must be at least 10 characters"})
+                    .to_string()
+                    .into_bytes(),
+            );
         }
         let u = new_user(fresh);
         let _ = self.bridge.cfg.update(|c| {
             c.users.insert(user.to_string(), u);
         });
-        self.bridge.note(Level::Warn, "ui", format!("password changed for {user}"));
+        self.bridge
+            .note(Level::Warn, "ui", format!("password changed for {user}"));
         Resp::json(json!({"ok": true}).to_string().into_bytes())
     }
 }
@@ -892,7 +1067,9 @@ fn unit_runs_this_binary(unit: &str) -> bool {
         return false;
     };
     let text = String::from_utf8_lossy(&out.stdout);
-    let Some(exec) = text.split("path=").nth(1) else { return false };
+    let Some(exec) = text.split("path=").nth(1) else {
+        return false;
+    };
     let path = exec.split(' ').next().unwrap_or("").trim();
     match std::fs::canonicalize(path) {
         Ok(p) => p == me,
@@ -909,11 +1086,15 @@ fn set_dotted(root: &mut Value, key: &str, v: Value) -> bool {
             true
         }
         Some((section, field)) => {
-            let Some(obj) = root.as_object_mut() else { return false };
+            let Some(obj) = root.as_object_mut() else {
+                return false;
+            };
             let entry = obj
                 .entry(section.to_string())
                 .or_insert_with(|| Value::Object(Default::default()));
-            let Some(inner) = entry.as_object_mut() else { return false };
+            let Some(inner) = entry.as_object_mut() else {
+                return false;
+            };
             inner.insert(field.to_string(), v);
             true
         }
@@ -923,7 +1104,10 @@ fn set_dotted(root: &mut Value, key: &str, v: Value) -> bool {
 /// What the shared page asks before it shows anything: who may sign in and
 /// which role answers. Kept identical in the driver (`web.rs`), where the
 /// role is always "driver".
-fn role_probe(users: &std::collections::BTreeMap<String, crate::bridge::config::User>, authed: bool) -> Vec<u8> {
+fn role_probe(
+    users: &std::collections::BTreeMap<String, crate::bridge::config::User>,
+    authed: bool,
+) -> Vec<u8> {
     json!({
         "role": "bridge",
         "setup_required": users.is_empty(),
@@ -936,7 +1120,11 @@ fn role_probe(users: &std::collections::BTreeMap<String, crate::bridge::config::
 fn arr(body: &Value, key: &str) -> Vec<u8> {
     body.get(key)
         .and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|v| v.as_u64().map(|n| n as u8)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_u64().map(|n| n as u8))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -990,5 +1178,3 @@ fn config_view(c: &crate::bridge::config::Config) -> Value {
         "external_cert": c.cert_file.is_some(),
     })
 }
-
-

@@ -78,7 +78,8 @@ pub fn ensure(
     ips: &[IpAddr],
 ) -> Result<Certs, String> {
     if let (Some(cert), Some(key)) = (&cfg.cert_file, &cfg.key_file) {
-        let cert_pem = std::fs::read_to_string(cert).map_err(|e| format!("cert_file {cert}: {e}"))?;
+        let cert_pem =
+            std::fs::read_to_string(cert).map_err(|e| format!("cert_file {cert}: {e}"))?;
         let key_pem = std::fs::read_to_string(key).map_err(|e| format!("key_file {key}: {e}"))?;
         let ca_pem = cfg
             .ca_file
@@ -124,8 +125,8 @@ pub fn ensure(
     let ca_stamp = time::OffsetDateTime::from_unix_timestamp(ca_created)
         .unwrap_or_else(|_| time::OffsetDateTime::now_utc());
 
-    let mut ca_params =
-        rcgen::CertificateParams::new(vec!["local-control-for-emaldo".to_string()]).map_err(|e| e.to_string())?;
+    let mut ca_params = rcgen::CertificateParams::new(vec!["local-control-for-emaldo".to_string()])
+        .map_err(|e| e.to_string())?;
     ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
     ca_params
         .distinguished_name
@@ -147,7 +148,9 @@ pub fn ensure(
                 .push(rcgen::SanType::IpAddress(ip));
         } else {
             let name = rcgen::Ia5String::try_from(d.clone()).map_err(|e| e.to_string())?;
-            leaf_params.subject_alt_names.push(rcgen::SanType::DnsName(name));
+            leaf_params
+                .subject_alt_names
+                .push(rcgen::SanType::DnsName(name));
         }
     }
     // The leaf is re-issued when the name set changes; its validity window is

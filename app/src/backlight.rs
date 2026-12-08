@@ -40,7 +40,9 @@ fn rd(path: &Path) -> io::Result<String> {
 }
 
 fn rd_u32(path: &Path) -> io::Result<u32> {
-    rd(path)?.parse::<u32>().map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
+    rd(path)?
+        .parse::<u32>()
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
 }
 
 fn wr(path: &Path, v: impl std::fmt::Display) -> io::Result<()> {
@@ -63,7 +65,9 @@ impl Backlight {
     }
 
     pub fn max(&self) -> u32 {
-        rd_u32(&self.dir.join("max_brightness")).unwrap_or(100).max(1)
+        rd_u32(&self.dir.join("max_brightness"))
+            .unwrap_or(100)
+            .max(1)
     }
 
     /// Current requested level, 0-100 (normalized from max_brightness).
@@ -77,7 +81,9 @@ impl Backlight {
 
     #[allow(dead_code)] // status readback; kept for diagnostics and tests
     pub fn is_on(&self) -> bool {
-        rd_u32(&self.dir.join("bl_power")).map(|p| p == 0).unwrap_or(true)
+        rd_u32(&self.dir.join("bl_power"))
+            .map(|p| p == 0)
+            .unwrap_or(true)
     }
 
     /// Set the level (0-100) and switch the light on. Clamped; a level of 0 is
@@ -95,7 +101,10 @@ impl Backlight {
     /// Power the front light on/off without changing the stored level, so
     /// waking restores the same brightness.
     pub fn set_power(&self, on: bool) -> io::Result<()> {
-        wr(&self.dir.join("bl_power"), if on { BL_POWER_ON } else { BL_POWER_OFF })
+        wr(
+            &self.dir.join("bl_power"),
+            if on { BL_POWER_ON } else { BL_POWER_OFF },
+        )
     }
 }
 

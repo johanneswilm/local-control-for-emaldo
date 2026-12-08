@@ -32,9 +32,9 @@ fn run(bridge: Arc<Bridge>, relay: Arc<Relay>) {
     let mut next_resolv = Instant::now();
     let mut next_appcfg = Instant::now();
     let mut last_dns_note: Option<Instant> = None;
-        // How often the vendor app has overwritten the resolver since we started.
-        let mut dns_rewrites: u64 = 0;
-        let mut last_cfg_note: Option<std::time::Instant> = None;
+    // How often the vendor app has overwritten the resolver since we started.
+    let mut dns_rewrites: u64 = 0;
+    let mut last_cfg_note: Option<std::time::Instant> = None;
     let mut last_appcfg_note: Option<Instant> = None;
     let mut device_seen = false;
     let mut last_error: Option<String> = None;
@@ -147,9 +147,10 @@ fn run(bridge: Arc<Bridge>, relay: Arc<Relay>) {
             next_health = now + Duration::from_secs(30);
             let v = mode::vendor_health(&bridge);
             *bridge.vendor_health.write().unwrap() = v;
-            bridge
-                .vendor_health_at
-                .store(lce_proto::codec::unix_s(), std::sync::atomic::Ordering::Relaxed);
+            bridge.vendor_health_at.store(
+                lce_proto::codec::unix_s(),
+                std::sync::atomic::Ordering::Relaxed,
+            );
         }
 
         if !device_seen {
@@ -161,7 +162,13 @@ fn run(bridge: Arc<Bridge>, relay: Arc<Relay>) {
             match e2e::read_power_flow(&bridge, &relay) {
                 // read_power_flow records the daily series itself.
                 Ok(_) => note_recovery(&bridge, &mut last_error, &mut errors),
-                Err(e) => note_error(&bridge, &mut last_error, &mut errors, "power_flow", &e.to_string()),
+                Err(e) => note_error(
+                    &bridge,
+                    &mut last_error,
+                    &mut errors,
+                    "power_flow",
+                    &e.to_string(),
+                ),
             }
         }
 
@@ -169,15 +176,33 @@ fn run(bridge: Arc<Bridge>, relay: Arc<Relay>) {
             next_settings = now + Duration::from_secs(cfg.poll_settings_s);
             match e2e::read_settings(&bridge, &relay) {
                 Ok(_) => note_recovery(&bridge, &mut last_error, &mut errors),
-                Err(e) => note_error(&bridge, &mut last_error, &mut errors, "settings", &e.to_string()),
+                Err(e) => note_error(
+                    &bridge,
+                    &mut last_error,
+                    &mut errors,
+                    "settings",
+                    &e.to_string(),
+                ),
             }
             match e2e::read_batteries(&bridge, &relay, &[0, 1, 2]) {
                 Ok(_) => {}
-                Err(e) => note_error(&bridge, &mut last_error, &mut errors, "battery", &e.to_string()),
+                Err(e) => note_error(
+                    &bridge,
+                    &mut last_error,
+                    &mut errors,
+                    "battery",
+                    &e.to_string(),
+                ),
             }
             match e2e::read_accessories(&bridge, &relay) {
                 Ok(_) => {}
-                Err(e) => note_error(&bridge, &mut last_error, &mut errors, "accessories", &e.to_string()),
+                Err(e) => note_error(
+                    &bridge,
+                    &mut last_error,
+                    &mut errors,
+                    "accessories",
+                    &e.to_string(),
+                ),
             }
         }
     }
@@ -194,7 +219,14 @@ fn note_error(bridge: &Bridge, last: &mut Option<String>, count: &mut u32, what:
     bridge.log.write(
         Level::Warn,
         "poll",
-        format!("{what} failed: {err}{}", if *count > 0 { format!(" ({} repeats)", *count) } else { String::new() }),
+        format!(
+            "{what} failed: {err}{}",
+            if *count > 0 {
+                format!(" ({} repeats)", *count)
+            } else {
+                String::new()
+            }
+        ),
     );
     *last = Some(key);
     *count = 0;

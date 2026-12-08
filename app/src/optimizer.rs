@@ -134,7 +134,12 @@ fn series_at(series: &[(i64, f64)], t: i64, default: f64) -> f64 {
         .iter()
         .filter(|(s, _)| *s <= t && t - *s < 3600)
         .max_by_key(|(s, _)| *s)
-        .or_else(|| series.iter().filter(|(s, _)| (*s - t).abs() < 3600).min_by_key(|(s, _)| (*s - t).abs()))
+        .or_else(|| {
+            series
+                .iter()
+                .filter(|(s, _)| (*s - t).abs() < 3600)
+                .min_by_key(|(s, _)| (*s - t).abs())
+        })
         .map(|(_, v)| *v)
         .unwrap_or(default)
 }
@@ -172,7 +177,11 @@ pub fn plan(inp: &Inputs) -> Plan {
     let eta = inp.round_trip_eff.clamp(0.5, 1.0);
     let floor = planner_floor_percent(inp.reserve_percent, inp.reserve_margin_percent);
     let cap = inp.max_soc_percent.clamp(floor, 100.0);
-    let cap_wh = if inp.capacity_wh > 0.0 { inp.capacity_wh } else { 1.0 };
+    let cap_wh = if inp.capacity_wh > 0.0 {
+        inp.capacity_wh
+    } else {
+        1.0
+    };
     let slot_h = inp.slot_secs as f64 / 3600.0;
 
     let soc_wh = cap_wh * inp.soc / 100.0;
@@ -218,7 +227,10 @@ pub fn plan(inp: &Inputs) -> Plan {
     let mut prices_sorted: Vec<f64> = slots.iter().map(|s| s.price).collect();
     prices_sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let cheapest = *prices_sorted.first().unwrap_or(&0.0);
-    let median = prices_sorted.get(prices_sorted.len() / 2).copied().unwrap_or(cheapest);
+    let median = prices_sorted
+        .get(prices_sorted.len() / 2)
+        .copied()
+        .unwrap_or(cheapest);
     let replace_cost = cheapest / eta + inp.min_spread;
     let discharge_bar = median.max(replace_cost);
     let day_mean = prices_sorted.iter().sum::<f64>() / prices_sorted.len().max(1) as f64;
@@ -228,7 +240,13 @@ pub fn plan(inp: &Inputs) -> Plan {
     let forced = |t: i64| inp.forced_idle.contains(&t);
     let load_at = |t: i64| series_at(inp.load, t, inp.load_w).max(0.0);
     // PV beyond the slot's forecast house load (W).
-    let surplus_w = |s: &PlanSlot| if inp.pv.is_empty() { 0.0 } else { (s.pv_w - load_at(s.start)).max(0.0) };
+    let surplus_w = |s: &PlanSlot| {
+        if inp.pv.is_empty() {
+            0.0
+        } else {
+            (s.pv_w - load_at(s.start)).max(0.0)
+        }
+    };
     let surplus = |s: &PlanSlot| surplus_w(s) > 0.0;
     // Most a sale slot can discharge: the limit when selling is on, else the
     // house's forecast net load (a discharge beyond it would be an export).
@@ -236,7 +254,8 @@ pub fn plan(inp: &Inputs) -> Plan {
         if inp.sell_from_battery {
             inp.discharge_limit_w
         } else {
-            inp.discharge_limit_w.min((load_at(s.start) - s.pv_w).max(0.0))
+            inp.discharge_limit_w
+                .min((load_at(s.start) - s.pv_w).max(0.0))
         }
     };
     // A slot may sell only when it clearly beats buying: at/above the
@@ -289,12 +308,10 @@ pub fn plan(inp: &Inputs) -> Plan {
         blocks.push((i, j));
         i = j;
     }
-    let block_min = |&(i, j): &(usize, usize)| {
-        (i..j).map(|k| slots[k].price).fold(f64::MAX, f64::min)
-    };
-    let block_mean = |&(i, j): &(usize, usize)| {
-        (i..j).map(|k| slots[k].price).sum::<f64>() / (j - i) as f64
-    };
+    let block_min =
+        |&(i, j): &(usize, usize)| (i..j).map(|k| slots[k].price).fold(f64::MAX, f64::min);
+    let block_mean =
+        |&(i, j): &(usize, usize)| (i..j).map(|k| slots[k].price).sum::<f64>() / (j - i) as f64;
     // Highest-valued block first; ties stay chronological. Ranked by MEAN
     // price: one marginal slot at a block's tail (e.g. the median slot that
     // defines the bar) must not demote a run of otherwise-top prices below
@@ -328,13 +345,15 @@ pub fn plan(inp: &Inputs) -> Plan {
                 assign[k] == 0.0
                     && sale_p[k] == 0.0
                     && !forced(slots[k].start)
-                    && (surplus(&slots[k]) || (slots[k].price <= cheap_bar && slots[k].price <= max_buy))
+                    && (surplus(&slots[k])
+                        || (slots[k].price <= cheap_bar && slots[k].price <= max_buy))
             })
             .collect();
         cands.sort_by(|a, b| {
             let sa = if surplus(&slots[*a]) { 0 } else { 1 };
             let sb = if surplus(&slots[*b]) { 0 } else { 1 };
-            sa.cmp(&sb).then(slots[*a].price.partial_cmp(&slots[*b].price).unwrap())
+            sa.cmp(&sb)
+                .then(slots[*a].price.partial_cmp(&slots[*b].price).unwrap())
         });
         let mut added = 0.0f64;
         for k in cands {
@@ -361,7 +380,11 @@ pub fn plan(inp: &Inputs) -> Plan {
             // A PV slot that is not also cheap stores its surplus only: more
             // would be a grid charge at that slot's price.
             let cheap = slots[k].price <= cheap_bar && slots[k].price <= max_buy;
-            let lim = if surplus(&slots[k]) && !cheap { surplus_w(&slots[k]).min(inp.charge_limit_w) } else { inp.charge_limit_w };
+            let lim = if surplus(&slots[k]) && !cheap {
+                surplus_w(&slots[k]).min(inp.charge_limit_w)
+            } else {
+                inp.charge_limit_w
+            };
             let p = lim.min(need / slot_h).min(room / slot_h);
             if p > 0.0 {
                 assign[k] = p;
@@ -430,7 +453,9 @@ pub fn plan(inp: &Inputs) -> Plan {
         }
         let mut p = assign[k];
         if p == 0.0 && surplus(&slots[k]) {
-            p = surplus_w(&slots[k]).min(inp.charge_limit_w).min((cap_wh_full - proj_wh).max(0.0) / slot_h);
+            p = surplus_w(&slots[k])
+                .min(inp.charge_limit_w)
+                .min((cap_wh_full - proj_wh).max(0.0) / slot_h);
         }
         if p == 0.0 && !later_sale[k] && slots[k].price <= cheap_bar && topup_left > 1.0 {
             p = inp
@@ -452,7 +477,11 @@ pub fn plan(inp: &Inputs) -> Plan {
             if p >= MIN_CHARGE_W {
                 // Storing no more than the forecast surplus is self-use: the
                 // host follows the measured surplus there.
-                slots[k].intent = if p <= surplus_w(&slots[k]) + 1.0 { Intent::SelfUse } else { Intent::Charge };
+                slots[k].intent = if p <= surplus_w(&slots[k]) + 1.0 {
+                    Intent::SelfUse
+                } else {
+                    Intent::Charge
+                };
                 slots[k].power_w = p;
                 proj_wh += p * slot_h;
             }
@@ -467,7 +496,9 @@ pub fn plan(inp: &Inputs) -> Plan {
     // recharging later at round-trip loss — so hold the battery at net ~0
     // with a small positive setpoint. In expensive slots the battery pays
     // (the energy is already stored); PV-surplus slots hold for free.
-    let bleed = inp.self_consumption_w.clamp(0.0, inp.charge_limit_w.max(0.0));
+    let bleed = inp
+        .self_consumption_w
+        .clamp(0.0, inp.charge_limit_w.max(0.0));
     let hold_bar = cheapest / eta;
     for s in slots.iter_mut() {
         if s.intent != Intent::Idle || forced(s.start) {
@@ -478,7 +509,11 @@ pub fn plan(inp: &Inputs) -> Plan {
             s.intent = Intent::Hold;
             s.power_w = bleed;
         } else {
-            s.intent = if s.pv_w > 0.0 { Intent::SelfUse } else { Intent::Idle };
+            s.intent = if s.pv_w > 0.0 {
+                Intent::SelfUse
+            } else {
+                Intent::Idle
+            };
         }
     }
 
@@ -558,7 +593,18 @@ mod tests {
         // Leak-free static slices are inconvenient; build owned then leak for test.
         let prices: &'static [(i64, f64)] = Box::leak(
             (0..96)
-                .map(|i| (now + i as i64 * 900, if i < 32 { 0.10 } else if i < 64 { 0.30 } else { 0.15 }))
+                .map(|i| {
+                    (
+                        now + i as i64 * 900,
+                        if i < 32 {
+                            0.10
+                        } else if i < 64 {
+                            0.30
+                        } else {
+                            0.15
+                        },
+                    )
+                })
                 .collect::<Vec<_>>()
                 .into_boxed_slice(),
         );
@@ -597,9 +643,21 @@ mod tests {
         let p = plan(&inp);
         // No PV in this fixture: every idle slot belongs to a long run and
         // must convert; no hold slots exist (bleed 0).
-        assert!(p.slots.iter().any(|s| s.intent == Intent::Sleep), "no sleep slots: {}", p.reason);
-        assert!(!p.slots.iter().any(|s| s.intent == Intent::Idle), "idle left over: {}", p.reason);
-        assert!(p.slots.iter().filter(|s| s.intent == Intent::Sleep).all(|s| s.power_w == 0.0));
+        assert!(
+            p.slots.iter().any(|s| s.intent == Intent::Sleep),
+            "no sleep slots: {}",
+            p.reason
+        );
+        assert!(
+            !p.slots.iter().any(|s| s.intent == Intent::Idle),
+            "idle left over: {}",
+            p.reason
+        );
+        assert!(p
+            .slots
+            .iter()
+            .filter(|s| s.intent == Intent::Sleep)
+            .all(|s| s.power_w == 0.0));
         // Sleep beats hold: with a bleed configured, cheap non-charge slots
         // become sleep slots, not hold slots.
         let mut inp2 = base(now);
@@ -609,18 +667,30 @@ mod tests {
         assert!(p2.slots.iter().any(|s| s.intent == Intent::Sleep));
         // PV slots must never sleep (a sleeping inverter cannot run MPPT).
         let pv: &'static [(i64, f64)] = Box::leak(
-            (0..96).map(|i| (now + i as i64 * 900, if i < 48 { 0.0 } else { 800.0 })).collect::<Vec<_>>().into_boxed_slice(),
+            (0..96)
+                .map(|i| (now + i as i64 * 900, if i < 48 { 0.0 } else { 800.0 }))
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
         );
         let mut inp3 = base(now);
         inp3.sleep_min_slots = 2;
         inp3.pv = pv;
         let p3 = plan(&inp3);
-        assert!(p3.slots.iter().filter(|s| s.pv_w >= 50.0).all(|s| s.intent != Intent::Sleep));
+        assert!(p3
+            .slots
+            .iter()
+            .filter(|s| s.pv_w >= 50.0)
+            .all(|s| s.intent != Intent::Sleep));
         // min_slots 0 disables sleep planning.
         let p4 = plan(&base(now));
         assert!(!p4.slots.iter().any(|s| s.intent == Intent::Sleep));
         // Schedule-pinned idle slots stay awake.
-        let pin: &'static [i64] = Box::leak((0..96).map(|i| now + i * 900).collect::<Vec<_>>().into_boxed_slice());
+        let pin: &'static [i64] = Box::leak(
+            (0..96)
+                .map(|i| now + i * 900)
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
+        );
         let mut inp5 = base(now);
         inp5.sleep_min_slots = 2;
         inp5.forced_idle = pin;
@@ -679,22 +749,39 @@ mod tests {
             "the current slot must not be glued to a phantom charge: {}",
             p.reason
         );
-        assert_eq!(p.slots[0].intent, Intent::Sleep, "night run should sleep: {}", p.reason);
+        assert_eq!(
+            p.slots[0].intent,
+            Intent::Sleep,
+            "night run should sleep: {}",
+            p.reason
+        );
         // Everything charged before the first discharge must fit the real
         // room (~165 Wh), and no slot may carry a sub-threshold trickle.
-        let first_discharge = p.slots.iter().position(|s| s.intent == Intent::Discharge).unwrap();
+        let first_discharge = p
+            .slots
+            .iter()
+            .position(|s| s.intent == Intent::Discharge)
+            .unwrap();
         let pre_wh: f64 = p.slots[..first_discharge]
             .iter()
             .filter(|s| s.intent == Intent::Charge)
             .map(|s| s.power_w * 0.25)
             .sum();
-        assert!(pre_wh <= 170.0, "pre-discharge charge {pre_wh} Wh exceeds the real room");
         assert!(
-            p.slots.iter().all(|s| s.intent != Intent::Charge || s.power_w >= MIN_CHARGE_W),
+            pre_wh <= 170.0,
+            "pre-discharge charge {pre_wh} Wh exceeds the real room"
+        );
+        assert!(
+            p.slots
+                .iter()
+                .all(|s| s.intent != Intent::Charge || s.power_w >= MIN_CHARGE_W),
             "token charge slot left in the plan: {}",
             p.reason
         );
-        assert!(p.slots.iter().any(|s| s.intent == Intent::Discharge), "peak sale missing");
+        assert!(
+            p.slots.iter().any(|s| s.intent == Intent::Discharge),
+            "peak sale missing"
+        );
     }
 
     #[test]
@@ -705,7 +792,12 @@ mod tests {
         // must not become a Charge slot.
         let prices: &'static [(i64, f64)] = Box::leak(
             (0..96)
-                .map(|i| (now + i as i64 * 900, if (20..36).contains(&i) { 0.650 } else { 0.300 }))
+                .map(|i| {
+                    (
+                        now + i as i64 * 900,
+                        if (20..36).contains(&i) { 0.650 } else { 0.300 },
+                    )
+                })
                 .collect::<Vec<_>>()
                 .into_boxed_slice(),
         );
@@ -789,7 +881,9 @@ mod tests {
             p.reason
         );
         assert!(
-            p.slots[16..32].iter().any(|s| s.intent == Intent::Discharge),
+            p.slots[16..32]
+                .iter()
+                .any(|s| s.intent == Intent::Discharge),
             "morning block starved although cheap night slots could fund it: {}",
             p.reason
         );
@@ -797,7 +891,10 @@ mod tests {
         // trajectory must respect floor and cap throughout.
         assert!(p.slots[..16].iter().any(|s| s.intent == Intent::Charge));
         let t = trajectory(&p, inp.soc, inp.capacity_wh);
-        assert!(t.iter().all(|&x| (12.0 - 1e-6..=100.0 + 1e-6).contains(&x)), "{t:?}");
+        assert!(
+            t.iter().all(|&x| (12.0 - 1e-6..=100.0 + 1e-6).contains(&x)),
+            "{t:?}"
+        );
     }
 
     #[test]
@@ -810,7 +907,6 @@ mod tests {
         assert!(p.slots[32..].iter().all(|s| s.estimated));
     }
 
-
     /// Live repro (2026-12-04, SE4): full pack, a morning block and a
     /// pricier evening block whose tail slot sits exactly ON the median
     /// discharge bar. Ranking blocks by their minimum let that one marginal
@@ -820,7 +916,79 @@ mod tests {
     #[test]
     fn median_tail_slot_does_not_demote_the_evening_block() {
         let now = 1796364649;
-        let prices: &'static [(i64, f64)] = Box::leak(vec![(1796364000,0.4205),(1796364900,0.54492),(1796365800,0.65043),(1796366700,0.68681),(1796367600,0.66985),(1796368500,0.65774),(1796369400,0.65653),(1796370300,0.62932),(1796371200,0.64761),(1796372100,0.63523),(1796373000,0.65859),(1796373900,0.71061),(1796374800,0.64825),(1796375700,0.69062),(1796376600,0.63292),(1796377500,0.63654),(1796378400,0.60333),(1796379300,0.59548),(1796380200,0.57414),(1796381100,0.55842),(1796382000,0.53062),(1796382900,0.53493),(1796383800,0.54605),(1796384700,0.57566),(1796385600,0.60011),(1796386500,0.59464),(1796387400,0.579),(1796388300,0.58526),(1796389200,0.57376),(1796390100,0.59549),(1796391000,0.64976),(1796391900,0.67804),(1796392800,0.64282),(1796393700,0.67754),(1796394600,0.69561),(1796395500,0.72192),(1796396400,0.71551),(1796397300,0.73593),(1796398200,0.69016),(1796399100,0.7458),(1796400000,0.71056),(1796400900,0.71531),(1796401800,0.69437),(1796402700,0.70003),(1796403600,0.69185),(1796404500,0.65003),(1796405400,0.6719),(1796406300,0.64852),(1796407200,0.66634),(1796408100,0.60388),(1796409000,0.59187),(1796409900,0.51652),(1796410800,0.53859),(1796411700,0.46574),(1796412600,0.40158),(1796413500,0.36012),(1796414400,0.36825),(1796415300,0.34706),(1796416200,0.33005),(1796417100,0.30626),(1796418000,0.32622),(1796418900,0.30573),(1796419800,0.30361),(1796420700,0.28106),(1796421600,0.2895),(1796422500,0.269),(1796423400,0.26517),(1796424300,0.25608)].into_boxed_slice());
+        let prices: &'static [(i64, f64)] = Box::leak(
+            vec![
+                (1796364000, 0.4205),
+                (1796364900, 0.54492),
+                (1796365800, 0.65043),
+                (1796366700, 0.68681),
+                (1796367600, 0.66985),
+                (1796368500, 0.65774),
+                (1796369400, 0.65653),
+                (1796370300, 0.62932),
+                (1796371200, 0.64761),
+                (1796372100, 0.63523),
+                (1796373000, 0.65859),
+                (1796373900, 0.71061),
+                (1796374800, 0.64825),
+                (1796375700, 0.69062),
+                (1796376600, 0.63292),
+                (1796377500, 0.63654),
+                (1796378400, 0.60333),
+                (1796379300, 0.59548),
+                (1796380200, 0.57414),
+                (1796381100, 0.55842),
+                (1796382000, 0.53062),
+                (1796382900, 0.53493),
+                (1796383800, 0.54605),
+                (1796384700, 0.57566),
+                (1796385600, 0.60011),
+                (1796386500, 0.59464),
+                (1796387400, 0.579),
+                (1796388300, 0.58526),
+                (1796389200, 0.57376),
+                (1796390100, 0.59549),
+                (1796391000, 0.64976),
+                (1796391900, 0.67804),
+                (1796392800, 0.64282),
+                (1796393700, 0.67754),
+                (1796394600, 0.69561),
+                (1796395500, 0.72192),
+                (1796396400, 0.71551),
+                (1796397300, 0.73593),
+                (1796398200, 0.69016),
+                (1796399100, 0.7458),
+                (1796400000, 0.71056),
+                (1796400900, 0.71531),
+                (1796401800, 0.69437),
+                (1796402700, 0.70003),
+                (1796403600, 0.69185),
+                (1796404500, 0.65003),
+                (1796405400, 0.6719),
+                (1796406300, 0.64852),
+                (1796407200, 0.66634),
+                (1796408100, 0.60388),
+                (1796409000, 0.59187),
+                (1796409900, 0.51652),
+                (1796410800, 0.53859),
+                (1796411700, 0.46574),
+                (1796412600, 0.40158),
+                (1796413500, 0.36012),
+                (1796414400, 0.36825),
+                (1796415300, 0.34706),
+                (1796416200, 0.33005),
+                (1796417100, 0.30626),
+                (1796418000, 0.32622),
+                (1796418900, 0.30573),
+                (1796419800, 0.30361),
+                (1796420700, 0.28106),
+                (1796421600, 0.2895),
+                (1796422500, 0.269),
+                (1796423400, 0.26517),
+                (1796424300, 0.25608),
+            ]
+            .into_boxed_slice(),
+        );
         let mut inp = base(now);
         inp.prices = prices;
         inp.soc = 99.0;
@@ -829,14 +997,30 @@ mod tests {
         inp.reserve_margin_percent = 3.0;
         inp.max_soc_percent = 95.0;
         let p = plan(&inp);
-        let dis: Vec<&PlanSlot> = p.slots.iter().filter(|s| s.intent == Intent::Discharge).collect();
+        let dis: Vec<&PlanSlot> = p
+            .slots
+            .iter()
+            .filter(|s| s.intent == Intent::Discharge)
+            .collect();
         assert!(!dis.is_empty(), "no discharge: {}", p.reason);
         // The whole budget goes to the evening run: nothing before 14:30,
         // and every discharged slot beats the morning block's 0.629 floor.
-        assert!(dis.iter().all(|s| s.start >= 1796391000), "morning discharged: {}", p.reason);
-        assert!(dis.iter().all(|s| s.price > 0.64), "cheap slot discharged: {}", p.reason);
+        assert!(
+            dis.iter().all(|s| s.start >= 1796391000),
+            "morning discharged: {}",
+            p.reason
+        );
+        assert!(
+            dis.iter().all(|s| s.price > 0.64),
+            "cheap slot discharged: {}",
+            p.reason
+        );
         // The day's best slot (0.7458) sells at full power.
-        let top = p.slots.iter().find(|s| (s.price - 0.7458).abs() < 1e-9).unwrap();
+        let top = p
+            .slots
+            .iter()
+            .find(|s| (s.price - 0.7458).abs() < 1e-9)
+            .unwrap();
         assert_eq!(top.intent, Intent::Discharge);
         assert!((top.power_w + 3000.0).abs() < 1.0);
     }
@@ -848,9 +1032,22 @@ mod tests {
         assert!(p.slots.iter().any(|s| s.intent == Intent::Charge));
         assert!(p.slots.iter().any(|s| s.intent == Intent::Discharge));
         // Charge slots must be cheaper than discharge slots.
-        let max_charge = p.slots.iter().filter(|s| s.intent == Intent::Charge).map(|s| s.price).fold(0.0, f64::max);
-        let min_disch = p.slots.iter().filter(|s| s.intent == Intent::Discharge).map(|s| s.price).fold(f64::MAX, f64::min);
-        assert!(max_charge < min_disch, "charge {max_charge} disc {min_disch}");
+        let max_charge = p
+            .slots
+            .iter()
+            .filter(|s| s.intent == Intent::Charge)
+            .map(|s| s.price)
+            .fold(0.0, f64::max);
+        let min_disch = p
+            .slots
+            .iter()
+            .filter(|s| s.intent == Intent::Discharge)
+            .map(|s| s.price)
+            .fold(f64::MAX, f64::min);
+        assert!(
+            max_charge < min_disch,
+            "charge {max_charge} disc {min_disch}"
+        );
         assert!(p.est_saving_eur > 0.0);
     }
 
@@ -893,7 +1090,9 @@ mod tests {
         let t = trajectory(&p, inp.soc, inp.capacity_wh);
         assert!(t.iter().all(|&x| x >= 12.0 - 1e-6), "floor crossed: {t:?}");
         // And the first action can only be a charge (or nothing).
-        let first = p.slots.iter().find(|s| s.intent != Intent::Idle && s.intent != Intent::Hold && s.intent != Intent::Sleep);
+        let first = p.slots.iter().find(|s| {
+            s.intent != Intent::Idle && s.intent != Intent::Hold && s.intent != Intent::Sleep
+        });
         assert!(first.map(|s| s.intent) != Some(Intent::Discharge));
     }
 
@@ -905,16 +1104,35 @@ mod tests {
         // planner must fill from the 0.10 window, not greedily from 0.15.
         let prices: &'static [(i64, f64)] = Box::leak(
             (0..96)
-                .map(|i| (now + i as i64 * 900, if i < 16 { 0.15 } else if i < 32 { 0.10 } else { 0.50 }))
+                .map(|i| {
+                    (
+                        now + i as i64 * 900,
+                        if i < 16 {
+                            0.15
+                        } else if i < 32 {
+                            0.10
+                        } else {
+                            0.50
+                        },
+                    )
+                })
                 .collect::<Vec<_>>()
                 .into_boxed_slice(),
         );
         let mut inp = base(now);
         inp.prices = prices;
         let p = plan(&inp);
-        let charges: Vec<f64> = p.slots.iter().filter(|s| s.intent == Intent::Charge).map(|s| s.price).collect();
+        let charges: Vec<f64> = p
+            .slots
+            .iter()
+            .filter(|s| s.intent == Intent::Charge)
+            .map(|s| s.price)
+            .collect();
         assert!(!charges.is_empty(), "no charge: {}", p.reason);
-        assert!(charges.iter().all(|&c| c <= 0.10 + 1e-9), "charged above the cheapest window: {charges:?}");
+        assert!(
+            charges.iter().all(|&c| c <= 0.10 + 1e-9),
+            "charged above the cheapest window: {charges:?}"
+        );
         assert!(p.slots.iter().any(|s| s.intent == Intent::Discharge));
     }
 
@@ -927,21 +1145,41 @@ mod tests {
         let mut inp = base(now);
         inp.soc = 15.0; // just above the 12% floor
         let p = plan(&inp);
-        assert!(p.slots.iter().any(|s| s.intent == Intent::Charge), "no charge: {}", p.reason);
-        assert!(p.slots.iter().any(|s| s.intent == Intent::Discharge), "no discharge: {}", p.reason);
+        assert!(
+            p.slots.iter().any(|s| s.intent == Intent::Charge),
+            "no charge: {}",
+            p.reason
+        );
+        assert!(
+            p.slots.iter().any(|s| s.intent == Intent::Discharge),
+            "no discharge: {}",
+            p.reason
+        );
         // Every discharge comes after a charge (no time travel), and the
         // trajectory stays inside [floor, cap].
         let t = trajectory(&p, inp.soc, inp.capacity_wh);
-        assert!(t.iter().all(|&x| (12.0 - 1e-6..=100.0 + 1e-6).contains(&x)), "{t:?}");
-        let first_dis = p.slots.iter().position(|s| s.intent == Intent::Discharge).unwrap();
-        assert!(p.slots[..first_dis].iter().any(|s| s.intent == Intent::Charge));
+        assert!(
+            t.iter().all(|&x| (12.0 - 1e-6..=100.0 + 1e-6).contains(&x)),
+            "{t:?}"
+        );
+        let first_dis = p
+            .slots
+            .iter()
+            .position(|s| s.intent == Intent::Discharge)
+            .unwrap();
+        assert!(p.slots[..first_dis]
+            .iter()
+            .any(|s| s.intent == Intent::Charge));
     }
 
     #[test]
     fn no_action_when_flat_prices() {
         let now = 1_000_000;
         let prices: &'static [(i64, f64)] = Box::leak(
-            (0..96).map(|i| (now + i * 900, 0.20)).collect::<Vec<_>>().into_boxed_slice(),
+            (0..96)
+                .map(|i| (now + i * 900, 0.20))
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
         );
         let mut inp = base(now);
         inp.prices = prices;
@@ -955,10 +1193,16 @@ mod tests {
         // Trailing prices this test: expensive everywhere so grid charge is
         // unattractive, but a big PV surplus should still trigger charge.
         let prices: &'static [(i64, f64)] = Box::leak(
-            (0..96).map(|i| (now + i * 900, 0.40)).collect::<Vec<_>>().into_boxed_slice(),
+            (0..96)
+                .map(|i| (now + i * 900, 0.40))
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
         );
         let pv: &'static [(i64, f64)] = Box::leak(
-            (0..48).map(|i| (now + i * 1800, 4000.0)).collect::<Vec<_>>().into_boxed_slice(),
+            (0..48)
+                .map(|i| (now + i * 1800, 4000.0))
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
         );
         let mut inp = base(now);
         inp.prices = prices;
@@ -966,7 +1210,10 @@ mod tests {
         inp.load_w = 200.0;
         let p = plan(&inp);
         // Stored as self-use: the surplus, capped at the charge limit.
-        assert!(p.slots.iter().any(|s| s.intent == Intent::SelfUse && s.power_w > 0.0));
+        assert!(p
+            .slots
+            .iter()
+            .any(|s| s.intent == Intent::SelfUse && s.power_w > 0.0));
         assert!(p.slots.iter().all(|s| s.power_w <= 3000.0));
     }
 
@@ -977,13 +1224,25 @@ mod tests {
         inp.sell_from_battery = false;
         inp.load_w = 500.0;
         let p = plan(&inp);
-        let dis: Vec<&PlanSlot> = p.slots.iter().filter(|s| s.intent == Intent::Discharge).collect();
+        let dis: Vec<&PlanSlot> = p
+            .slots
+            .iter()
+            .filter(|s| s.intent == Intent::Discharge)
+            .collect();
         assert!(!dis.is_empty(), "{}", p.reason);
-        assert!(dis.iter().all(|s| s.power_w >= -500.0 - 1e-6), "{}", p.reason);
+        assert!(
+            dis.iter().all(|s| s.power_w >= -500.0 - 1e-6),
+            "{}",
+            p.reason
+        );
         // The same energy spread over more of the dear block than with
         // selling on, which sizes each slot at the 3 kW limit.
         inp.sell_from_battery = true;
-        let sold = plan(&inp).slots.iter().filter(|s| s.intent == Intent::Discharge).count();
+        let sold = plan(&inp)
+            .slots
+            .iter()
+            .filter(|s| s.intent == Intent::Discharge)
+            .count();
         assert!(dis.len() > sold, "{} vs {sold}", dis.len());
     }
 
@@ -999,7 +1258,11 @@ mod tests {
         inp.pv = pv;
         inp.load = load;
         let p = plan(&inp);
-        assert!(p.slots[0].intent != Intent::SelfUse || p.slots[0].power_w == 0.0, "{:?}", p.slots[0]);
+        assert!(
+            p.slots[0].intent != Intent::SelfUse || p.slots[0].power_w == 0.0,
+            "{:?}",
+            p.slots[0]
+        );
     }
 
     #[test]
@@ -1037,14 +1300,25 @@ mod tests {
         inp.self_consumption_w = 200.0;
         let p = plan(&inp);
         // Cheapest slots (0.10 EUR, first 8h) must hold at +200 W, not idle.
-        let holds: Vec<_> = p.slots.iter().filter(|s| s.intent == Intent::Hold).collect();
+        let holds: Vec<_> = p
+            .slots
+            .iter()
+            .filter(|s| s.intent == Intent::Hold)
+            .collect();
         assert!(!holds.is_empty(), "no hold slots: {}", p.reason);
         assert!(holds.iter().all(|s| (s.power_w - 200.0).abs() < 1.0));
         assert!(holds.iter().all(|s| s.price <= 0.10 / 0.9 + 1e-9));
         // Expensive slots (0.30) must NOT hold: the battery pays the bleed.
-        assert!(!p.slots.iter().any(|s| s.intent == Intent::Hold && s.price > 0.20));
+        assert!(!p
+            .slots
+            .iter()
+            .any(|s| s.intent == Intent::Hold && s.price > 0.20));
         // A hold slot active now yields a small positive setpoint.
-        let now_slot = p.slots.iter().find(|s| s.start <= now && s.start + 900 > now).unwrap();
+        let now_slot = p
+            .slots
+            .iter()
+            .find(|s| s.start <= now && s.start + 900 > now)
+            .unwrap();
         if now_slot.intent == Intent::Hold {
             assert!(p.now_power_w > 0 && p.now_power_w <= 200);
         }
@@ -1065,12 +1339,22 @@ mod tests {
         // charges in the cheap window either way, so discharge still
         // happens — but the bleed must shrink the total sold energy, and
         // the projected pack level must never cross the floor.
-        let d = |pl: &Plan| pl.slots.iter().filter(|s| s.intent == Intent::Discharge).map(|s| -s.power_w * 0.25).sum::<f64>();
+        let d = |pl: &Plan| {
+            pl.slots
+                .iter()
+                .filter(|s| s.intent == Intent::Discharge)
+                .map(|s| -s.power_w * 0.25)
+                .sum::<f64>()
+        };
         let mut inp = base(now);
         inp.soc = 30.0;
         inp.self_consumption_w = 500.0;
         let p = plan(&inp);
-        assert!(p.slots.iter().any(|s| s.intent == Intent::Discharge), "no discharge: {}", p.reason);
+        assert!(
+            p.slots.iter().any(|s| s.intent == Intent::Discharge),
+            "no discharge: {}",
+            p.reason
+        );
         let t = trajectory(&p, inp.soc, inp.capacity_wh);
         assert!(t.iter().all(|&x| x >= 12.0 - 1e-6), "floor crossed: {t:?}");
         let mut inp2 = base(now);
@@ -1091,7 +1375,13 @@ mod tests {
         let p = plan(&inp);
         for s in &p.slots {
             if idle.contains(&s.start) {
-                assert_eq!(s.intent, Intent::Idle, "slot {} planned {:?}", s.start, s.intent);
+                assert_eq!(
+                    s.intent,
+                    Intent::Idle,
+                    "slot {} planned {:?}",
+                    s.start,
+                    s.intent
+                );
                 assert_eq!(s.power_w, 0.0);
             }
         }

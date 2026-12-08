@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use lce_proto::codec::{aes_cbc_decrypt, aes_cbc_encrypt, unix_s};
 use lce_proto::cmds;
+use lce_proto::codec::{aes_cbc_decrypt, aes_cbc_encrypt, unix_s};
 use lce_proto::envelope;
 use lce_proto::msct::{self, Creds, Frame};
 
@@ -116,7 +116,8 @@ fn app_creds(id: &Identity) -> Creds {
 
 /// Read one datagram with a deadline; `None` on timeout.
 fn recv(sk: &UdpSocket) -> Option<Vec<u8>> {
-    sk.set_read_timeout(Some(std::time::Duration::from_secs(3))).ok()?;
+    sk.set_read_timeout(Some(std::time::Duration::from_secs(3)))
+        .ok()?;
     let mut buf = [0u8; 2048];
     match sk.recv(&mut buf) {
         Ok(n) => Some(buf[..n].to_vec()),
@@ -139,7 +140,10 @@ fn req(method: &str, path: &str, body: &[u8], peer: SocketAddr, headers: &[(&str
         method: method.to_string(),
         path: p,
         query: q,
-        headers: headers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+        headers: headers
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
         body: body.to_vec(),
         peer,
     }
@@ -184,7 +188,9 @@ fn relay_stores_the_module_schedule_and_answers_reads() {
         Frame::parse(&ack).msgid().is_some(),
         "ack does not echo the message id"
     );
-    let stored = relay.override_for_group(&id.group_id).expect("override not stored");
+    let stored = relay
+        .override_for_group(&id.group_id)
+        .expect("override not stored");
     assert_eq!((stored.high, stored.low, stored.enable), (72, 20, 1));
     assert_eq!(stored.slots.len(), 96);
     assert_eq!(stored.slots[0], ch);
@@ -194,11 +200,23 @@ fn relay_stores_the_module_schedule_and_answers_reads() {
     // so the relay answers from its store — re-encrypted under the live chat.
     let app = UdpSocket::bind("127.0.0.1:0").unwrap();
     let anonce = "M".repeat(16);
-    let read = msct::subscribe(&app_creds(&id), &id.end_id, 0x1B, 0xA0, &anonce, "and_r1", b"");
+    let read = msct::subscribe(
+        &app_creds(&id),
+        &id.end_id,
+        0x1B,
+        0xA0,
+        &anonce,
+        "and_r1",
+        b"",
+    );
     app.send_to(&read, target).unwrap();
     let reply = recv(&app).expect("no answer to the schedule read");
     let f = Frame::parse(&reply);
-    assert_eq!(f.cmd(), Some([0x1B, 0xA0]), "answer is not a schedule answer");
+    assert_eq!(
+        f.cmd(),
+        Some([0x1B, 0xA0]),
+        "answer is not a schedule answer"
+    );
     let iv = f.iv().unwrap().to_vec();
     let mid = String::from_utf8_lossy(f.msgid().unwrap()).into_owned();
     assert_eq!(mid, "and_r1", "answer does not carry the request msgid");
@@ -207,7 +225,8 @@ fn relay_stores_the_module_schedule_and_answers_reads() {
         .position(|w| w == *b"application/byte")
         .unwrap()
         + b"application/byte".len();
-    let pt = aes_cbc_decrypt(id.chat_secret.as_bytes(), &iv, &reply[start..]).expect("chat decrypt");
+    let pt =
+        aes_cbc_decrypt(id.chat_secret.as_bytes(), &iv, &reply[start..]).expect("chat decrypt");
     let answered = cmds::parse_override_state(&pt).expect("answer payload is not an override blob");
     assert_eq!(answered.high_marker, 72);
     assert_eq!(answered.low_marker, 20);
@@ -225,7 +244,15 @@ fn relay_routes_a_command_to_the_module_and_the_answer_back() {
 
     // A stand-in module: it announces itself, then answers whatever it is asked.
     let dev = UdpSocket::bind("127.0.0.1:0").unwrap();
-    let hello = msct::subscribe(&device_creds(&id), &id.app_end, 0x30, 0xA0, &"N".repeat(16), "hps_h1", b"\x01");
+    let hello = msct::subscribe(
+        &device_creds(&id),
+        &id.app_end,
+        0x30,
+        0xA0,
+        &"N".repeat(16),
+        "hps_h1",
+        b"\x01",
+    );
     dev.send_to(&hello, target).unwrap();
     // Session registration happens on the relay's receive thread: wait for it
     // rather than racing the first command against it.
@@ -244,7 +271,8 @@ fn relay_routes_a_command_to_the_module_and_the_answer_back() {
         let id = id.clone();
         let payload = payload.clone();
         std::thread::spawn(move || {
-            dev.set_read_timeout(Some(std::time::Duration::from_secs(5))).ok();
+            dev.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .ok();
             let mut buf = [0u8; 2048];
             // The relay ACKs the module's own announce on the same socket, so
             // the first datagram the stand-in sees need not be the command:
@@ -256,9 +284,16 @@ fn relay_routes_a_command_to_the_module_and_the_answer_back() {
                 }
             };
             let asked = Frame::parse(&buf[..n]);
-            assert_eq!(asked.cmd(), Some([0x06, 0x10]), "unexpected command forwarded");
+            assert_eq!(
+                asked.cmd(),
+                Some([0x06, 0x10]),
+                "unexpected command forwarded"
+            );
             let asked_mid = String::from_utf8_lossy(asked.msgid().unwrap()).into_owned();
-            assert!(asked_mid.starts_with("and_"), "bridge must use an app msgid");
+            assert!(
+                asked_mid.starts_with("and_"),
+                "bridge must use an app msgid"
+            );
             let rnonce = "R".repeat(16);
             let ct = aes_cbc_encrypt(id.chat_secret.as_bytes(), rnonce.as_bytes(), &payload);
             let answer = msct::build(
@@ -280,7 +315,9 @@ fn relay_routes_a_command_to_the_module_and_the_answer_back() {
     let got = crate::bridge::e2e::command(&bridge, &relay, cmds::C_BATTERY_INFO, &[0x00])
         .expect("command round trip failed");
     assert_eq!(got, payload, "payload came back altered");
-    responder.join().expect("module responder failed its assertions");
+    responder
+        .join()
+        .expect("module responder failed its assertions");
 
     // The module's session is what the poller and the UI report as live.
     let st = relay.state();
@@ -369,7 +406,11 @@ fn login_answer_points_at_the_bridge_and_carries_the_provisioned_identity() {
     let iv = "I".repeat(16);
     let body = format!(
         "gm=2&iv={iv}&json={}",
-        envelope::encode_field(2, Some(&iv), &serde_json::to_string(&json!({"id": id.device_id})).unwrap())
+        envelope::encode_field(
+            2,
+            Some(&iv),
+            &serde_json::to_string(&json!({"id": id.device_id})).unwrap()
+        )
     );
     let r = req(
         "POST",
@@ -381,7 +422,8 @@ fn login_answer_points_at_the_bridge_and_carries_the_provisioned_identity() {
     let resp = api.handle(&r);
     let env: Value = serde_json::from_slice(&resp.body).unwrap();
     assert_eq!(env["Status"], json!(1));
-    let res = envelope::gm2_result(&env, &iv).expect("gm2 result does not decrypt under the request IV");
+    let res =
+        envelope::gm2_result(&env, &iv).expect("gm2 result does not decrypt under the request IV");
     assert_eq!(res["end_id"], json!(id.end_id));
     assert_eq!(res["group_id"], json!(id.group_id));
     assert_eq!(res["end_secret"], json!(id.end_secret));
@@ -395,7 +437,11 @@ fn login_answer_points_at_the_bridge_and_carries_the_provisioned_identity() {
     let r = req(
         "POST",
         "/bmt/get-version-list/x",
-        format!("gm=2&iv={iv}&json={}", envelope::encode_field(2, Some(&iv), "{}")).as_bytes(),
+        format!(
+            "gm=2&iv={iv}&json={}",
+            envelope::encode_field(2, Some(&iv), "{}")
+        )
+        .as_bytes(),
         "203.0.113.10:51001".parse().unwrap(),
         &[],
     );
@@ -417,7 +463,10 @@ fn login_answer_points_at_the_bridge_and_carries_the_provisioned_identity() {
         let env: Value = serde_json::from_slice(&api.handle(&r).body).unwrap();
         envelope::gm1_result(&env).expect("gm1 result does not decrypt")
     };
-    let res = gm1_call("/user/login/APPID", json!({"email": "user@example.invalid", "password": "x"}));
+    let res = gm1_call(
+        "/user/login/APPID",
+        json!({"email": "user@example.invalid", "password": "x"}),
+    );
     assert!(res["token"].as_str().unwrap().starts_with("uid_"));
     assert_eq!(res["user_id"], json!("u-1"));
 
@@ -445,7 +494,11 @@ fn login_answer_points_at_the_bridge_and_carries_the_provisioned_identity() {
     let r2 = req(
         "POST",
         "/bmt/e2e-bmt-login/x",
-        format!("gm=2&iv={iv}&json={}", envelope::encode_field(2, Some(&iv), "{}")).as_bytes(),
+        format!(
+            "gm=2&iv={iv}&json={}",
+            envelope::encode_field(2, Some(&iv), "{}")
+        )
+        .as_bytes(),
         "203.0.113.10:51002".parse().unwrap(),
         &[],
     );
@@ -454,7 +507,10 @@ fn login_answer_points_at_the_bridge_and_carries_the_provisioned_identity() {
     let second = res["chat_secret"].as_str().unwrap().to_string();
     let now = bridge.ident.get();
     assert_eq!(second, now.chat_secret);
-    assert!(!now.prev_chat_secret.is_empty(), "previous chat must be kept for overlap");
+    assert!(
+        !now.prev_chat_secret.is_empty(),
+        "previous chat must be kept for overlap"
+    );
     assert_ne!(now.prev_chat_secret, now.chat_secret);
 }
 
@@ -472,33 +528,64 @@ fn ui_requires_setup_then_authentication() {
     // Nothing but the shared page and the setup probe until an operator
     // exists (no default password). The page itself carries the setup form.
     let r = ui.handle(&req("GET", "/api/v1/status", b"", lan, &[]));
-    assert_eq!(r.status, 401, "data answered before any user was configured");
-    let probe: Value = serde_json::from_slice(&ui.handle(&req("GET", "/api/v1/role", b"", lan, &[])).body).unwrap();
+    assert_eq!(
+        r.status, 401,
+        "data answered before any user was configured"
+    );
+    let probe: Value =
+        serde_json::from_slice(&ui.handle(&req("GET", "/api/v1/role", b"", lan, &[])).body)
+            .unwrap();
     assert_eq!(probe["setup_required"], json!(true));
     assert_eq!(probe["role"], json!("bridge"));
     assert_eq!(ui.handle(&req("GET", "/", b"", lan, &[])).status, 200);
-    let page = String::from_utf8_lossy(&ui.handle(&req("GET", "/", b"", lan, &[])).body).into_owned();
-    assert!(page.contains("First-run setup"), "setup form missing: {page}");
+    let page =
+        String::from_utf8_lossy(&ui.handle(&req("GET", "/", b"", lan, &[])).body).into_owned();
+    assert!(
+        page.contains("First-run setup"),
+        "setup form missing: {page}"
+    );
 
     // The internet is never served, whatever the port forwarding looks like.
     assert_eq!(ui.handle(&req("GET", "/", b"", internet, &[])).status, 403);
-    assert_eq!(ui.handle(&req("GET", "/api/v1/status", b"", internet, &[])).status, 403);
+    assert_eq!(
+        ui.handle(&req("GET", "/api/v1/status", b"", internet, &[]))
+            .status,
+        403
+    );
 
     // Weak passwords are refused; then the user exists and a session is issued.
     let weak = body_json(&json!({"user": "op", "password": "short"}));
-    assert_eq!(ui.handle(&req("POST", "/api/v1/setup", &weak, lan, &[])).status, 400);
+    assert_eq!(
+        ui.handle(&req("POST", "/api/v1/setup", &weak, lan, &[]))
+            .status,
+        400
+    );
     let good = body_json(&json!({"user": "op", "password": "correct battery horse"}));
     let r = ui.handle(&req("POST", "/api/v1/setup", &good, lan, &[]));
     assert_eq!(r.status, 200);
     let cookie = session_cookie(&r).expect("setup did not issue a session cookie");
 
     // Unauthenticated and wrong-credential attempts.
-    assert_eq!(ui.handle(&req("GET", "/api/v1/status", b"", lan, &[])).status, 401);
+    assert_eq!(
+        ui.handle(&req("GET", "/api/v1/status", b"", lan, &[]))
+            .status,
+        401
+    );
     let bad = body_json(&json!({"user": "op", "password": "nope nope nope"}));
-    assert_eq!(ui.handle(&req("POST", "/api/v1/login", &bad, lan, &[])).status, 401);
+    assert_eq!(
+        ui.handle(&req("POST", "/api/v1/login", &bad, lan, &[]))
+            .status,
+        401
+    );
 
     // Status works with the session; the UI is the only audience.
-    let r = ui.handle(&req("GET", "/api/v1/status", b"", lan, &[("cookie", &cookie)]));
+    let r = ui.handle(&req(
+        "GET",
+        "/api/v1/status",
+        b"",
+        lan,
+        &[("cookie", &cookie)],
+    ));
     assert_eq!(r.status, 200);
     let snap: Value = serde_json::from_slice(&r.body).unwrap();
     assert_eq!(snap["operator"], json!("op"));
@@ -507,8 +594,17 @@ fn ui_requires_setup_then_authentication() {
 
     // State changes need the custom header (a cross-origin form cannot set it).
     let cfgbody = body_json(&json!({"timezone": "Europe/Berlin"}));
-    let nohdr = ui.handle(&req("POST", "/api/v1/config", &cfgbody, lan, &[("cookie", &cookie)]));
-    assert_eq!(nohdr.status, 403, "POST without the guard header was accepted");
+    let nohdr = ui.handle(&req(
+        "POST",
+        "/api/v1/config",
+        &cfgbody,
+        lan,
+        &[("cookie", &cookie)],
+    ));
+    assert_eq!(
+        nohdr.status, 403,
+        "POST without the guard header was accepted"
+    );
     let ok = ui.handle(&req(
         "POST",
         "/api/v1/config",
@@ -526,13 +622,25 @@ fn ui_requires_setup_then_authentication() {
     let badtype = body_json(&json!({"session_hours": "not a number"}));
     let out = handle_json(
         &ui,
-        req("POST", "/api/v1/config", &badtype, lan, &[("cookie", &cookie), ("x-emaldo-local", "1")]),
+        req(
+            "POST",
+            "/api/v1/config",
+            &badtype,
+            lan,
+            &[("cookie", &cookie), ("x-emaldo-local", "1")],
+        ),
     );
     assert_eq!(out["rejected"], json!(["session_hours"]));
-    assert_eq!(bridge.cfg.get().session_hours, Config::default().session_hours);
+    assert_eq!(
+        bridge.cfg.get().session_hours,
+        Config::default().session_hours
+    );
 
     // The capability map tells the UI what is read-only.
-    let out = handle_json(&ui, req("GET", "/api/v1/schema", b"", lan, &[("cookie", &cookie)]));
+    let out = handle_json(
+        &ui,
+        req("GET", "/api/v1/schema", b"", lan, &[("cookie", &cookie)]),
+    );
     let writable: Vec<&str> = out["writable"]
         .as_array()
         .unwrap()
@@ -562,7 +670,12 @@ fn handle_json(h: &dyn Handler, r: Req) -> Value {
 }
 
 fn session_cookie(r: &Resp) -> Option<String> {
-    let h = r.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("set-cookie"))?.1.clone();
+    let h = r
+        .headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("set-cookie"))?
+        .1
+        .clone();
     let value = h.split(';').next()?.to_string();
     Some(value)
 }
@@ -575,10 +688,12 @@ fn ui_schedule_write_maps_to_the_module_command() {
     let lan: SocketAddr = "127.0.0.1:40003".parse().unwrap();
 
     // Sign in through the config-installed user (no setup round trip needed).
-    let users: BTreeMap<String, crate::bridge::config::User> =
-        [("op".to_string(), crate::bridge::config::new_user("correct battery horse"))]
-            .into_iter()
-            .collect();
+    let users: BTreeMap<String, crate::bridge::config::User> = [(
+        "op".to_string(),
+        crate::bridge::config::new_user("correct battery horse"),
+    )]
+    .into_iter()
+    .collect();
     bridge.cfg.update(|c| c.users = users).unwrap();
     let r = ui.handle(&req(
         "POST",
@@ -603,7 +718,10 @@ fn ui_schedule_write_maps_to_the_module_command() {
     let out: Value = serde_json::from_slice(&r.body).unwrap();
     assert_eq!(out["ok"], json!(false));
     assert!(
-        out["error"].as_str().unwrap().contains("no live e2e session"),
+        out["error"]
+            .as_str()
+            .unwrap()
+            .contains("no live e2e session"),
         "unexpected error: {out}"
     );
 
@@ -611,7 +729,13 @@ fn ui_schedule_write_maps_to_the_module_command() {
     let body = body_json(&json!({"high": 20, "low": 60, "slots": slots}));
     let out = handle_json(
         &ui,
-        req("POST", "/api/v1/schedule", &body, lan, &[("cookie", &cookie), ("x-emaldo-local", "1")]),
+        req(
+            "POST",
+            "/api/v1/schedule",
+            &body,
+            lan,
+            &[("cookie", &cookie), ("x-emaldo-local", "1")],
+        ),
     );
     assert_eq!(out["ok"], json!(false));
     assert!(out["error"].as_str().unwrap().contains("markers"));
@@ -621,7 +745,13 @@ fn ui_schedule_write_maps_to_the_module_command() {
     let body = body_json(&json!({"high": 80, "low": 25, "slots": short}));
     let out = handle_json(
         &ui,
-        req("POST", "/api/v1/schedule", &body, lan, &[("cookie", &cookie), ("x-emaldo-local", "1")]),
+        req(
+            "POST",
+            "/api/v1/schedule",
+            &body,
+            lan,
+            &[("cookie", &cookie), ("x-emaldo-local", "1")],
+        ),
     );
     assert!(out["error"].as_str().unwrap().contains("96 or 192"));
 
@@ -635,7 +765,8 @@ fn ui_schedule_write_maps_to_the_module_command() {
 #[test]
 fn egress_status_reads_the_prohibit_table() {
     // `ip -o route show type prohibit` output as produced on the module.
-    let out = "prohibit 1.1.1.1 scope link \nprohibit 8.8.8.8 scope link \nprohibit 34.53.168.64 \n";
+    let out =
+        "prohibit 1.1.1.1 scope link \nprohibit 8.8.8.8 scope link \nprohibit 34.53.168.64 \n";
     assert_eq!(
         crate::bridge::mode::parse_prohibit_routes(out),
         vec!["1.1.1.1", "8.8.8.8", "34.53.168.64"]
@@ -669,15 +800,26 @@ fn mode_switch_rewrites_only_the_managed_hosts_block() {
     // Pinning twice must not duplicate the block.
     mode::pin_hosts(&bridge, "192.168.240.186").unwrap();
     let text = std::fs::read_to_string(&hosts).unwrap();
-    assert_eq!(text.matches("emaldo-local (managed)").count() / 2, 1, "block duplicated: {text}");
+    assert_eq!(
+        text.matches("emaldo-local (managed)").count() / 2,
+        1,
+        "block duplicated: {text}"
+    );
     assert!(text.contains("192.168.240.186"));
     assert!(!text.contains("203.0.113.10\n"));
 
     // Vendor mode: the block disappears, everything else is untouched.
     mode::unpin_hosts(&bridge).unwrap();
     let back = std::fs::read_to_string(&hosts).unwrap();
-    assert!(!back.contains("emaldo-local (managed)"), "block not removed: {back}");
-    for line in ["127.0.0.1 localhost", "::1 ip6-localhost", "10.0.0.5 printer.local"] {
+    assert!(
+        !back.contains("emaldo-local (managed)"),
+        "block not removed: {back}"
+    );
+    for line in [
+        "127.0.0.1 localhost",
+        "::1 ip6-localhost",
+        "10.0.0.5 printer.local",
+    ] {
         assert!(back.contains(line), "lost {line}");
     }
     assert_eq!(mode::status(&bridge)["pinned"], json!(false));
@@ -702,12 +844,17 @@ fn mode_switch_moves_the_vendor_app_endpoint_key() {
     let text = std::fs::read_to_string(&appcfg).unwrap();
     let live_urls = text
         .lines()
-        .filter(|l| l.trim_start().starts_with("base_url") || l.trim_start().starts_with("data_url"))
+        .filter(|l| {
+            l.trim_start().starts_with("base_url") || l.trim_start().starts_with("data_url")
+        })
         .count();
     // A duplicate key would make the app ignore the whole file and dial the
     // vendor again, so only the pinned pair may be live assignments.
     assert_eq!(live_urls, 2, "duplicate endpoint keys: {text}");
-    assert!(text.contains("https://192.168.240.185:443"), "not pinned: {text}");
+    assert!(
+        text.contains("https://192.168.240.185:443"),
+        "not pinned: {text}"
+    );
     assert!(
         text.contains("home_id = \"6ac8a4b4c4eee0acceaf7f77\""),
         "vendor keys were lost"
@@ -740,7 +887,10 @@ fn mode_switch_moves_the_vendor_app_endpoint_key() {
     // Vendor mode: only our block goes; the app's own endpoint comes back.
     mode::unpin_app_config(&bridge).unwrap();
     let back = std::fs::read_to_string(&appcfg).unwrap();
-    assert!(!back.contains("emaldo-local (managed)"), "block not removed: {back}");
+    assert!(
+        !back.contains("emaldo-local (managed)"),
+        "block not removed: {back}"
+    );
     assert!(back.contains("home_id"), "lost the vendor's own keys");
     assert!(
         back.contains("https://api.emaldo.com:443"),
@@ -771,13 +921,25 @@ fn vendor_mode_deletes_an_app_config_that_only_held_our_keys() {
 #[test]
 fn backup_names_are_validated_before_any_file_is_touched() {
     let (_dir, bridge) = fixture("backup");
-    bridge.cfg.update(|c| {
-        c.backup_dir = _dir.join("backups").to_string_lossy().into_owned();
-    })
-    .unwrap();
-    for bad in ["", "..", "../escape", "/etc/passwd", "config.json", "db-../../x"] {
+    bridge
+        .cfg
+        .update(|c| {
+            c.backup_dir = _dir.join("backups").to_string_lossy().into_owned();
+        })
+        .unwrap();
+    for bad in [
+        "",
+        "..",
+        "../escape",
+        "/etc/passwd",
+        "config.json",
+        "db-../../x",
+    ] {
         let e = mode::restore_backup(&bridge, bad).expect_err("restore accepted a hostile name");
-        assert!(e.to_string().contains("backup name") || e.to_string().contains("no such backup"), "{bad}: {e}");
+        assert!(
+            e.to_string().contains("backup name") || e.to_string().contains("no such backup"),
+            "{bad}: {e}"
+        );
     }
 }
 
@@ -797,7 +959,10 @@ fn ui_flag_accepts_bools_and_numbers() {
         assert_eq!(crate::bridge::ui::Ui::flag(&v, "on"), want, "{body}");
     }
     let v = json!({"on": true});
-    assert!(!crate::bridge::ui::Ui::flag(&v, "expand"), "missing key must be false");
+    assert!(
+        !crate::bridge::ui::Ui::flag(&v, "expand"),
+        "missing key must be false"
+    );
 }
 
 #[test]
@@ -832,30 +997,48 @@ fn bridge_reports_map_into_the_shared_telemetry_state() {
     }
 
     let st = crate::bridge::mqtt_pub::state_from_bridge(&bridge).expect("mapped state");
-    assert_eq!(st.grid.net_w, -300.0, "grid keeps the protocol sign: export");
+    assert_eq!(
+        st.grid.net_w, -300.0,
+        "grid keeps the protocol sign: export"
+    );
     assert_eq!((st.grid.import_w, st.grid.export_w), (0.0, 300.0));
     assert_eq!(st.pv.power_w, 1200.0);
     assert_eq!(st.load.net_w, 600.0, "the three load legs add up");
-    assert_eq!(st.battery.power_w, -617.0, "battery keeps the protocol sign: discharge");
+    assert_eq!(
+        st.battery.power_w, -617.0,
+        "battery keeps the protocol sign: discharge"
+    );
     assert_eq!(st.battery.soc_percent, 70.0, "capacity-weighted SOC");
     assert_eq!(st.battery.soh_percent, 97.0);
     assert_eq!(st.battery.modules, 2);
     assert_eq!(st.battery.cycle_count, 130);
     assert_eq!(st.battery.remaining_wh, 7000.0);
     assert_eq!(st.battery.capacity_wh, 10000.0);
-    assert_eq!(st.battery.current_a, -3.0, "packs are in parallel: currents sum");
-    assert_eq!(st.battery.temp_c, 27.5, "hottest pack is the one that matters");
+    assert_eq!(
+        st.battery.current_a, -3.0,
+        "packs are in parallel: currents sum"
+    );
+    assert_eq!(
+        st.battery.temp_c, 27.5,
+        "hottest pack is the one that matters"
+    );
     assert_eq!(st.meter.import_kwh, 4.2);
     assert_eq!(st.meter.export_kwh, 1.5);
-    assert_eq!(st.faults.len(), 1, "only the pack with flags reports a fault");
+    assert_eq!(
+        st.faults.len(),
+        1,
+        "only the pack with flags reports a fault"
+    );
     assert!(st.faults[0].contains("pack 1"), "{}", st.faults[0]);
 
     // A stale report must not keep HA numbers alive.
-    bridge
-        .telemetry
-        .write()
-        .unwrap()
-        .insert("power_flow".into(), crate::bridge::state::Sample { ts: now - 400, value: json!({"grid_w": 0}) });
+    bridge.telemetry.write().unwrap().insert(
+        "power_flow".into(),
+        crate::bridge::state::Sample {
+            ts: now - 400,
+            value: json!({"grid_w": 0}),
+        },
+    );
     assert!(crate::bridge::mqtt_pub::state_from_bridge(&bridge).is_none());
 }
 #[test]
@@ -865,7 +1048,10 @@ fn bridge_config_round_trips_the_mqtt_section() {
     assert_eq!(c.mqtt.broker_url, "mqtt://10.0.0.1:1883");
     assert_eq!(c.mqtt.unique_prefix, "up");
     let back = serde_json::to_string(&c).unwrap();
-    assert!(back.contains("\"broker_url\":\"mqtt://10.0.0.1:1883\""), "{back}");
+    assert!(
+        back.contains("\"broker_url\":\"mqtt://10.0.0.1:1883\""),
+        "{back}"
+    );
 }
 
 #[test]
@@ -876,11 +1062,14 @@ fn the_page_is_one_document_for_both_roles() {
 
     // Unauthenticated: the page is still served (it carries the sign-in), and
     // it is the same document the driver role embeds.
-    let page = String::from_utf8_lossy(&ui.handle(&req("GET", "/", b"", lan, &[])).body).into_owned();
+    let page =
+        String::from_utf8_lossy(&ui.handle(&req("GET", "/", b"", lan, &[])).body).into_owned();
     assert_eq!(page, include_str!("../web/index.html"));
     // Both roles embed this one file: `web.rs` reads it as well.
-    assert!(include_str!("../web.rs").contains("include_bytes!(\"web/index.html\")"),
-        "the driver role must serve the same document");
+    assert!(
+        include_str!("../web.rs").contains("include_bytes!(\"web/index.html\")"),
+        "the driver role must serve the same document"
+    );
     // Role-specific panes are marked in the markup, not duplicated per role.
     assert!(page.contains("data-pane=\"bridge\""));
     assert!(page.contains("data-pane=\"driver\""));
@@ -893,7 +1082,10 @@ fn both_roles_serve_the_page_script() {
     // The page loads /app.js; the driver role served only index.html and the
     // document came up empty.
     for src in [include_str!("../web.rs"), include_str!("../bridge/ui.rs")] {
-        assert!(src.contains("/app.js"), "a role does not serve the page script");
+        assert!(
+            src.contains("/app.js"),
+            "a role does not serve the page script"
+        );
     }
 }
 
@@ -902,11 +1094,20 @@ fn stream_frames_are_tagged_as_state() {
     // A bare telemetry state rendered into the vendor view blanked the battery
     // card a second after load; every frame now names its kind.
     let ui = include_str!("../bridge/ui.rs");
-    assert!(ui.contains("json!(\"state\")"), "bridge stream frames need a kind");
+    assert!(
+        ui.contains("json!(\"state\")"),
+        "bridge stream frames need a kind"
+    );
     let web = include_str!("../web.rs");
-    assert!(web.contains("json!(\"state\")"), "driver stream frames need a kind");
+    assert!(
+        web.contains("json!(\"state\")"),
+        "driver stream frames need a kind"
+    );
     let js = include_str!("../web/app.js");
-    assert!(js.contains("st.kind === \"state\""), "the page must route frames by kind");
+    assert!(
+        js.contains("st.kind === \"state\""),
+        "the page must route frames by kind"
+    );
 }
 
 #[test]
@@ -915,11 +1116,29 @@ fn the_page_keeps_the_flow_diagram_and_charts() {
     // tree) was lost once in a refactor; these ids are what draw it.
     let html = include_str!("../web/index.html");
     let js = include_str!("../web/app.js");
-    for id in ["v_pv", "v_grid", "v_bat", "v_load", "v_soc", "bat_fill", "soc_bar", "s_tree", "histchart", "planner", "a_pv"] {
+    for id in [
+        "v_pv",
+        "v_grid",
+        "v_bat",
+        "v_load",
+        "v_soc",
+        "bat_fill",
+        "soc_bar",
+        "s_tree",
+        "histchart",
+        "planner",
+        "a_pv",
+    ] {
         assert!(html.contains(&format!("id=\"{id}\"")), "markup lost #{id}");
     }
-    assert!(html.contains("class=\"flow\""), "the energy-flow svg is gone");
-    assert!(html.contains("<style>"), "the stylesheet must ship with the page");
+    assert!(
+        html.contains("class=\"flow\""),
+        "the energy-flow svg is gone"
+    );
+    assert!(
+        html.contains("<style>"),
+        "the stylesheet must ship with the page"
+    );
     for f in ["renderHero", "renderHistory", "renderPlanner", "treeGroup"] {
         assert!(js.contains(&format!("function {f}")), "renderer lost: {f}");
     }
@@ -933,13 +1152,22 @@ fn the_login_form_sends_the_typed_user_not_a_default() {
     let js = include_str!("../web/app.js");
     let body = js.split("async function doLogin()").nth(1).unwrap_or("");
     let head: String = body.chars().take(400).collect();
-    assert!(head.contains("li_user"), "login must read the user field: {head}");
-    assert!(!head.contains("CREDS.user"), "login must not send a cached user: {head}");
+    assert!(
+        head.contains("li_user"),
+        "login must read the user field: {head}"
+    );
+    assert!(
+        !head.contains("CREDS.user"),
+        "login must not send a cached user: {head}"
+    );
     let boot = js.split("async function boot()").nth(1).unwrap_or("");
     let boot_head: String = boot.chars().take(300).collect();
     let role_at = boot_head.find("ROLE = j.role").unwrap_or(usize::MAX);
     let card_at = boot_head.find("show(\"login\")").unwrap_or(usize::MAX);
-    assert!(role_at < card_at, "the role must be known before the login card: {boot_head}");
+    assert!(
+        role_at < card_at,
+        "the role must be known before the login card: {boot_head}"
+    );
 }
 
 #[test]
@@ -947,12 +1175,18 @@ fn the_role_probe_answers_before_login() {
     let (_dir, bridge) = fixture("roleprobe");
     let ui = Ui::new(bridge.clone());
     let lan: SocketAddr = "192.168.240.21:40011".parse().unwrap();
-    let p: Value = serde_json::from_slice(&ui.handle(&req("GET", "/api/v1/role", b"", lan, &[])).body).unwrap();
+    let p: Value =
+        serde_json::from_slice(&ui.handle(&req("GET", "/api/v1/role", b"", lan, &[])).body)
+            .unwrap();
     assert_eq!(p["role"], json!("bridge"));
     assert_eq!(p["authed"], json!(false));
     assert_eq!(p["setup_required"], json!(true));
     // The stream is a session endpoint, not an open one.
-    assert_eq!(ui.handle(&req("GET", "/api/v1/stream", b"", lan, &[])).status, 401);
+    assert_eq!(
+        ui.handle(&req("GET", "/api/v1/stream", b"", lan, &[]))
+            .status,
+        401
+    );
 }
 
 #[test]
@@ -962,7 +1196,13 @@ fn a_stream_response_has_no_content_length() {
     }));
     assert!(r.stream.is_some());
     assert!(r.body.is_empty());
-    assert_eq!(r.headers.iter().find(|(k, _)| k == "content-type").map(|(_, v)| v.as_str()), Some("text/event-stream"));
+    assert_eq!(
+        r.headers
+            .iter()
+            .find(|(k, _)| k == "content-type")
+            .map(|(_, v)| v.as_str()),
+        Some("text/event-stream")
+    );
 }
 
 #[test]
@@ -972,10 +1212,12 @@ fn dotted_config_keys_reach_policy_fields() {
     let (_dir, bridge) = fixture("dotted");
     let ui = Ui::new(bridge.clone());
     let lan: SocketAddr = "192.168.240.22:40012".parse().unwrap();
-    let users: BTreeMap<String, crate::bridge::config::User> =
-        [("op".to_string(), crate::bridge::config::new_user("correct battery horse"))]
-            .into_iter()
-            .collect();
+    let users: BTreeMap<String, crate::bridge::config::User> = [(
+        "op".to_string(),
+        crate::bridge::config::new_user("correct battery horse"),
+    )]
+    .into_iter()
+    .collect();
     bridge.cfg.update(|c| c.users = users).unwrap();
     let cookie = session_cookie(&ui.handle(&req(
         "POST",
@@ -988,10 +1230,20 @@ fn dotted_config_keys_reach_policy_fields() {
 
     let body = body_json(&json!({"policy.mode": "idle", "policy.reserve_percent": 33.5}));
     let out: Value = serde_json::from_slice(
-        &ui.handle(&req("POST", "/api/v1/config", &body, lan, &[("cookie", &cookie), ("x-emaldo-local", "1")])).body,
+        &ui.handle(&req(
+            "POST",
+            "/api/v1/config",
+            &body,
+            lan,
+            &[("cookie", &cookie), ("x-emaldo-local", "1")],
+        ))
+        .body,
     )
     .unwrap();
-    assert!(out["rejected"].as_array().unwrap().is_empty(), "rejected: {out}");
+    assert!(
+        out["rejected"].as_array().unwrap().is_empty(),
+        "rejected: {out}"
+    );
     let cfg = bridge.cfg.get();
     assert_eq!(cfg.policy.mode, "idle");
     assert_eq!(cfg.policy.reserve_percent, 33.5);
@@ -1004,10 +1256,12 @@ fn a_restart_request_outside_systemd_is_refused() {
     let (_dir, bridge) = fixture("restartguard");
     let ui = Ui::new(bridge.clone());
     let lan: SocketAddr = "192.168.240.23:40013".parse().unwrap();
-    let users: BTreeMap<String, crate::bridge::config::User> =
-        [("op".to_string(), crate::bridge::config::new_user("correct battery horse"))]
-            .into_iter()
-            .collect();
+    let users: BTreeMap<String, crate::bridge::config::User> = [(
+        "op".to_string(),
+        crate::bridge::config::new_user("correct battery horse"),
+    )]
+    .into_iter()
+    .collect();
     bridge.cfg.update(|c| c.users = users).unwrap();
     let cookie = session_cookie(&ui.handle(&req(
         "POST",
@@ -1021,8 +1275,14 @@ fn a_restart_request_outside_systemd_is_refused() {
     // so the guard fires regardless of INVOCATION_ID in the environment.
 
     let out: Value = serde_json::from_slice(
-        &ui.handle(&req("POST", "/api/v1/restart", &body_json(&json!({"target": "bridge"})), lan,
-            &[("cookie", &cookie), ("x-emaldo-local", "1")])).body,
+        &ui.handle(&req(
+            "POST",
+            "/api/v1/restart",
+            &body_json(&json!({"target": "bridge"})),
+            lan,
+            &[("cookie", &cookie), ("x-emaldo-local", "1")],
+        ))
+        .body,
     )
     .unwrap();
     assert_eq!(out["ok"], json!(false));

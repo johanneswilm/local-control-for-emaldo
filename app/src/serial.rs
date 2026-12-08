@@ -51,10 +51,7 @@ impl SerialPort {
             let mut t: libc::termios = std::mem::zeroed();
             if libc::tcgetattr(fd, &mut t) != 0 {
                 let err = std::io::Error::last_os_error();
-                let notty = matches!(
-                    err.raw_os_error(),
-                    Some(libc::ENOTTY) | Some(libc::EINVAL)
-                );
+                let notty = matches!(err.raw_os_error(), Some(libc::ENOTTY) | Some(libc::EINVAL));
                 if !(tolerate_notty && notty) {
                     return Err(format!("tcgetattr: {err}"));
                 }
@@ -184,7 +181,11 @@ impl SerialPort {
     pub fn drain_tx(&mut self) -> bool {
         let fd = self.file.as_raw_fd();
         let ready = unsafe {
-            let mut pfd = libc::pollfd { fd, events: libc::POLLOUT, revents: 0 };
+            let mut pfd = libc::pollfd {
+                fd,
+                events: libc::POLLOUT,
+                revents: 0,
+            };
             libc::poll(&mut pfd, 1, 500) > 0
         };
         if !ready {

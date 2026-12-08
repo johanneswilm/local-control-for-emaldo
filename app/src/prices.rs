@@ -95,9 +95,7 @@ pub fn parse_utc(s: &str) -> Option<i64> {
     let num = |a: usize, n: usize| -> Option<i64> { s.get(a..a + n)?.parse().ok() };
     let (y, mo, d) = (num(0, 4)?, num(5, 2)?, num(8, 2)?);
     let (h, mi, se) = (num(11, 2)?, num(14, 2)?, num(17, 2)?);
-    Some(
-        timectl::ymd_to_unix_days(y, mo, d) * 86400 + h * 3600 + mi * 60 + se,
-    )
+    Some(timectl::ymd_to_unix_days(y, mo, d) * 86400 + h * 3600 + mi * 60 + se)
 }
 
 /// Parse a day's JSON into slots for `area`.
@@ -193,7 +191,9 @@ pub fn day(
 /// combined view is never touched. Best-effort.
 pub fn prune_cache(dir: &Path, area: &str, today: &str, keep_days: u64) {
     let prefix = format!("prices-{area}-");
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
     let today_days = crate::timectl::ymd_to_unix_days_from_str(today);
     for e in rd.flatten() {
         let name = e.file_name();
@@ -282,8 +282,14 @@ pub fn https_get(host: &str, port: u16, path: &str) -> Result<String, String> {
     let (head, body) = text
         .split_once("\r\n\r\n")
         .ok_or_else(|| "malformed http response".to_string())?;
-    let chunked = head.to_ascii_lowercase().contains("transfer-encoding: chunked");
-    let body = if chunked { dechunk(body) } else { body.to_string() };
+    let chunked = head
+        .to_ascii_lowercase()
+        .contains("transfer-encoding: chunked");
+    let body = if chunked {
+        dechunk(body)
+    } else {
+        body.to_string()
+    };
     let body = body.as_str();
     let status = head.lines().next().unwrap_or("");
     if status.contains(" 204") || body.trim().is_empty() {
@@ -378,10 +384,18 @@ pub fn start(
                 match refresh_live_keep(&dir, &area, &currency, offset, keep_days) {
                     Ok(p) => {
                         publish(&telem, &p, offset);
-                        telem.add_event("info", "prices", format!(
-                            "{} {}: {} slots, today mean {:?} EUR/MWh",
-                            p.delivery_area, p.currency, p.slots.len(),
-                            p.day_mean(&p.today, offset).map(|v| (v * 100.0).round() / 100.0)));
+                        telem.add_event(
+                            "info",
+                            "prices",
+                            format!(
+                                "{} {}: {} slots, today mean {:?} EUR/MWh",
+                                p.delivery_area,
+                                p.currency,
+                                p.slots.len(),
+                                p.day_mean(&p.today, offset)
+                                    .map(|v| (v * 100.0).round() / 100.0)
+                            ),
+                        );
                         last_ok = Some(p);
                         delay = refresh_secs.max(300);
                     }
@@ -389,7 +403,11 @@ pub fn start(
                         if let Some(p) = &last_ok {
                             publish(&telem, p, offset);
                         }
-                        telem.add_event("warn", "prices", format!("refresh: {e} (retrying in 120s)"));
+                        telem.add_event(
+                            "warn",
+                            "prices",
+                            format!("refresh: {e} (retrying in 120s)"),
+                        );
                         delay = 120;
                     }
                 }
@@ -447,10 +465,7 @@ fn publish(telem: &crate::telemetry::Store, p: &Prices, offset: i64) {
             tomorrow: p.tomorrow.clone(),
             updated_at: p.fetched_at as u64,
             today_mean_eur_mwh: p.day_mean(&p.today, offset),
-            tomorrow_mean_eur_mwh: p
-                .tomorrow
-                .as_deref()
-                .and_then(|d| p.day_mean(d, offset)),
+            tomorrow_mean_eur_mwh: p.tomorrow.as_deref().and_then(|d| p.day_mean(d, offset)),
             slots: p.slots.len(),
             next_slots: next,
         };
@@ -478,9 +493,9 @@ mod tests {
         std::fs::write(dir.join("prices-SE4-latest.json"), "{}").unwrap();
         prune_cache(&dir, "SE4", "2026-11-25", 3);
         assert!(!dir.join("prices-SE4-2026-11-20.json").exists()); // 5 days old → gone
-        assert!(dir.join("prices-SE4-2026-11-24.json").exists());   // 1 day old → kept
-        assert!(dir.join("prices-SE4-2026-11-25.json").exists());   // today → kept
-        assert!(dir.join("prices-SE4-latest.json").exists());       // never pruned
+        assert!(dir.join("prices-SE4-2026-11-24.json").exists()); // 1 day old → kept
+        assert!(dir.join("prices-SE4-2026-11-25.json").exists()); // today → kept
+        assert!(dir.join("prices-SE4-latest.json").exists()); // never pruned
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -572,9 +587,18 @@ mod tests {
     fn day_mean_buckets_by_local_date() {
         let p = Prices {
             slots: vec![
-                Slot { start: 1795561200, eur_mwh: 100.0 },
-                Slot { start: 1795562100, eur_mwh: 200.0 },
-                Slot { start: 1795561200 + 86400, eur_mwh: 0.0 },
+                Slot {
+                    start: 1795561200,
+                    eur_mwh: 100.0,
+                },
+                Slot {
+                    start: 1795562100,
+                    eur_mwh: 200.0,
+                },
+                Slot {
+                    start: 1795561200 + 86400,
+                    eur_mwh: 0.0,
+                },
             ],
             ..Default::default()
         };

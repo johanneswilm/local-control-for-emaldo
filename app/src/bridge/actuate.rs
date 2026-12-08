@@ -103,7 +103,11 @@ pub fn slots_from_plan(
     fallback: Option<Fallback>,
 ) -> Vec<u8> {
     let day = day_start_unix(now);
-    let cap = if capacity_wh > 0.0 { capacity_wh } else { 15_000.0 };
+    let cap = if capacity_wh > 0.0 {
+        capacity_wh
+    } else {
+        15_000.0
+    };
     let mut soc = soc_now;
     let filler = fallback.map(fallback_slot).unwrap_or(NO_OVERRIDE);
     let mut out = vec![filler; SLOTS_PER_DAY];
@@ -146,7 +150,11 @@ pub fn slots_from_plan(
 /// vendor UI shows sensible charge-high / discharge-low levels. Falls back to
 /// the markers already in the module's table when the plan has none.
 fn markers(slots: &[u8], existing: Option<(u8, u8)>) -> (u8, u8) {
-    let charges: Vec<u8> = slots.iter().copied().filter(|v| (1..=100).contains(v)).collect();
+    let charges: Vec<u8> = slots
+        .iter()
+        .copied()
+        .filter(|v| (1..=100).contains(v))
+        .collect();
     let discharges: Vec<u8> = slots
         .iter()
         .copied()
@@ -232,7 +240,10 @@ impl Actuator for E2eActuator {
             fallback,
         );
         let group = self.bridge.ident.get().group_id;
-        let existing = self.relay.override_for_group(&group).map(|o| (o.high, o.low));
+        let existing = self
+            .relay
+            .override_for_group(&group)
+            .map(|o| (o.high, o.low));
         let (high, low) = markers(&slots, existing);
 
         if self.last_table.lock().unwrap().as_deref() == Some(slots.as_slice()) {
@@ -240,8 +251,11 @@ impl Actuator for E2eActuator {
             // direction is still satisfied, so the engine can stand down.
             self.set(|a| {
                 a.writes_enabled = cfg.control.writes_enabled;
-                if direction_matches(&slots, ((now - day_start_unix(now)) / SLOT_SECS) as usize, watts)
-                {
+                if direction_matches(
+                    &slots,
+                    ((now - day_start_unix(now)) / SLOT_SECS) as usize,
+                    watts,
+                ) {
                     a.confirmed_w = Some(watts);
                 }
             });
@@ -251,7 +265,9 @@ impl Actuator for E2eActuator {
             self.set(|a| {
                 a.writes_enabled = false;
                 a.last_result = format!("WOULD-WRITE override ({} slots): {reason}", slots.len());
-                a.last_plain = "Your schedule would be sent to the module — read-only mode, nothing was sent.".into();
+                a.last_plain =
+                    "Your schedule would be sent to the module — read-only mode, nothing was sent."
+                        .into();
                 a.confirmed_w = None;
             });
             return;
@@ -302,11 +318,17 @@ mod tests {
         // The plan pane must not claim "dry-run" while reads are still warming
         // up: the gate is whatever the config says.
         let (_dir, bridge) = crate::bridge::tests::fixture("actstatus");
-        bridge.cfg.update(|c| c.control.writes_enabled = true).unwrap();
+        bridge
+            .cfg
+            .update(|c| c.control.writes_enabled = true)
+            .unwrap();
         let relay = crate::bridge::relay::Relay::start(bridge.clone(), 0, 0).unwrap();
         let act = E2eActuator::new(bridge.clone(), relay);
         assert!(act.status().writes_enabled);
-        bridge.cfg.update(|c| c.control.writes_enabled = false).unwrap();
+        bridge
+            .cfg
+            .update(|c| c.control.writes_enabled = false)
+            .unwrap();
         assert!(!act.status().writes_enabled);
     }
 
@@ -336,7 +358,13 @@ mod tests {
         let now = day_start_unix(1_764_000_000) + 3600;
         let p = plan_at(
             now,
-            &[Intent::Charge, Intent::Charge, Intent::Idle, Intent::SelfUse, Intent::Discharge],
+            &[
+                Intent::Charge,
+                Intent::Charge,
+                Intent::Idle,
+                Intent::SelfUse,
+                Intent::Discharge,
+            ],
             &[3000.0, 3000.0, 0.0, 1200.0, -3000.0],
         );
         let t = slots_from_plan(&p, now, 50.0, 15000.0, 20.0, None);
@@ -354,13 +382,20 @@ mod tests {
     #[test]
     fn discharge_never_breaks_the_reserve() {
         let now = day_start_unix(1_764_000_000) + 3600;
-        let p = plan_at(now, &[Intent::Discharge, Intent::Discharge], &[-9000.0, -9000.0]);
+        let p = plan_at(
+            now,
+            &[Intent::Discharge, Intent::Discharge],
+            &[-9000.0, -9000.0],
+        );
         // 9 kW for 15 min on 15 kWh = 15 points per slot: 50 -> 35 -> 20 -> would
         // be 5, clamped to the 20 % reserve.
         let t = slots_from_plan(&p, now, 50.0, 15000.0, 20.0, None);
         assert_eq!(t[0], (256u16 - 35) as u8);
         assert_eq!(t[1], (256u16 - 20) as u8);
-        assert_ne!(t[1], NO_OVERRIDE, "0xDC must not alias the no-override marker");
+        assert_ne!(
+            t[1], NO_OVERRIDE,
+            "0xDC must not alias the no-override marker"
+        );
     }
 
     #[test]
@@ -420,7 +455,11 @@ mod tests {
             &[3000.0, -3000.0],
         );
         let t = slots_from_plan(&p, now, 50.0, 15000.0, 20.0, None);
-        assert_eq!(markers(&t, None), (55, 50), "charge to 55 %, discharge back to 50 %");
+        assert_eq!(
+            markers(&t, None),
+            (55, 50),
+            "charge to 55 %, discharge back to 50 %"
+        );
         // Markers already in the module's table survive an all-idle plan.
         let idle = vec![IDLE; SLOTS_PER_DAY];
         assert_eq!(markers(&idle, Some((80, 30))), (80, 30));

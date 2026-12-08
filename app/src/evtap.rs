@@ -22,7 +22,10 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("usage: lce evtap <device-path> [logfile]");
         return 2;
     };
-    let log_path = args.get(1).cloned().unwrap_or_else(|| "/tmp/evtap.out".into());
+    let log_path = args
+        .get(1)
+        .cloned()
+        .unwrap_or_else(|| "/tmp/evtap.out".into());
     let reply = std::env::var("EVTAP_REPLY").ok().and_then(|h| hex(&h));
     let mut log = match OpenOptions::new().create(true).append(true).open(&log_path) {
         Ok(f) => f,
@@ -56,7 +59,10 @@ pub fn run(args: &[String]) -> i32 {
         stamp(),
         link,
         slave_path,
-        reply.as_ref().map(|r| to_hex(r)).unwrap_or_else(|| "-".into())
+        reply
+            .as_ref()
+            .map(|r| to_hex(r))
+            .unwrap_or_else(|| "-".into())
     );
     let mut buf = [0u8; 4096];
     loop {
@@ -97,7 +103,9 @@ fn hex(s: &str) -> Option<Vec<u8>> {
     if !s.len().is_multiple_of(2) || !s.is_ascii() {
         return None;
     }
-    (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()).collect()
+    (0..s.len() / 2)
+        .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok())
+        .collect()
 }
 
 /// Create a pty pair with raw line discipline; returns (master fd, slave path).
@@ -109,7 +117,9 @@ fn open_pty() -> std::io::Result<(i32, String)> {
         if n != 0 {
             return Err(std::io::Error::from_raw_os_error(n));
         }
-        let slave = std::ffi::CStr::from_ptr(name.as_ptr() as *const std::os::raw::c_char).to_string_lossy().into_owned();
+        let slave = std::ffi::CStr::from_ptr(name.as_ptr() as *const std::os::raw::c_char)
+            .to_string_lossy()
+            .into_owned();
         raw(m);
         Ok((m, slave))
     }
@@ -162,7 +172,8 @@ fn raw(fd: i32) {
             return;
         }
         // cfmakeraw: no echo, no line editing, no CR/LF translation.
-        let iflag = 0o0000004 | 0o0000010 | 0o0000020 | 0o0000040 | 0o0000200 | 0o0000100 | 0o0010000;
+        let iflag =
+            0o0000004 | 0o0000010 | 0o0000020 | 0o0000040 | 0o0000200 | 0o0000100 | 0o0010000;
         let oflag = 0o0000001;
         let lflag = 0o0000010 | 0o0000040 | 0o0000100 | 0o100000 | 0o0020000 | 0o40000 | 0o0000002;
         t.c_iflag &= !iflag;

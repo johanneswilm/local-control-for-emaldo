@@ -106,7 +106,11 @@ pub fn plan(inp: &Inputs) -> Option<Plan> {
     let floor =
         crate::optimizer::planner_floor_percent(inp.reserve_percent, inp.reserve_margin_percent);
     let cap = inp.max_soc_percent.clamp(floor, 100.0);
-    let cap_wh = if inp.capacity_wh > 0.0 { inp.capacity_wh } else { return None };
+    let cap_wh = if inp.capacity_wh > 0.0 {
+        inp.capacity_wh
+    } else {
+        return None;
+    };
     let slot_h = inp.slot_secs as f64 / 3600.0;
     if slot_h <= 0.0 {
         return None;
@@ -127,8 +131,14 @@ pub fn plan(inp: &Inputs) -> Option<Plan> {
     let starts: Vec<i64> = future.iter().map(|(s, _, _)| *s).collect();
     let import: Vec<f64> = future.iter().map(|(_, i, _)| *i).collect();
     let export: Vec<f64> = future.iter().map(|(_, _, e)| *e).collect();
-    let pv: Vec<f64> = starts.iter().map(|&t| nearest(inp.pv, t, 0.0).max(0.0)).collect();
-    let load: Vec<f64> = starts.iter().map(|&t| nearest(inp.load, t, inp.load_w).max(0.0)).collect();
+    let pv: Vec<f64> = starts
+        .iter()
+        .map(|&t| nearest(inp.pv, t, 0.0).max(0.0))
+        .collect();
+    let load: Vec<f64> = starts
+        .iter()
+        .map(|&t| nearest(inp.load, t, inp.load_w).max(0.0))
+        .collect();
     let forced: Vec<bool> = starts.iter().map(|s| inp.forced_idle.contains(s)).collect();
     let ev: Vec<bool> = starts.iter().map(|s| inp.ev_slots.contains(s)).collect();
 
@@ -199,7 +209,11 @@ pub fn plan(inp: &Inputs) -> Option<Plan> {
                 // Battery-side grid energy (Wh): buys to charge, gives up to
                 // discharge, after round-trip losses.
                 let delta = energy_of(target_j) - e_base;
-                let grid_e = if delta >= 0.0 { delta / eta } else { delta * eta };
+                let grid_e = if delta >= 0.0 {
+                    delta / eta
+                } else {
+                    delta * eta
+                };
                 // Split the discharge: first offset house import (save the
                 // import price), then — only when selling is enabled — export
                 // the remainder at the export price.
@@ -214,8 +228,7 @@ pub fn plan(inp: &Inputs) -> Option<Plan> {
                 }
                 let in_wh = grid_e.max(0.0);
                 let from_pv_wh = in_wh.min(surplus_w * slot_h);
-                let cost = from_pv_wh / 1000.0 * exp
-                    + (in_wh - from_pv_wh) / 1000.0 * imp
+                let cost = from_pv_wh / 1000.0 * exp + (in_wh - from_pv_wh) / 1000.0 * imp
                     - to_house_wh / 1000.0 * imp
                     - to_grid_wh / 1000.0 * exp;
                 let throughput = grid_e.abs() / 1000.0;
@@ -229,7 +242,10 @@ pub fn plan(inp: &Inputs) -> Option<Plan> {
             // Charge at full power (capped by room and the power limit).
             let room_in = (cap_wh_full - e_base).max(0.0) / eta;
             let step_in = (inp.charge_limit_w * slot_h).min(room_in + band);
-            consider(index_of((e_base + step_in * eta).min(cap_wh_full)), step_in / slot_h);
+            consider(
+                index_of((e_base + step_in * eta).min(cap_wh_full)),
+                step_in / slot_h,
+            );
             // Store only the PV surplus (self-use), with no grid import. The
             // target state is rounded down so the plan never counts on more
             // than the surplus delivers.
@@ -351,8 +367,16 @@ pub fn plan(inp: &Inputs) -> Option<Plan> {
         Some(s) => (s.power_w as i32, s.intent),
         None => (0, Intent::Idle),
     };
-    let charged: f64 = slots.iter().filter(|s| s.power_w > 0.0).map(|s| s.power_w * slot_h).sum();
-    let discharged: f64 = slots.iter().filter(|s| s.power_w < 0.0).map(|s| -s.power_w * slot_h).sum();
+    let charged: f64 = slots
+        .iter()
+        .filter(|s| s.power_w > 0.0)
+        .map(|s| s.power_w * slot_h)
+        .sum();
+    let discharged: f64 = slots
+        .iter()
+        .filter(|s| s.power_w < 0.0)
+        .map(|s| -s.power_w * slot_h)
+        .sum();
     let reason = format!(
         "dp: soc={:.0}% floor={:.0}% cap={:.0}%, {} slots, charge {:.2} kWh, discharge {:.2} kWh, cost {:.3} EUR",
         inp.soc,
@@ -379,7 +403,13 @@ mod tests {
     fn base(now: i64) -> Vec<(i64, f64, f64)> {
         (0..96)
             .map(|i| {
-                let p = if i < 32 { 0.10 } else if i < 64 { 0.40 } else { 0.15 };
+                let p = if i < 32 {
+                    0.10
+                } else if i < 64 {
+                    0.40
+                } else {
+                    0.15
+                };
                 (now + i * 900, p, p)
             })
             .collect()
@@ -430,11 +460,32 @@ mod tests {
         let mut i = inp(now, &prices, &[]);
         i.sell_from_battery = true; // arbitrage discharges beyond house load
         let p = plan(&i).expect("plan");
-        assert!(p.slots.iter().any(|s| s.intent == Intent::Charge), "{}", p.reason);
-        assert!(p.slots.iter().any(|s| s.intent == Intent::Discharge), "{}", p.reason);
-        let max_charge = p.slots.iter().filter(|s| s.intent == Intent::Charge).map(|s| s.price).fold(0.0, f64::max);
-        let min_disch = p.slots.iter().filter(|s| s.intent == Intent::Discharge).map(|s| s.price).fold(f64::MAX, f64::min);
-        assert!(max_charge < min_disch, "charge {max_charge} disc {min_disch}");
+        assert!(
+            p.slots.iter().any(|s| s.intent == Intent::Charge),
+            "{}",
+            p.reason
+        );
+        assert!(
+            p.slots.iter().any(|s| s.intent == Intent::Discharge),
+            "{}",
+            p.reason
+        );
+        let max_charge = p
+            .slots
+            .iter()
+            .filter(|s| s.intent == Intent::Charge)
+            .map(|s| s.price)
+            .fold(0.0, f64::max);
+        let min_disch = p
+            .slots
+            .iter()
+            .filter(|s| s.intent == Intent::Discharge)
+            .map(|s| s.price)
+            .fold(f64::MAX, f64::min);
+        assert!(
+            max_charge < min_disch,
+            "charge {max_charge} disc {min_disch}"
+        );
     }
 
     #[test]
@@ -447,7 +498,13 @@ mod tests {
         let now = 1_000_000;
         let prices: Vec<(i64, f64, f64)> = (0..96)
             .map(|i| {
-                let (imp, exp) = if i < 4 { (0.30, 0.20) } else if i < 24 { (0.40, 0.10) } else { (0.10, 0.05) };
+                let (imp, exp) = if i < 4 {
+                    (0.30, 0.20)
+                } else if i < 24 {
+                    (0.40, 0.10)
+                } else {
+                    (0.10, 0.05)
+                };
                 (now + i * 900, imp, exp)
             })
             .collect();
@@ -457,8 +514,16 @@ mod tests {
         i.load_w = 2500.0;
         i.discharge_limit_w = 10000.0;
         let p = plan(&i).expect("plan");
-        let dis: Vec<f64> = p.slots.iter().filter(|s| s.power_w < -1.0).map(|s| -s.power_w).collect();
-        assert!(dis.iter().all(|&w| w <= 2501.0), "a discharge exports: {dis:?}");
+        let dis: Vec<f64> = p
+            .slots
+            .iter()
+            .filter(|s| s.power_w < -1.0)
+            .map(|s| -s.power_w)
+            .collect();
+        assert!(
+            dis.iter().all(|&w| w <= 2501.0),
+            "a discharge exports: {dis:?}"
+        );
         assert!(dis.len() >= 15, "the evening is not covered: {dis:?}");
     }
 
@@ -475,7 +540,11 @@ mod tests {
         i.self_consumption_w = 170.0;
         let p = plan(&i).expect("plan");
         assert!(p.slots.iter().all(|s| s.power_w == 0.0), "{}", p.reason);
-        assert!(!p.slots.iter().any(|s| s.intent == Intent::Discharge), "{}", p.reason);
+        assert!(
+            !p.slots.iter().any(|s| s.intent == Intent::Discharge),
+            "{}",
+            p.reason
+        );
         // PV surplus all day, pack full: resting (exporting the PV) is valid.
         let pv: Vec<(i64, f64)> = (0..96).map(|k| (now + k * 900, 2000.0)).collect();
         let mut i = inp(now, &prices, &pv);
@@ -537,9 +606,18 @@ mod tests {
         i.round_trip_eff = 0.70;
         i.sell_from_battery = true;
         let p = plan(&i).expect("plan");
-        let discharged: Vec<f64> = p.slots.iter().filter(|s| s.intent == Intent::Discharge).map(|s| s.price).collect();
+        let discharged: Vec<f64> = p
+            .slots
+            .iter()
+            .filter(|s| s.intent == Intent::Discharge)
+            .map(|s| s.price)
+            .collect();
         assert!(!discharged.is_empty(), "no discharge: {}", p.reason);
-        assert!(discharged.iter().all(|&pr| pr >= 0.75), "budget leaked: {discharged:?} ({})", p.reason);
+        assert!(
+            discharged.iter().all(|&pr| pr >= 0.75),
+            "budget leaked: {discharged:?} ({})",
+            p.reason
+        );
     }
 
     #[test]
@@ -553,22 +631,34 @@ mod tests {
         // Flat, low house load and no PV: the optimal plan simply rests, so a
         // long idle run must be labelled Sleep once sleep is enabled.
         let now = 1_000_000;
-        let prices: Vec<(i64, f64, f64)> = (0..96).map(|i| (now + i as i64 * 900, 0.20, 0.20)).collect();
+        let prices: Vec<(i64, f64, f64)> = (0..96)
+            .map(|i| (now + i as i64 * 900, 0.20, 0.20))
+            .collect();
         let mut i = inp(now, &prices, &[]);
         i.soc = 50.0;
         i.load_w = 100.0; // small, flat load; nothing to arbitrage
         i.sleep_min_slots = 4;
         let p = plan(&i).expect("plan");
         let sleeps = p.slots.iter().filter(|s| s.intent == Intent::Sleep).count();
-        assert!(sleeps >= 32, "expected sleep runs, got {sleeps} ({})", p.reason);
+        assert!(
+            sleeps >= 32,
+            "expected sleep runs, got {sleeps} ({})",
+            p.reason
+        );
         // Sleep slots carry no power.
-        assert!(p.slots.iter().filter(|s| s.intent == Intent::Sleep).all(|s| s.power_w == 0.0));
+        assert!(p
+            .slots
+            .iter()
+            .filter(|s| s.intent == Intent::Sleep)
+            .all(|s| s.power_w == 0.0));
     }
 
     #[test]
     fn dpp_no_sleep_when_disabled() {
         let now = 1_000_000;
-        let prices: Vec<(i64, f64, f64)> = (0..96).map(|i| (now + i as i64 * 900, 0.20, 0.20)).collect();
+        let prices: Vec<(i64, f64, f64)> = (0..96)
+            .map(|i| (now + i as i64 * 900, 0.20, 0.20))
+            .collect();
         let mut i = inp(now, &prices, &[]);
         i.soc = 50.0;
         i.load_w = 100.0;
@@ -593,13 +683,29 @@ mod tests {
         // No wear: the DP still cycles for the thin spread.
         i.wear_eur_per_kwh = 0.0;
         let p0 = plan(&i).expect("plan");
-        let cycles0 = p0.slots.iter().filter(|s| s.intent == Intent::Discharge).count();
+        let cycles0 = p0
+            .slots
+            .iter()
+            .filter(|s| s.intent == Intent::Discharge)
+            .count();
         // Heavy wear: the same spread no longer pays, so no cycling.
         i.wear_eur_per_kwh = 0.50;
         let p1 = plan(&i).expect("plan");
-        let cycles1 = p1.slots.iter().filter(|s| s.intent == Intent::Discharge).count();
-        assert!(cycles0 > 0, "expected arbitrage without wear: {}", p0.reason);
-        assert_eq!(cycles1, 0, "wear did not suppress thin arbitrage: {}", p1.reason);
+        let cycles1 = p1
+            .slots
+            .iter()
+            .filter(|s| s.intent == Intent::Discharge)
+            .count();
+        assert!(
+            cycles0 > 0,
+            "expected arbitrage without wear: {}",
+            p0.reason
+        );
+        assert_eq!(
+            cycles1, 0,
+            "wear did not suppress thin arbitrage: {}",
+            p1.reason
+        );
     }
 
     #[test]
@@ -625,11 +731,20 @@ mod tests {
         // Selling off: total discharge energy ≤ house need in the expensive block.
         i.sell_from_battery = false;
         let p = plan(&i).expect("plan");
-        let dis_wh: f64 = p.slots.iter().filter(|s| s.power_w < 0.0).map(|s| -s.power_w * 0.25).sum();
+        let dis_wh: f64 = p
+            .slots
+            .iter()
+            .filter(|s| s.power_w < 0.0)
+            .map(|s| -s.power_w * 0.25)
+            .sum();
         // House need over the expensive half (64 slots x 400 W x 0.25 h) plus
         // the tail; the pack must not export meaningfully beyond ~house use.
         let house_wh = 400.0 * 0.25 * 96.0;
-        assert!(dis_wh <= house_wh + 200.0, "exported with selling off: {dis_wh} Wh ({})", p.reason);
+        assert!(
+            dis_wh <= house_wh + 200.0,
+            "exported with selling off: {dis_wh} Wh ({})",
+            p.reason
+        );
 
         // Selling on, with an export price worth selling at (above what the
         // energy is worth kept for after the horizon): the plan may now
@@ -638,8 +753,17 @@ mod tests {
         i.prices = &prices2;
         i.sell_from_battery = true;
         let p2 = plan(&i).expect("plan");
-        let dis_wh2: f64 = p2.slots.iter().filter(|s| s.power_w < 0.0).map(|s| -s.power_w * 0.25).sum();
-        assert!(dis_wh2 > house_wh + 500.0, "selling on did not export: {dis_wh2} Wh ({})", p2.reason);
+        let dis_wh2: f64 = p2
+            .slots
+            .iter()
+            .filter(|s| s.power_w < 0.0)
+            .map(|s| -s.power_w * 0.25)
+            .sum();
+        assert!(
+            dis_wh2 > house_wh + 500.0,
+            "selling on did not export: {dis_wh2} Wh ({})",
+            p2.reason
+        );
     }
 
     #[test]
@@ -659,9 +783,21 @@ mod tests {
         i.load = &load;
         i.soc = 80.0;
         let p = plan(&i).expect("plan");
-        let dis: Vec<f64> = p.slots.iter().filter(|s| s.power_w < 0.0).map(|s| -s.power_w).collect();
-        assert!(!dis.is_empty(), "no discharge with selling off: {}", p.reason);
-        assert!(dis.iter().all(|&w| w <= 1000.0 + 1.0), "discharge above house load: {dis:?}");
+        let dis: Vec<f64> = p
+            .slots
+            .iter()
+            .filter(|s| s.power_w < 0.0)
+            .map(|s| -s.power_w)
+            .collect();
+        assert!(
+            !dis.is_empty(),
+            "no discharge with selling off: {}",
+            p.reason
+        );
+        assert!(
+            dis.iter().all(|&w| w <= 1000.0 + 1.0),
+            "discharge above house load: {dis:?}"
+        );
     }
 
     #[test]
@@ -679,8 +815,16 @@ mod tests {
         i.sell_from_battery = true;
         i.soc = 12.0;
         let p = plan(&i).expect("plan");
-        assert!(p.slots.iter().any(|s| s.intent == Intent::Charge), "{}", p.reason);
-        assert!(p.slots.iter().any(|s| s.intent == Intent::Discharge), "{}", p.reason);
+        assert!(
+            p.slots.iter().any(|s| s.intent == Intent::Charge),
+            "{}",
+            p.reason
+        );
+        assert!(
+            p.slots.iter().any(|s| s.intent == Intent::Discharge),
+            "{}",
+            p.reason
+        );
     }
 
     #[test]
@@ -688,13 +832,19 @@ mod tests {
         // Flat import 0.30, export 0.25, selling on. Selling the pack at 0.25
         // only looks profitable if the energy left at the end is worth zero.
         let now = 1_000_000;
-        let prices: Vec<(i64, f64, f64)> = (0..96).map(|i| (now + i as i64 * 900, 0.30, 0.25)).collect();
+        let prices: Vec<(i64, f64, f64)> = (0..96)
+            .map(|i| (now + i as i64 * 900, 0.30, 0.25))
+            .collect();
         let mut i = inp(now, &prices, &[]);
         i.load_w = 0.0;
         i.sell_from_battery = true;
         i.soc = 80.0;
         let p = plan(&i).expect("plan");
-        assert!(p.slots.iter().all(|s| s.power_w >= -1.0), "dumped the pack: {}", p.reason);
+        assert!(
+            p.slots.iter().all(|s| s.power_w >= -1.0),
+            "dumped the pack: {}",
+            p.reason
+        );
     }
 
     #[test]
@@ -704,20 +854,46 @@ mod tests {
         // here, but storing the surplus (worth 0.05) to cover the evening
         // (worth 0.30) does.
         let now = 1_000_000;
-        let prices: Vec<(i64, f64, f64)> = (0..96).map(|i| (now + i as i64 * 900, 0.30, 0.05)).collect();
-        let pv: Vec<(i64, f64)> = (0..96)
-            .map(|i| (now + i as i64 * 900, if (40..56).contains(&i) { 3500.0 } else { 0.0 }))
+        let prices: Vec<(i64, f64, f64)> = (0..96)
+            .map(|i| (now + i as i64 * 900, 0.30, 0.05))
             .collect();
-        let load: Vec<(i64, f64)> = (0..96).map(|i| (now + i as i64 * 900, if i >= 64 { 1000.0 } else { 500.0 })).collect();
+        let pv: Vec<(i64, f64)> = (0..96)
+            .map(|i| {
+                (
+                    now + i as i64 * 900,
+                    if (40..56).contains(&i) { 3500.0 } else { 0.0 },
+                )
+            })
+            .collect();
+        let load: Vec<(i64, f64)> = (0..96)
+            .map(|i| (now + i as i64 * 900, if i >= 64 { 1000.0 } else { 500.0 }))
+            .collect();
         let mut i = inp(now, &prices, &pv);
         i.load = &load;
         i.soc = 20.0;
         let p = plan(&i).expect("plan");
-        let stored: f64 = p.slots.iter().filter(|s| s.intent == Intent::SelfUse).map(|s| s.power_w.max(0.0) * 0.25).sum();
-        assert!(stored > 5000.0, "surplus not stored ({stored} Wh): {}", p.reason);
+        let stored: f64 = p
+            .slots
+            .iter()
+            .filter(|s| s.intent == Intent::SelfUse)
+            .map(|s| s.power_w.max(0.0) * 0.25)
+            .sum();
+        assert!(
+            stored > 5000.0,
+            "surplus not stored ({stored} Wh): {}",
+            p.reason
+        );
         // Never more than the surplus, and no grid charging anywhere.
-        assert!(p.slots.iter().all(|s| s.power_w <= 3000.0 + 1.0), "{}", p.reason);
-        assert!(p.slots.iter().all(|s| s.intent != Intent::Charge), "grid charge: {}", p.reason);
+        assert!(
+            p.slots.iter().all(|s| s.power_w <= 3000.0 + 1.0),
+            "{}",
+            p.reason
+        );
+        assert!(
+            p.slots.iter().all(|s| s.intent != Intent::Charge),
+            "grid charge: {}",
+            p.reason
+        );
     }
 
     #[test]
@@ -727,10 +903,21 @@ mod tests {
         // Charge, not SelfUse.
         let now = 1_000_000;
         let prices: Vec<(i64, f64, f64)> = (0..96)
-            .map(|i| (now + i as i64 * 900, if (40..48).contains(&i) { 0.05 } else { 0.60 }, 0.01))
+            .map(|i| {
+                (
+                    now + i as i64 * 900,
+                    if (40..48).contains(&i) { 0.05 } else { 0.60 },
+                    0.01,
+                )
+            })
             .collect();
         let pv: Vec<(i64, f64)> = (0..96)
-            .map(|i| (now + i as i64 * 900, if (40..48).contains(&i) { 1000.0 } else { 0.0 }))
+            .map(|i| {
+                (
+                    now + i as i64 * 900,
+                    if (40..48).contains(&i) { 1000.0 } else { 0.0 },
+                )
+            })
             .collect();
         let mut i = inp(now, &prices, &pv);
         i.soc = 12.0;
@@ -780,7 +967,12 @@ mod tests {
         let p = plan(&i).expect("plan");
         for s in &p.slots {
             if ev.contains(&s.start) {
-                assert!(s.power_w >= -1.0, "discharged in EV slot at {:.3}: {}", s.price, p.reason);
+                assert!(
+                    s.power_w >= -1.0,
+                    "discharged in EV slot at {:.3}: {}",
+                    s.price,
+                    p.reason
+                );
             }
         }
     }

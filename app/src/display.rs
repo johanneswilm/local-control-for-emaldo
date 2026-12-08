@@ -233,7 +233,11 @@ impl Renderer {
             );
         }
         let path = cfg.hardware.framebuffer.clone();
-        let file = match std::fs::OpenOptions::new().read(true).write(true).open(&path) {
+        let file = match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+        {
             Ok(f) => f,
             Err(e) => {
                 self.telem
@@ -249,26 +253,27 @@ impl Renderer {
             libc::ioctl(fd, FBIOGET_VSCREENINFO, &mut vi) == 0
                 && libc::ioctl(fd, FBIOGET_FSCREENINFO, &mut fi) == 0
         };
-        let (xres, yres, bpp, line_len, size, mode) = if have_ioctl && fi.smem_len > 0 && fi.smem_len < (64 << 20) {
-            (
-                vi.xres as usize,
-                vi.yres as usize,
-                vi.bits_per_pixel as usize,
-                fi.line_length as usize,
-                fi.smem_len as usize,
-                FlushMode::Msync,
-            )
-        } else {
-            // Emulator fallback: regular file, 400x300 @ 1bpp, stride 50.
-            let size = file.metadata().map(|m| m.len() as usize).unwrap_or(15001);
-            let size = if size >= 15001 { 15001 } else { size };
-            self.telem.add_event(
-                "info",
-                "display",
-                "fb ioctls unavailable; assuming 400x300 1bpp (emulator file backend)",
-            );
-            (400, 300, 1, 50, size, FlushMode::File)
-        };
+        let (xres, yres, bpp, line_len, size, mode) =
+            if have_ioctl && fi.smem_len > 0 && fi.smem_len < (64 << 20) {
+                (
+                    vi.xres as usize,
+                    vi.yres as usize,
+                    vi.bits_per_pixel as usize,
+                    fi.line_length as usize,
+                    fi.smem_len as usize,
+                    FlushMode::Msync,
+                )
+            } else {
+                // Emulator fallback: regular file, 400x300 @ 1bpp, stride 50.
+                let size = file.metadata().map(|m| m.len() as usize).unwrap_or(15001);
+                let size = if size >= 15001 { 15001 } else { size };
+                self.telem.add_event(
+                    "info",
+                    "display",
+                    "fb ioctls unavailable; assuming 400x300 1bpp (emulator file backend)",
+                );
+                (400, 300, 1, 50, size, FlushMode::File)
+            };
         if size == 0 || xres == 0 || yres == 0 {
             self.telem.add_event("warn", "display", "bad fb geometry");
             return;
@@ -357,7 +362,10 @@ impl Renderer {
         }
 
         let mut last_fp = String::new();
-        let mut bl = BacklightTimer::new(cfg.hardware.display_brightness, cfg.hardware.display_backlight_timeout_secs);
+        let mut bl = BacklightTimer::new(
+            cfg.hardware.display_brightness,
+            cfg.hardware.display_backlight_timeout_secs,
+        );
         if !bl.present() {
             self.telem.add_event(
                 "info",
@@ -421,11 +429,14 @@ impl Renderer {
         // panel simply becomes what we draw.
         if cfg.hardware.display_clear_on_start {
             match panel.update(&frame, true) {
-                Ok(true) => self.telem.add_event("info", "display", "boot paper clear done"),
-                Ok(false) => {
-                    self.telem
-                        .add_event("warn", "display", "boot paper clear: waveform did not complete")
-                }
+                Ok(true) => self
+                    .telem
+                    .add_event("info", "display", "boot paper clear done"),
+                Ok(false) => self.telem.add_event(
+                    "warn",
+                    "display",
+                    "boot paper clear: waveform did not complete",
+                ),
                 Err(e) => {
                     self.telem
                         .add_event("warn", "display", format!("boot paper clear failed: {e}"))
@@ -434,7 +445,10 @@ impl Renderer {
         }
         let mut last_fp = String::new();
         let mut last_full = Instant::now();
-        let mut bl = BacklightTimer::new(cfg.hardware.display_brightness, cfg.hardware.display_backlight_timeout_secs);
+        let mut bl = BacklightTimer::new(
+            cfg.hardware.display_brightness,
+            cfg.hardware.display_backlight_timeout_secs,
+        );
         if !bl.present() {
             self.telem.add_event(
                 "info",
@@ -474,13 +488,19 @@ impl Renderer {
                     Ok(false) => {
                         // Waveform did not complete: panel state is uncertain.
                         // Force a resubmit of the same frame next cycle.
-                        self.telem
-                            .add_event("warn", "display", "panel waveform did not complete (busy)");
+                        self.telem.add_event(
+                            "warn",
+                            "display",
+                            "panel waveform did not complete (busy)",
+                        );
                         last_fp.clear();
                     }
                     Err(e) => {
-                        self.telem
-                            .add_event("warn", "display", format!("panel update failed: {e}"));
+                        self.telem.add_event(
+                            "warn",
+                            "display",
+                            format!("panel update failed: {e}"),
+                        );
                         last_fp.clear();
                     }
                 }
@@ -490,23 +510,23 @@ impl Renderer {
         }
     }
 
-/// Redraw trigger. KeepOn is excluded when no backup circuits are
-/// installed (its raw register carries ~1 W standby noise that would
-/// otherwise refresh the panel constantly).
+    /// Redraw trigger. KeepOn is excluded when no backup circuits are
+    /// installed (its raw register carries ~1 W standby noise that would
+    /// otherwise refresh the panel constantly).
     fn state_fingerprint(st: &crate::telemetry::State, ups: bool) -> String {
-    format!(
-        "{:.0}|{:.0}|{:.0}|{:.0}|{:.0}|{:.0}|{}|{}|{}",
-        st.battery.soc_percent,
-        st.battery.power_w,
-        st.grid.net_w,
-        st.pv.power_w,
-        if ups { st.keepon_w } else { 0.0 },
-        st.vehicle_w,
-        !st.faults.is_empty(),
-        st.inverters.len(),
-        st.updated_at / 60 // minute granularity for the clock
-    )
-}
+        format!(
+            "{:.0}|{:.0}|{:.0}|{:.0}|{:.0}|{:.0}|{}|{}|{}",
+            st.battery.soc_percent,
+            st.battery.power_w,
+            st.grid.net_w,
+            st.pv.power_w,
+            if ups { st.keepon_w } else { 0.0 },
+            st.vehicle_w,
+            !st.faults.is_empty(),
+            st.inverters.len(),
+            st.updated_at / 60 // minute granularity for the clock
+        )
+    }
 
     fn render(&self, cv: &mut Canvas, st: &crate::telemetry::State, ups: bool) {
         // Full-frame repaint: e-ink keeps whatever is not rewritten, so every
@@ -595,7 +615,11 @@ impl Renderer {
 
         // Top: connectivity / fault strip, and the clock bottom-left, as on
         // the vendor panel where the status row sits above the centre block.
-        let status = if st.faults.is_empty() { "OK" } else { st.faults[0].as_str() };
+        let status = if st.faults.is_empty() {
+            "OK"
+        } else {
+            st.faults[0].as_str()
+        };
         let sw = status.len() as i32 * 8;
         cv.text((w - sw) / 2, 6, status, true, false);
 
@@ -779,11 +803,7 @@ impl<'a> Canvas<'a> {
                             // a scaled glyph must clear its own background,
                             // otherwise the gaps between strokes keep whatever
                             // was underneath and the character reads as a blob.
-                            self.set_ink(
-                                cx + col * scale + sx,
-                                cy + row as i32 * scale + sy,
-                                on,
-                            );
+                            self.set_ink(cx + col * scale + sx, cy + row as i32 * scale + sy, on);
                         }
                     }
                 }
@@ -801,11 +821,7 @@ impl<'a> Canvas<'a> {
     /// row order; the canvas is cleared per frame, so the arrow only inks.
     fn arrow(&mut self, x: i32, y: i32, up: bool) {
         for row in 0..16i32 {
-            let (lo, hi) = if row < 6 {
-                (7 - row, 8 + row)
-            } else {
-                (7, 10)
-            };
+            let (lo, hi) = if row < 6 { (7 - row, 8 + row) } else { (7, 10) };
             let r = if up { row } else { 15 - row };
             for c in lo..=hi {
                 self.set_ink(x + c, y + r, true);
@@ -860,7 +876,11 @@ mod tests {
         cv.set_ink(0, 0, true); // ink
         assert_ne!(cv.shadow[0] & 0x80, 0, "ink must set the bit on this panel");
         cv.set_ink(1, 0, false); // paper
-        assert_eq!(cv.shadow[0] & 0x40, 0, "paper must clear the bit on this panel");
+        assert_eq!(
+            cv.shadow[0] & 0x40,
+            0,
+            "paper must clear the bit on this panel"
+        );
     }
 
     #[test]
@@ -896,7 +916,10 @@ mod tests {
         let white = 0u8;
         let shadow = vec![white; 15001];
         assert!(flush_diff(&mut fb, &shadow, None, FlushMode::File));
-        assert!(fb.iter().all(|b| *b == white), "stale bytes survived the clear");
+        assert!(
+            fb.iter().all(|b| *b == white),
+            "stale bytes survived the clear"
+        );
     }
 
     #[test]
@@ -947,8 +970,16 @@ mod tests {
             black: 0xFF,
         };
         cv.arrow(0, 0, true);
-        assert_ne!(cv.shadow[5 * 2] & 0x20, 0, "up arrow head must reach col 2 at row 5");
-        assert_eq!(cv.shadow[10 * 2] & 0x20, 0, "up arrow must not widen at row 10");
+        assert_ne!(
+            cv.shadow[5 * 2] & 0x20,
+            0,
+            "up arrow head must reach col 2 at row 5"
+        );
+        assert_eq!(
+            cv.shadow[10 * 2] & 0x20,
+            0,
+            "up arrow must not widen at row 10"
+        );
         let mut buf = vec![0u8; 32];
         let mut cv = Canvas {
             shadow: &mut buf,
@@ -960,7 +991,15 @@ mod tests {
             black: 0xFF,
         };
         cv.arrow(0, 0, false);
-        assert_eq!(cv.shadow[5 * 2] & 0x20, 0, "down arrow must not widen at row 5");
-        assert_ne!(cv.shadow[10 * 2] & 0x20, 0, "down arrow head must reach col 2 at row 10");
+        assert_eq!(
+            cv.shadow[5 * 2] & 0x20,
+            0,
+            "down arrow must not widen at row 5"
+        );
+        assert_ne!(
+            cv.shadow[10 * 2] & 0x20,
+            0,
+            "down arrow head must reach col 2 at row 10"
+        );
     }
 }

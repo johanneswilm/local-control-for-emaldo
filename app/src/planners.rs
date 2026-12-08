@@ -188,7 +188,9 @@ pub struct SidecarPlanner {
 
 impl SidecarPlanner {
     pub fn new(url: &str) -> Self {
-        SidecarPlanner { url: url.to_string() }
+        SidecarPlanner {
+            url: url.to_string(),
+        }
     }
 }
 
@@ -200,9 +202,11 @@ impl api::Planner for SidecarPlanner {
         "External (sidecar)"
     }
     fn plan(&self, input: &api::PlannerInput) -> Result<api::Plan, api::PlannerError> {
-        let body = serde_json::to_vec(input).map_err(|e| api::PlannerError(format!("encode: {e}")))?;
+        let body =
+            serde_json::to_vec(input).map_err(|e| api::PlannerError(format!("encode: {e}")))?;
         let text = http_post_json(&self.url, &body).map_err(api::PlannerError::from)?;
-        serde_json::from_str::<api::Plan>(&text).map_err(|e| api::PlannerError(format!("decode plan: {e}")))
+        serde_json::from_str::<api::Plan>(&text)
+            .map_err(|e| api::PlannerError(format!("decode plan: {e}")))
     }
 }
 
@@ -225,7 +229,10 @@ fn http_post_json(url: &str, body: &[u8]) -> Result<String, String> {
         None => (rest, "/plan".to_string()),
     };
     let (host, port) = match hostport.rsplit_once(':') {
-        Some((h, p)) => (h.to_string(), p.parse::<u16>().map_err(|_| "bad port".to_string())?),
+        Some((h, p)) => (
+            h.to_string(),
+            p.parse::<u16>().map_err(|_| "bad port".to_string())?,
+        ),
         None => (hostport.to_string(), 80),
     };
     let ip = crate::dns::resolve(&host).map_err(|e| format!("resolve {host}: {e}"))?;
@@ -237,12 +244,17 @@ fn http_post_json(url: &str, body: &[u8]) -> Result<String, String> {
         "POST {path} HTTP/1.1\r\nHost: {hostport}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
-    sock.write_all(head.as_bytes()).map_err(|e| format!("write head: {e}"))?;
-    sock.write_all(body).map_err(|e| format!("write body: {e}"))?;
+    sock.write_all(head.as_bytes())
+        .map_err(|e| format!("write head: {e}"))?;
+    sock.write_all(body)
+        .map_err(|e| format!("write body: {e}"))?;
     let mut resp = Vec::new();
-    sock.read_to_end(&mut resp).map_err(|e| format!("read: {e}"))?;
+    sock.read_to_end(&mut resp)
+        .map_err(|e| format!("read: {e}"))?;
     let text = String::from_utf8_lossy(&resp);
-    let (hdr, payload) = text.split_once("\r\n\r\n").ok_or_else(|| "malformed http response".to_string())?;
+    let (hdr, payload) = text
+        .split_once("\r\n\r\n")
+        .ok_or_else(|| "malformed http response".to_string())?;
     let status = hdr.lines().next().unwrap_or("");
     if !status.contains(" 200") {
         return Err(format!("sidecar http: {status}"));
@@ -329,7 +341,9 @@ pub fn run(planner_id: &str, input: &api::PlannerInput) -> (crate::optimizer::Pl
         Some(p) => match p.plan(input) {
             Ok(plan) => match api::validate(&plan, input) {
                 Ok(()) => return (from_api_plan(plan), p.id()),
-                Err(e) => eprintln!("planner {planner_id} returned an invalid plan ({e}); using greedy"),
+                Err(e) => {
+                    eprintln!("planner {planner_id} returned an invalid plan ({e}); using greedy")
+                }
             },
             Err(e) => eprintln!("planner {planner_id} failed ({e}); using greedy"),
         },
@@ -352,7 +366,13 @@ mod tests {
         api::PlannerInput {
             prices: (0..96)
                 .map(|i| {
-                    let p = if i < 32 { 0.10 } else if i < 64 { 0.40 } else { 0.15 };
+                    let p = if i < 32 {
+                        0.10
+                    } else if i < 64 {
+                        0.40
+                    } else {
+                        0.15
+                    };
                     (1_000_000 + i as i64 * 900, p, p)
                 })
                 .collect(),

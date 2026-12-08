@@ -95,8 +95,7 @@ impl Poller {
             }
             if !cfg.hardware.bus_enabled {
                 // Live-battery mode: the vendor app owns the UART.
-                match rx.recv_timeout(Duration::from_secs(cfg.hardware.poll_interval_secs.max(1)))
-                {
+                match rx.recv_timeout(Duration::from_secs(cfg.hardware.poll_interval_secs.max(1))) {
                     Ok(Cmd::WalkSlaves(_)) => {
                         me.telem.add_event(
                             "warn",
@@ -174,7 +173,8 @@ impl Poller {
                         }
                     }
                     Err(e) => {
-                        me.telem.add_event("warn", "hermes", format!("probe {path}: {e}"));
+                        me.telem
+                            .add_event("warn", "hermes", format!("probe {path}: {e}"));
                         dead.push(path.clone());
                         if opened.is_empty() {
                             me.telem.add_event(
@@ -232,7 +232,10 @@ impl Poller {
         let cfg = self.cfg.get();
         let mut guard = self.mcu.lock().unwrap();
         // Drop any client whose port/baud no longer matches the config.
-        if guard.as_ref().is_some_and(|c| c.path() != cfg.hardware.mcu_port || c.baud() != cfg.hardware.mcu_baud) {
+        if guard
+            .as_ref()
+            .is_some_and(|c| c.path() != cfg.hardware.mcu_port || c.baud() != cfg.hardware.mcu_baud)
+        {
             *guard = None;
         }
         if guard.is_none() {
@@ -254,7 +257,8 @@ impl Poller {
                         // the next tick, and shorten this tick so a dead
                         // MCU never stalls the bus for long.
                         *guard = None;
-                        self.telem.add_event("warn", "mcu", format!("poll: {e} (reopening)"));
+                        self.telem
+                            .add_event("warn", "mcu", format!("poll: {e} (reopening)"));
                         give_up = true;
                     }
                 }
@@ -281,7 +285,10 @@ impl Poller {
         if !this.cfg.get().hardware.mcu_protocol {
             return;
         }
-        if this.mcu_started.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        if this
+            .mcu_started
+            .swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
             return;
         }
         // The MCU loop ignores the command channel; hand it a dead receiver so
@@ -304,7 +311,8 @@ impl Poller {
     fn open_mcu(&self, guard: &mut std::sync::MutexGuard<'_, Option<crate::mcu_proto::Client>>) {
         let cfg = self.cfg.get();
         let timeout = Duration::from_millis(cfg.hardware.mcu_timeout_ms.max(100));
-        match crate::mcu_proto::Client::open(&cfg.hardware.mcu_port, cfg.hardware.mcu_baud, timeout) {
+        match crate::mcu_proto::Client::open(&cfg.hardware.mcu_port, cfg.hardware.mcu_baud, timeout)
+        {
             Ok(c) => {
                 self.telem.add_event(
                     "info",
@@ -356,12 +364,16 @@ impl Poller {
                 Ok(n) => {
                     m.extra.insert("inverter_switches_on".into(), n.to_string());
                     if n < 3 {
-                        self.telem.add_event("warn", "mcu", format!(
-                            "inverter switches: only {n}/3 on"));
+                        self.telem.add_event(
+                            "warn",
+                            "mcu",
+                            format!("inverter switches: only {n}/3 on"),
+                        );
                     }
                 }
                 Err(e) => {
-                    self.telem.add_event("warn", "mcu", format!("inverter switches: {e}"));
+                    self.telem
+                        .add_event("warn", "mcu", format!("inverter switches: {e}"));
                 }
             }
         }
@@ -398,9 +410,10 @@ impl Poller {
                                 "mcu",
                                 "sent sidecar control burst (0xFF11/0x0008/0x0006)",
                             ),
-                            Err(e) => self
-                                .telem
-                                .add_event("warn", "mcu", format!("control burst: {e}")),
+                            Err(e) => {
+                                self.telem
+                                    .add_event("warn", "mcu", format!("control burst: {e}"))
+                            }
                         }
                     }
                     loop {
@@ -482,9 +495,7 @@ impl Poller {
                 s.grid.updated_at = crate::telemetry::now_unix();
                 s.load.net_w = p.load_w as f64;
                 s.load.derived = false; // direct inverter reading
-                s.mcu
-                    .extra
-                    .insert("ev_power_w".into(), p.ev_w.to_string());
+                s.mcu.extra.insert("ev_power_w".into(), p.ev_w.to_string());
                 s.mcu.extra.insert(
                     "grid_ct_valid".into(),
                     if p.grid_valid { "1" } else { "0" }.into(),
@@ -510,12 +521,19 @@ impl Poller {
             if !snap.battery_info.is_empty() {
                 if snap.battery.is_none() {
                     let n = snap.battery_info.len() as f64;
-                    s.battery.soc_percent =
-                        snap.battery_info.iter().map(|b| b.soc_percent as f64).sum::<f64>() / n;
-                    s.battery.voltage_v =
-                        snap.battery_info.iter().map(|b| b.voltage_mv as f64).sum::<f64>()
-                            / n
-                            / 1000.0;
+                    s.battery.soc_percent = snap
+                        .battery_info
+                        .iter()
+                        .map(|b| b.soc_percent as f64)
+                        .sum::<f64>()
+                        / n;
+                    s.battery.voltage_v = snap
+                        .battery_info
+                        .iter()
+                        .map(|b| b.voltage_mv as f64)
+                        .sum::<f64>()
+                        / n
+                        / 1000.0;
                     s.battery.current_a = snap
                         .battery_info
                         .iter()
@@ -529,10 +547,9 @@ impl Poller {
                         format!("battery_{}_soc", b.index),
                         b.soc_percent.to_string(),
                     );
-                    s.mcu.extra.insert(
-                        format!("battery_{}_mv", b.index),
-                        b.voltage_mv.to_string(),
-                    );
+                    s.mcu
+                        .extra
+                        .insert(format!("battery_{}_mv", b.index), b.voltage_mv.to_string());
                     s.mcu.extra.insert(
                         format!("battery_{}_temp", b.index),
                         mcu_proto::TotalBattery::temp_c(b.cell_a_temp_raw)
@@ -573,10 +590,9 @@ impl Poller {
                     s.mcu
                         .extra
                         .insert(format!("inverter_{}_model", i.index), i.model.clone());
-                    s.mcu.extra.insert(
-                        format!("inverter_{}_version", i.index),
-                        i.version.clone(),
-                    );
+                    s.mcu
+                        .extra
+                        .insert(format!("inverter_{}_version", i.index), i.version.clone());
                     s.mcu.extra.insert(
                         format!("inverter_{}_fan", i.index),
                         i.fan_status.to_string(),
@@ -592,9 +608,7 @@ impl Poller {
                 s.inverters = list;
             }
             if let Some(m) = &snap.mcu_info {
-                s.mcu
-                    .extra
-                    .insert("protocol_model".into(), m.model.clone());
+                s.mcu.extra.insert("protocol_model".into(), m.model.clone());
                 s.mcu
                     .extra
                     .insert("protocol_version".into(), m.version.clone());
@@ -609,9 +623,7 @@ impl Poller {
                 s.mcu.extra.insert("global_load".into(), n.to_string());
             }
             if let Some(n) = snap.system_status {
-                s.mcu
-                    .extra
-                    .insert("system_status".into(), n.to_string());
+                s.mcu.extra.insert("system_status".into(), n.to_string());
             }
             if let Some(v) = &snap.hw_version {
                 s.mcu.extra.insert("hw_version".into(), v.clone());
@@ -656,7 +668,8 @@ impl Poller {
             // drop the controller's access for 30 s and stall writes). Log it
             // and keep the ports attached; retry next tick.
             if let Err(e) = self.read_once() {
-                self.telem.add_event("warn", "hermes", format!("read cycle: {e}"));
+                self.telem
+                    .add_event("warn", "hermes", format!("read cycle: {e}"));
             }
             std::thread::sleep(interval);
         }
@@ -686,7 +699,8 @@ impl Poller {
         }
         let map = cfg.hardware.map_unvalidated;
         self.telem.update(|s| {
-            s.raw.retain(|k, _| !k.starts_with("0x0fa0") && !k.starts_with("0x0faf"));
+            s.raw
+                .retain(|k, _| !k.starts_with("0x0fa0") && !k.starts_with("0x0faf"));
             // KeepOn = hermes RetrieveOutputToLine: u16 W at reg 0x0FBF of
             // the 0x0FA0 block (byte 0x3E), summed over all inverters.
             // Mapping recovered from the vendor binary's parsePowerFromCache
@@ -697,10 +711,20 @@ impl Poller {
                 .map(|(slow_hex, _)| line_out_w(&hex_to_bytes(slow_hex)))
                 .sum();
             for (i, (slow_hex, fast_hex)) in reads.iter().enumerate() {
-                let tag = if reads.len() > 1 { format!(":inv{i}") } else { String::new() };
-                s.raw.insert(format!("{:#06x}{tag}", regs::HS_BLOCK_ADDR), slow_hex.clone());
+                let tag = if reads.len() > 1 {
+                    format!(":inv{i}")
+                } else {
+                    String::new()
+                };
+                s.raw.insert(
+                    format!("{:#06x}{tag}", regs::HS_BLOCK_ADDR),
+                    slow_hex.clone(),
+                );
                 if !fast_hex.is_empty() {
-                    s.raw.insert(format!("{:#06x}{tag}", regs::HS_FAST_ADDR), fast_hex.clone());
+                    s.raw.insert(
+                        format!("{:#06x}{tag}", regs::HS_FAST_ADDR),
+                        fast_hex.clone(),
+                    );
                 }
                 if i == 0 {
                     // Primary drives the named telemetry fields.
@@ -753,7 +777,10 @@ impl Poller {
 
 #[allow(dead_code)]
 fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(" ")
+    b.iter()
+        .map(|x| format!("{x:02x}"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub(crate) struct ParsedBlock {

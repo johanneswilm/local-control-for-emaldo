@@ -141,7 +141,11 @@ pub struct Bridge {
 }
 
 impl Bridge {
-    pub fn new(cfg: Store<Config>, ident: Store<Identity>, state_dir: &Path) -> std::io::Result<Bridge> {
+    pub fn new(
+        cfg: Store<Config>,
+        ident: Store<Identity>,
+        state_dir: &Path,
+    ) -> std::io::Result<Bridge> {
         let c = cfg.get();
         let log = std::sync::Arc::new(Log::new(
             &c.log_dir,
@@ -150,7 +154,13 @@ impl Bridge {
             c.log_max_bytes,
             c.log_keep,
         ));
-        let access = std::sync::Arc::new(Log::new(&c.log_dir, "access", Level::Info, c.log_max_bytes, c.log_keep));
+        let access = std::sync::Arc::new(Log::new(
+            &c.log_dir,
+            "access",
+            Level::Info,
+            c.log_max_bytes,
+            c.log_keep,
+        ));
         Ok(Bridge {
             cfg,
             ident,
@@ -187,7 +197,10 @@ impl Bridge {
             .filter(|h| !h.is_empty())
             .or_else(|| crate::bridge::tls::primary_ip().map(|ip| ip.to_string()))
             .unwrap_or_else(|| c.api_bind.clone());
-        (format!("{host}:{}", c.relay_port), format!("{host}:{}", c.util_port))
+        (
+            format!("{host}:{}", c.relay_port),
+            format!("{host}:{}", c.util_port),
+        )
     }
 
     pub fn mode(&self) -> CloudMode {
@@ -205,7 +218,12 @@ impl Bridge {
     }
 
     pub fn hit(&self, key: &str) {
-        *self.hits.lock().unwrap().entry(key.to_string()).or_insert(0) += 1;
+        *self
+            .hits
+            .lock()
+            .unwrap()
+            .entry(key.to_string())
+            .or_insert(0) += 1;
     }
 
     pub fn e2e_hit(&self, cmd: [u8; 2]) {
@@ -219,10 +237,13 @@ impl Bridge {
 
     /// Cache a decoded telemetry payload under `topic`.
     pub fn put_telemetry(&self, topic: &str, value: Value) {
-        self.telemetry
-            .write()
-            .unwrap()
-            .insert(topic.to_string(), Sample { ts: unix_s(), value });
+        self.telemetry.write().unwrap().insert(
+            topic.to_string(),
+            Sample {
+                ts: unix_s(),
+                value,
+            },
+        );
     }
 
     pub fn telemetry(&self, topic: &str) -> Option<Sample> {
@@ -233,7 +254,11 @@ impl Bridge {
         let today = local_date();
         let mut day = self.day.lock().unwrap();
         if day.date != today {
-            self.log.write(Level::Info, "day", format!("rolling day {} -> {}", day.date, today));
+            self.log.write(
+                Level::Info,
+                "day",
+                format!("rolling day {} -> {}", day.date, today),
+            );
             *day = Day {
                 date: today.clone(),
                 ..Default::default()

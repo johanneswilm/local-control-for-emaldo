@@ -110,7 +110,11 @@ pub fn build(samples: &[Sample]) -> LoadForecast {
         let row: Vec<f64> = (0..QUARTERS)
             .map(|q| {
                 let v = weekday_quarter[d * QUARTERS + q];
-                if v.is_nan() { DEFAULT_LOAD_W } else { v }
+                if v.is_nan() {
+                    DEFAULT_LOAD_W
+                } else {
+                    v
+                }
             })
             .collect();
         for q in 0..QUARTERS {
@@ -169,7 +173,11 @@ mod tests {
         for q in 0..(4 * 7 * QUARTERS) {
             let t = base + q as i64 * SECS_PER_QUARTER;
             let (_, qq) = local_dow_quarter(t);
-            let load = if (44..=52).contains(&qq) { 1200.0 } else { 300.0 };
+            let load = if (44..=52).contains(&qq) {
+                1200.0
+            } else {
+                300.0
+            };
             samples.push(sample(t, load));
         }
         let f = build(&samples);

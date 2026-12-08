@@ -102,7 +102,11 @@ fn parse_answers(msg: &[u8], want_v6: bool) -> Option<IpAddr> {
 }
 
 fn query(server: IpAddr, name: &str, qtype: u16) -> io::Result<Option<IpAddr>> {
-    let sock = UdpSocket::bind(if server.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" })?;
+    let sock = UdpSocket::bind(if server.is_ipv4() {
+        "0.0.0.0:0"
+    } else {
+        "[::]:0"
+    })?;
     sock.set_read_timeout(Some(Duration::from_secs(2)))?;
     let id = (std::process::id() as u16) ^ 0x5A5A;
     let q = encode_query(id, name, qtype);

@@ -33,8 +33,8 @@ use std::thread;
 
 use serde_json::{json, Value};
 
-use lce_proto::codec::{aes_cbc_decrypt, unix_s};
 use lce_proto::cmds;
+use lce_proto::codec::{aes_cbc_decrypt, unix_s};
 use lce_proto::msct::{self, AckStyle, Frame};
 
 use crate::bridge::config::write_atomic;
@@ -175,12 +175,16 @@ impl Relay {
                 loop {
                     match sk.recv_from(&mut buf) {
                         Ok((n, from)) => {
-                            if let Err(e) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                r2.handle(&buf[..n], from, name)
-                            })) {
-                                r2.bridge
-                                    .log
-                                    .write(Level::Error, "relay", format!("panic in handle: {e:?}"));
+                            if let Err(e) =
+                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                    r2.handle(&buf[..n], from, name)
+                                }))
+                            {
+                                r2.bridge.log.write(
+                                    Level::Error,
+                                    "relay",
+                                    format!("panic in handle: {e:?}"),
+                                );
                             }
                         }
                         Err(e) => {
@@ -259,7 +263,9 @@ impl Relay {
             .unwrap()
             .iter()
             .filter(|(eid, (a, ts))| {
-                Some(eid.as_str()) != dev.as_deref() && now - *ts < SESSION_TTL && !exclude.contains(a)
+                Some(eid.as_str()) != dev.as_deref()
+                    && now - *ts < SESSION_TTL
+                    && !exclude.contains(a)
             })
             .map(|(_, (a, _))| *a)
             .collect()
@@ -279,7 +285,10 @@ impl Relay {
             .map(|(g, o)| (g.clone(), hex(&o.blob())))
             .collect();
         if let Ok(b) = serde_json::to_vec_pretty(&map) {
-            if let Err(e) = write_atomic(&crate::bridge::state::override_path(&self.bridge.state_dir), &b) {
+            if let Err(e) = write_atomic(
+                &crate::bridge::state::override_path(&self.bridge.state_dir),
+                &b,
+            ) {
                 self.bridge
                     .log
                     .write(Level::Warn, "relay", format!("override store: {e}"));
@@ -297,7 +306,9 @@ impl Relay {
         let f = Frame::parse(d);
         let sender = f.sender().map(|s| String::from_utf8_lossy(s).into_owned());
         let group = f.group().map(|g| String::from_utf8_lossy(g).into_owned());
-        let receiver = f.receiver().map(|s| String::from_utf8_lossy(s).into_owned());
+        let receiver = f
+            .receiver()
+            .map(|s| String::from_utf8_lossy(s).into_owned());
         let msgid = f.msgid().map(|s| String::from_utf8_lossy(s).into_owned());
         let cmd = f.cmd();
         let method = f.method().map(|m| String::from_utf8_lossy(m).into_owned());
@@ -345,7 +356,9 @@ impl Relay {
             "relay",
             format!(
                 "{who} {from} port{port_label} {} len {}",
-                method.clone().unwrap_or_else(|| cmd.map(|c| format!("{:02x}{:02x}", c[0], c[1])).unwrap_or_else(|| "?".into())),
+                method.clone().unwrap_or_else(|| cmd
+                    .map(|c| format!("{:02x}{:02x}", c[0], c[1]))
+                    .unwrap_or_else(|| "?".into())),
                 d.len()
             ),
         );
@@ -382,7 +395,8 @@ impl Relay {
                 let unsolicited = mid.starts_with("and_");
                 if targets.is_empty() && unsolicited {
                     let dev_addr = self.fresh(self.device_end.lock().unwrap().as_deref());
-                    targets = self.app_addrs(&[from].into_iter().chain(dev_addr).collect::<Vec<_>>());
+                    targets =
+                        self.app_addrs(&[from].into_iter().chain(dev_addr).collect::<Vec<_>>());
                 }
                 for t in targets {
                     let _ = self.sock.send_to(d, t);
@@ -407,7 +421,10 @@ impl Relay {
             }
         }
 
-        if matches!(method.as_deref(), Some("alive") | Some("wake") | Some("heartbeat")) {
+        if matches!(
+            method.as_deref(),
+            Some("alive") | Some("wake") | Some("heartbeat")
+        ) {
             self.send(&from, &self.ack_for(&f));
             return;
         }
@@ -549,7 +566,11 @@ impl Relay {
             self.send(&to, &self.ack_for(f));
             return;
         };
-        let Some(chat) = self.chat_for(group.as_bytes()).first().map(|(c, _)| c.clone()) else {
+        let Some(chat) = self
+            .chat_for(group.as_bytes())
+            .first()
+            .map(|(c, _)| c.clone())
+        else {
             self.send(&to, &self.ack_for(f));
             return;
         };
@@ -565,7 +586,12 @@ impl Relay {
             &[
                 msct::Opt::new(msct::OPT_END_ID, f.sender().unwrap_or(b"").to_vec()),
                 msct::Opt::new(msct::OPT_GROUP, f.group().unwrap_or(b"").to_vec()),
-                msct::Opt::new(msct::OPT_METHOD, f.cmd().map(|c| c.to_vec()).unwrap_or_else(|| vec![0x1B, 0xA0])),
+                msct::Opt::new(
+                    msct::OPT_METHOD,
+                    f.cmd()
+                        .map(|c| c.to_vec())
+                        .unwrap_or_else(|| vec![0x1B, 0xA0]),
+                ),
                 msct::Opt::ascii(msct::OPT_IV, &nonce),
                 msct::Opt::ascii(msct::OPT_MSGID, &mid),
                 msct::Opt::ascii(msct::OPT_CTYPE, "application/byte"),
@@ -577,8 +603,13 @@ impl Relay {
 
     /// Decode a device frame we can read, so the UI has live values.
     fn decode_device_frame(&self, f: &Frame, cmd: Option<[u8; 2]>, group: Option<&str>) {
-        let (Some(c), Some(group)) = (cmd, group) else { return };
-        if !matches!(c[0], 0x30 | 0x06 | 0x04 | 0x0D | 0x0E | 0x18 | 0x5B | 0x5C | 0x5F | 0x45 | 0x81) {
+        let (Some(c), Some(group)) = (cmd, group) else {
+            return;
+        };
+        if !matches!(
+            c[0],
+            0x30 | 0x06 | 0x04 | 0x0D | 0x0E | 0x18 | 0x5B | 0x5C | 0x5F | 0x45 | 0x81
+        ) {
             return;
         }
         let Some(iv) = f.iv() else { return };
@@ -593,7 +624,8 @@ impl Relay {
             match c[0] {
                 0x30 => {
                     if let Some(pf) = cmds::parse_power_flow(&pt) {
-                        self.bridge.put_telemetry("power_flow", serde_json::to_value(&pf).unwrap());
+                        self.bridge
+                            .put_telemetry("power_flow", serde_json::to_value(&pf).unwrap());
                         self.bridge.record_power_flow(&pf);
                     }
                 }
@@ -650,11 +682,15 @@ impl Relay {
             .and_then(|v| v.as_array().cloned())
             .unwrap_or_default();
         let v = serde_json::to_value(&b).unwrap();
-        match items.iter_mut().find(|i| i.get("barcode") == v.get("barcode")) {
+        match items
+            .iter_mut()
+            .find(|i| i.get("barcode") == v.get("barcode"))
+        {
             Some(slot) => *slot = v,
             None => items.push(v),
         }
-        self.bridge.put_telemetry("battery", json!({"items": items}));
+        self.bridge
+            .put_telemetry("battery", json!({"items": items}));
     }
 
     fn merge_inverter(&self, i: cmds::InverterInfo) {
@@ -672,7 +708,8 @@ impl Relay {
             Some(slot) => *slot = v,
             None => items.push(v),
         }
-        self.bridge.put_telemetry("inverter", json!({"items": items}));
+        self.bridge
+            .put_telemetry("inverter", json!({"items": items}));
     }
 
     // ---------------------------------------------------------------------
@@ -775,7 +812,14 @@ impl Relay {
     }
 
     pub fn recent(&self, n: usize) -> Vec<Value> {
-        self.rx.lock().unwrap().iter().rev().take(n).cloned().collect()
+        self.rx
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .take(n)
+            .cloned()
+            .collect()
     }
 
     pub fn stop(&self) {
@@ -800,13 +844,19 @@ impl Relay {
 /// {"op":"override"}                       -> override tables (group, markers, slots)
 /// {"op":"telemetry"}                     -> last decoded device reports (topic, age, value)
 /// ```
-pub fn serve_control(bridge: Arc<Bridge>, relay: Arc<Relay>) -> std::io::Result<std::thread::JoinHandle<()>> {
+pub fn serve_control(
+    bridge: Arc<Bridge>,
+    relay: Arc<Relay>,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
     let cfg = bridge.cfg.get();
     let listener = std::net::TcpListener::bind((cfg.control_bind.as_str(), cfg.control_port))?;
     bridge.log.write(
         Level::Info,
         "control",
-        format!("control socket on {}:{}", cfg.control_bind, cfg.control_port),
+        format!(
+            "control socket on {}:{}",
+            cfg.control_bind, cfg.control_port
+        ),
     );
     Ok(std::thread::spawn(move || {
         for stream in listener.incoming() {
@@ -827,7 +877,9 @@ pub fn serve_control(bridge: Arc<Bridge>, relay: Arc<Relay>) -> std::io::Result<
                 let op = req.get("op").and_then(|v| v.as_str()).unwrap_or("");
                 let out: Value = match op {
                     "state" => relay.state(),
-                    "rx" => json!({"frames": relay.recent(req.get("n").and_then(|v| v.as_u64()).unwrap_or(20) as usize)}),
+                    "rx" => {
+                        json!({"frames": relay.recent(req.get("n").and_then(|v| v.as_u64()).unwrap_or(20) as usize)})
+                    }
                     "override" => {
                         let id = bridge.ident.get();
                         json!({"group": id.group_id, "override": relay.override_for_group(&id.group_id)})
@@ -857,11 +909,15 @@ pub fn serve_control(bridge: Arc<Bridge>, relay: Arc<Relay>) -> std::io::Result<
                         match picked {
                             Some((cmd, payload)) => {
                                 match crate::bridge::e2e::command(&bridge, &relay, cmd, &payload) {
-                                    Ok(pt) => json!({"ok": true, "reply_hex": lce_proto::codec::hex_encode(&pt)}),
+                                    Ok(pt) => {
+                                        json!({"ok": true, "reply_hex": lce_proto::codec::hex_encode(&pt)})
+                                    }
                                     Err(e) => json!({"ok": false, "error": e.to_string()}),
                                 }
                             }
-                            None => json!({"ok": false, "error": format!("unknown ev kind {kind:?}")}),
+                            None => {
+                                json!({"ok": false, "error": format!("unknown ev kind {kind:?}")})
+                            }
                         }
                     }
                     "telemetry" => {
@@ -876,8 +932,12 @@ pub fn serve_control(bridge: Arc<Bridge>, relay: Arc<Relay>) -> std::io::Result<
                         match base64_decode(b64) {
                             Some(bytes) => {
                                 let r = match req.get("end").and_then(|v| v.as_str()) {
-                                    Some(end) => relay.send_to_end(end, &bytes).map(|a| json!({"to": a.to_string()})),
-                                    None => relay.send_to_device(&bytes).map(|_| json!({"to": "device"})),
+                                    Some(end) => relay
+                                        .send_to_end(end, &bytes)
+                                        .map(|a| json!({"to": a.to_string()})),
+                                    None => relay
+                                        .send_to_device(&bytes)
+                                        .map(|_| json!({"to": "device"})),
                                 };
                                 match r {
                                     Ok(v) => json!({"ok": true, "bytes": bytes.len(), "result": v}),
@@ -907,7 +967,10 @@ fn base64_decode(s: &str) -> Option<Vec<u8>> {
             _ => None,
         }
     }
-    let bytes: Vec<u8> = s.bytes().filter(|b| !b.is_ascii_whitespace() && *b != b'=').collect();
+    let bytes: Vec<u8> = s
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace() && *b != b'=')
+        .collect();
     let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
     for chunk in bytes.chunks(4) {
         let mut acc: u32 = 0;
@@ -936,7 +999,10 @@ fn decode_schedule_like(kind: u8, pt: &[u8]) -> Option<Value> {
 /// the literal `application/byte`/`application/json` marker, which survives the
 /// frames whose TLV lengths are malformed.
 fn body_after_content_type(f: &Frame) -> Vec<u8> {
-    for marker in [b"application/byte".as_slice(), b"application/json".as_slice()] {
+    for marker in [
+        b"application/byte".as_slice(),
+        b"application/json".as_slice(),
+    ] {
         if let Some(i) = f.raw.windows(marker.len()).position(|w| w == marker) {
             let start = i + marker.len();
             if start < f.raw.len() {
@@ -985,9 +1051,5 @@ fn load_overrides(dir: &std::path::Path) -> HashMap<String, Override> {
 
 /// The live relay, if started.
 pub fn relay_of(b: &Bridge) -> Option<Arc<Relay>> {
-    b.relay
-        .read()
-        .unwrap()
-        .as_ref()
-        .and_then(|w| w.upgrade())
+    b.relay.read().unwrap().as_ref().and_then(|w| w.upgrade())
 }

@@ -77,4 +77,3 @@ pub fn save_beacon(bridge: &Bridge, path: &str, body: &[u8]) {
             .write(Level::Warn, "vendor", format!("beacon store: {e}"));
     }
 }
-

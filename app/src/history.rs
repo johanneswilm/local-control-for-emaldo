@@ -83,7 +83,10 @@ impl Sample {
             })
         };
         // Timestamps: unix seconds, unix ms, or ISO-8601.
-        let t = v.get("t").or_else(|| v.get("ts")).or_else(|| v.get("timestamp"));
+        let t = v
+            .get("t")
+            .or_else(|| v.get("ts"))
+            .or_else(|| v.get("timestamp"));
         let t = t.and_then(|x| {
             if let Some(n) = x.as_i64() {
                 Some(if n > 100_000_000_000 { n / 1000 } else { n })
@@ -182,7 +185,10 @@ pub struct Retention {
 
 impl Default for Retention {
     fn default() -> Self {
-        Retention { raw_days: DEFAULT_RAW_DAYS, rollup_days: DEFAULT_ROLLUP_DAYS }
+        Retention {
+            raw_days: DEFAULT_RAW_DAYS,
+            rollup_days: DEFAULT_ROLLUP_DAYS,
+        }
     }
 }
 
@@ -269,7 +275,10 @@ fn load_existing(dir: &Path) -> Vec<Sample> {
     if let Ok(rd) = std::fs::read_dir(dir) {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            if name.starts_with("history-") && name.ends_with(".jsonl") && name.len() == "history-YYYYMMDD.jsonl".len() {
+            if name.starts_with("history-")
+                && name.ends_with(".jsonl")
+                && name.len() == "history-YYYYMMDD.jsonl".len()
+            {
                 read_samples(&e.path(), &mut out);
             }
         }
@@ -337,7 +346,11 @@ fn rollup_day(dir: &Path, day: i64) -> Option<DailyRollup> {
     let n = v.len() as f64;
     let mean = |f: &dyn Fn(&Sample) -> f64| v.iter().map(f).sum::<f64>() / n;
     let e = |f: &dyn Fn(&Sample) -> f64, pos: bool| {
-        v.iter().map(|s| f(s) * SAMPLE_SECS as f64 / 60.0 / 60000.0).filter(|x| if pos { *x > 0.0 } else { *x < 0.0 }).map(f64::abs).sum::<f64>()
+        v.iter()
+            .map(|s| f(s) * SAMPLE_SECS as f64 / 60.0 / 60000.0)
+            .filter(|x| if pos { *x > 0.0 } else { *x < 0.0 })
+            .map(f64::abs)
+            .sum::<f64>()
     };
     let socs: Vec<f64> = v.iter().map(|s| s.soc).collect();
     let price_mean = {
@@ -347,7 +360,11 @@ fn rollup_day(dir: &Path, day: i64) -> Option<DailyRollup> {
             w += wh;
             p += wh * s.price;
         }
-        if w > 0.0 { p / w } else { mean(&|s| s.price) }
+        if w > 0.0 {
+            p / w
+        } else {
+            mean(&|s| s.price)
+        }
     };
     Some(DailyRollup {
         t: day * 86400,
@@ -381,17 +398,28 @@ pub fn maintain(dir: &Path, ret: Retention) {
         })
         .unwrap_or_default();
     let mut rollups: Vec<DailyRollup> = std::fs::read_to_string(rollup_path(dir))
-        .map(|t| t.lines().filter_map(|l| serde_json::from_str(l).ok()).collect())
+        .map(|t| {
+            t.lines()
+                .filter_map(|l| serde_json::from_str(l).ok())
+                .collect()
+        })
         .unwrap_or_default();
     let raw_from = today - ret.raw_days as i64;
     if let Ok(rd) = std::fs::read_dir(dir) {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            let Some(yyyymmdd) = name.strip_prefix("history-").and_then(|r| r.strip_suffix(".jsonl")) else { continue };
+            let Some(yyyymmdd) = name
+                .strip_prefix("history-")
+                .and_then(|r| r.strip_suffix(".jsonl"))
+            else {
+                continue;
+            };
             if yyyymmdd.len() != 8 {
                 continue;
             }
-            let Ok(day) = yyyymmdd.parse::<i64>() else { continue };
+            let Ok(day) = yyyymmdd.parse::<i64>() else {
+                continue;
+            };
             let day_secs = days_from_civil(day / 10000, (day / 100) % 100, day % 100);
             if day_secs >= raw_from {
                 continue; // still in the raw window
@@ -424,7 +452,9 @@ pub fn maintain(dir: &Path, ret: Retention) {
 /// One-time: split a legacy `history.jsonl` into day segments.
 fn migrate_legacy(dir: &Path, today: i64) {
     let p = legacy_path(dir);
-    let Ok(txt) = std::fs::read_to_string(&p) else { return };
+    let Ok(txt) = std::fs::read_to_string(&p) else {
+        return;
+    };
     let mut by_day: std::collections::BTreeMap<i64, Vec<String>> = Default::default();
     for l in txt.lines() {
         if let Some(v) = Sample::from_json_line(l) {
@@ -453,7 +483,11 @@ fn migrate_legacy(dir: &Path, today: i64) {
 /// The daily roll-up lines, oldest first.
 pub fn load_rollups(dir: &Path) -> Vec<DailyRollup> {
     let mut v: Vec<DailyRollup> = std::fs::read_to_string(rollup_path(dir))
-        .map(|t| t.lines().filter_map(|l| serde_json::from_str(l).ok()).collect())
+        .map(|t| {
+            t.lines()
+                .filter_map(|l| serde_json::from_str(l).ok())
+                .collect()
+        })
         .unwrap_or_default();
     v.sort_by_key(|r| r.t);
     v
@@ -471,7 +505,10 @@ pub fn export_jsonl(dir: &Path, raw_days: u64) -> String {
         }
     }
     if let Ok(t) = std::fs::read_to_string(rollup_path(dir)) {
-        let mut v: Vec<DailyRollup> = t.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+        let mut v: Vec<DailyRollup> = t
+            .lines()
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect();
         v.sort_by_key(|r| r.t);
         for r in v {
             if let Ok(l) = serde_json::to_string(&r) {
@@ -496,7 +533,11 @@ fn current_price(t: &TelemStore) -> f64 {
 
 /// Background sampler thread. `retention` is re-read every sample so a
 /// settings change applies without a restart; housekeeping runs hourly.
-pub fn start(dir: PathBuf, telem: Arc<TelemStore>, retention: impl Fn() -> Retention + Send + 'static) {
+pub fn start(
+    dir: PathBuf,
+    telem: Arc<TelemStore>,
+    retention: impl Fn() -> Retention + Send + 'static,
+) {
     std::thread::Builder::new()
         .name("history".into())
         .spawn(move || {
@@ -540,7 +581,18 @@ mod tests {
     use super::*;
 
     fn sample(t: i64, soc: f64) -> Sample {
-        Sample { t, soc, bat: 100.0, grid: -100.0, pv: 0.0, load: 200.0, price: 0.1, keepon: 0.0, veh: 0.0, sp: 0.0 }
+        Sample {
+            t,
+            soc,
+            bat: 100.0,
+            grid: -100.0,
+            pv: 0.0,
+            load: 200.0,
+            price: 0.1,
+            keepon: 0.0,
+            veh: 0.0,
+            sp: 0.0,
+        }
     }
 
     #[test]
@@ -571,14 +623,23 @@ mod tests {
         let seg = seg_path(&dir, old_day);
         let mut body = String::new();
         for i in 0..288 {
-            body.push_str(&serde_json::to_string(&sample(old_day * 86400 + i * 300, 40.0 + i as f64 / 10.0)).unwrap());
+            body.push_str(
+                &serde_json::to_string(&sample(old_day * 86400 + i * 300, 40.0 + i as f64 / 10.0))
+                    .unwrap(),
+            );
             body.push('\n');
         }
         std::fs::write(&seg, body).unwrap();
         // Today's sample stays raw.
         let t = now - now % 300;
         append(&dir, &sample(t, 60.0));
-        maintain(&dir, Retention { raw_days: 30, rollup_days: 0 });
+        maintain(
+            &dir,
+            Retention {
+                raw_days: 30,
+                rollup_days: 0,
+            },
+        );
         assert!(!seg.exists(), "old raw segment trimmed");
         let roll = std::fs::read_to_string(rollup_path(&dir)).unwrap();
         let r: DailyRollup = serde_json::from_str(roll.lines().next().unwrap()).unwrap();
@@ -587,7 +648,13 @@ mod tests {
         assert!(r.bat_in_kwh > 0.0);
         assert_eq!(load_window(&dir, 30).len(), 1, "today's raw sample kept");
         // Idempotent: a second pass does not duplicate the day.
-        maintain(&dir, Retention { raw_days: 30, rollup_days: 0 });
+        maintain(
+            &dir,
+            Retention {
+                raw_days: 30,
+                rollup_days: 0,
+            },
+        );
         let roll = std::fs::read_to_string(rollup_path(&dir)).unwrap();
         assert_eq!(roll.lines().count(), 1);
         let _ = std::fs::remove_dir_all(&dir);
@@ -605,7 +672,13 @@ mod tests {
             body.push('\n');
         }
         std::fs::write(legacy_path(&dir), body).unwrap();
-        maintain(&dir, Retention { raw_days: 30, rollup_days: 0 });
+        maintain(
+            &dir,
+            Retention {
+                raw_days: 30,
+                rollup_days: 0,
+            },
+        );
         assert_eq!(std::fs::read_to_string(legacy_path(&dir)).unwrap(), "");
         assert_eq!(load_window(&dir, 30).len(), 10);
         let _ = std::fs::remove_dir_all(&dir);
@@ -628,7 +701,10 @@ mod tests {
 
     #[test]
     fn range_timestamp_parses() {
-        assert_eq!(super::parse_iso_utc("2026-12-07T04:15:00Z"), Some(1796616900));
+        assert_eq!(
+            super::parse_iso_utc("2026-12-07T04:15:00Z"),
+            Some(1796616900)
+        );
         assert_eq!(super::parse_iso_utc("1970-01-02T00:00:00"), Some(86400));
     }
 
@@ -643,7 +719,10 @@ mod tests {
         let ms = Sample::from_json_line(r#"{"t":1796613300000,"soc":30}"#).expect("ms");
         assert_eq!(ms.t, 1796613300);
         assert!(Sample::from_json_line("not json").is_none());
-        assert!(Sample::from_json_line(r#"{"t":1}"#).is_none(), "soc required");
+        assert!(
+            Sample::from_json_line(r#"{"t":1}"#).is_none(),
+            "soc required"
+        );
     }
 
     #[test]

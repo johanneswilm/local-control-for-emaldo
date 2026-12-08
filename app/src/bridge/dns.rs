@@ -338,12 +338,15 @@ pub fn use_local_resolver(bridge: &Bridge, ip: &str) -> Value {
         "dns",
         format!("resolver pinned to 127.0.0.1 (upstream {upstream})"),
     );
-    bridge.cfg.update(|c| {
-        if !upstream.is_empty() && (c.dns_upstream.is_empty() || c.dns_upstream == "127.0.0.1") {
-            c.dns_upstream = upstream.clone();
-        }
-    })
-    .ok();
+    bridge
+        .cfg
+        .update(|c| {
+            if !upstream.is_empty() && (c.dns_upstream.is_empty() || c.dns_upstream == "127.0.0.1")
+            {
+                c.dns_upstream = upstream.clone();
+            }
+        })
+        .ok();
     json!({"steps": steps})
 }
 
@@ -374,7 +377,11 @@ pub fn restore_resolver(bridge: &Bridge) -> Value {
             steps.push(json!({"file": cfg.dhclient_conf, "prepend": false}));
         }
     }
-    bridge.note(Level::Warn, "dns", "resolver restored to the upstream server");
+    bridge.note(
+        Level::Warn,
+        "dns",
+        "resolver restored to the upstream server",
+    );
     json!({"steps": steps})
 }
 
@@ -430,7 +437,11 @@ fn set_immutable(path: &std::path::Path, on: bool) -> Result<(), String> {
 
 fn resolv_nameservers(text: &str) -> Vec<String> {
     text.lines()
-        .filter_map(|l| l.trim().strip_prefix("nameserver").map(|r| r.trim().to_string()))
+        .filter_map(|l| {
+            l.trim()
+                .strip_prefix("nameserver")
+                .map(|r| r.trim().to_string())
+        })
         .filter(|s| !s.is_empty())
         .collect()
 }
@@ -538,7 +549,11 @@ mod tests {
         assert_eq!(&r[0..2], &[0x12, 0x34], "id must be echoed");
         assert_eq!(r[2] & 0x80, 0x80, "QR must be set");
         assert_eq!(&r[6..8], &[0x00, 0x01], "one answer record");
-        assert_eq!(&r[r.len() - 4..], &[203, 0, 113, 10], "answer is the bridge");
+        assert_eq!(
+            &r[r.len() - 4..],
+            &[203, 0, 113, 10],
+            "answer is the bridge"
+        );
     }
 
     #[test]

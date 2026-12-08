@@ -17,8 +17,8 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use lce_proto::codec::{aes_cbc_decrypt, aes_cbc_decrypt_raw, unix_s};
 use lce_proto::cmds;
+use lce_proto::codec::{aes_cbc_decrypt, aes_cbc_decrypt_raw, unix_s};
 use lce_proto::msct::{self, Frame};
 
 use crate::bridge::log::Level;
@@ -307,7 +307,10 @@ fn decrypt_with(
 /// Start of the ciphertext body: after the content-type marker, matching the
 /// relay's own extraction so both sides agree on the frame boundary.
 fn ct_start(f: &Frame) -> Option<usize> {
-    for marker in [b"application/byte".as_slice(), b"application/json".as_slice()] {
+    for marker in [
+        b"application/byte".as_slice(),
+        b"application/json".as_slice(),
+    ] {
         if let Some(i) = f.raw.windows(marker.len()).position(|w| w == marker) {
             let start = i + marker.len();
             if start < f.raw.len() {
@@ -337,7 +340,11 @@ pub fn read_power_flow(bridge: &Arc<Bridge>, relay: &Arc<Relay>) -> Result<Value
 }
 
 /// Battery packs: probe cabinet slots with `0x06` requests.
-pub fn read_batteries(bridge: &Arc<Bridge>, relay: &Arc<Relay>, slots: &[u8]) -> Result<Value, Error> {
+pub fn read_batteries(
+    bridge: &Arc<Bridge>,
+    relay: &Arc<Relay>,
+    slots: &[u8],
+) -> Result<Value, Error> {
     let mut items: Vec<Value> = Vec::new();
     let mut last_err = None;
     for slot in slots {
@@ -384,7 +391,10 @@ pub fn read_accessories(bridge: &Arc<Bridge>, relay: &Arc<Relay>) -> Result<Valu
         &|p| !p.is_empty(),
         BUS_CMD_TIMEOUT,
     ) {
-        out.insert("cabinet_all".into(), json!(lce_proto::codec::hex_encode(&pt)));
+        out.insert(
+            "cabinet_all".into(),
+            json!(lce_proto::codec::hex_encode(&pt)),
+        );
     }
     for idx in 0..3u8 {
         if let Ok(pt) = command_window(
@@ -445,18 +455,26 @@ pub fn read_settings(bridge: &Arc<Bridge>, relay: &Arc<Relay>) -> Result<Value, 
         };
         match command_validated(bridge, relay, cmd, b"", validator) {
             Ok(pt) => {
-                let parsed: Option<Value> = match name {
-                    "reserve_config" => cmds::parse_reserve_config(&pt).and_then(|v| serde_json::to_value(v).ok()),
-                    "schedule_mode" => cmds::parse_reserve_schedule(&pt).and_then(|v| serde_json::to_value(v).ok()),
-                    "peak_schedule" => cmds::parse_peak_schedule(&pt).and_then(|v| serde_json::to_value(v).ok()),
-                    _ => cmds::parse_selling_protection(&pt).and_then(|v| serde_json::to_value(v).ok()),
-                };
+                let parsed: Option<Value> =
+                    match name {
+                        "reserve_config" => cmds::parse_reserve_config(&pt)
+                            .and_then(|v| serde_json::to_value(v).ok()),
+                        "schedule_mode" => cmds::parse_reserve_schedule(&pt)
+                            .and_then(|v| serde_json::to_value(v).ok()),
+                        "peak_schedule" => cmds::parse_peak_schedule(&pt)
+                            .and_then(|v| serde_json::to_value(v).ok()),
+                        _ => cmds::parse_selling_protection(&pt)
+                            .and_then(|v| serde_json::to_value(v).ok()),
+                    };
                 match parsed {
                     Some(v) => {
                         out.insert(name.into(), v);
                     }
                     None => {
-                        out.insert(format!("{name}_raw"), json!(lce_proto::codec::hex_encode(&pt)));
+                        out.insert(
+                            format!("{name}_raw"),
+                            json!(lce_proto::codec::hex_encode(&pt)),
+                        );
                         errors.push(format!("{name}: unparsed payload"));
                     }
                 }
@@ -514,7 +532,15 @@ pub fn write_override(
     let msgid = msct::app_msgid();
     let payload = cmds::encode_override_write(high, low, u8::from(enable), slots);
     let frame = msct::set_override(&app_creds(bridge), &dev_end, &nonce, &msgid, &payload);
-    exchange(bridge, relay, &frame, &msgid, &nonce, &|p| !p.is_empty(), CMD_TIMEOUT)?;
+    exchange(
+        bridge,
+        relay,
+        &frame,
+        &msgid,
+        &nonce,
+        &|p| !p.is_empty(),
+        CMD_TIMEOUT,
+    )?;
     // Mirror the write into the relay's own table so `0x1b` readers (HA, the UI)
     // see it immediately, exactly as the vendor relay does.
     relay.put_override(
@@ -531,7 +557,10 @@ pub fn write_override(
     bridge.note(
         Level::Info,
         "schedule",
-        format!("override pushed to module: markers {high}/{low} enable {enable} slots {}", slots.len()),
+        format!(
+            "override pushed to module: markers {high}/{low} enable {enable} slots {}",
+            slots.len()
+        ),
     );
     Ok(())
 }

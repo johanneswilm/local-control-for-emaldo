@@ -130,11 +130,19 @@ pub fn serve_tls(
                     let log = log.clone();
                     thread::spawn(move || {
                         if let Err(e) = serve_conn(s, cfg, handler) {
-                            log.write(crate::bridge::log::Level::Debug, "http", format!("conn: {e}"));
+                            log.write(
+                                crate::bridge::log::Level::Debug,
+                                "http",
+                                format!("conn: {e}"),
+                            );
                         }
                     });
                 }
-                Err(e) => log.write(crate::bridge::log::Level::Warn, "http", format!("accept: {e}")),
+                Err(e) => log.write(
+                    crate::bridge::log::Level::Warn,
+                    "http",
+                    format!("accept: {e}"),
+                ),
             }
         }
     });
@@ -143,7 +151,11 @@ pub fn serve_tls(
 
 type Tls = StreamOwned<rustls::ServerConnection, TcpStream>;
 
-fn serve_conn(tcp: TcpStream, cfg: Arc<ServerConfig>, handler: Arc<dyn Handler>) -> std::io::Result<()> {
+fn serve_conn(
+    tcp: TcpStream,
+    cfg: Arc<ServerConfig>,
+    handler: Arc<dyn Handler>,
+) -> std::io::Result<()> {
     let peer = tcp.peer_addr()?;
     tcp.set_read_timeout(Some(std::time::Duration::from_secs(READ_TIMEOUT_SECS)))?;
     tcp.set_write_timeout(Some(std::time::Duration::from_secs(30)))?;
@@ -180,7 +192,10 @@ fn serve_conn(tcp: TcpStream, cfg: Arc<ServerConfig>, handler: Arc<dyn Handler>)
     }
 }
 
-fn read_request(rd: &mut std::io::BufReader<Tls>, peer: SocketAddr) -> std::io::Result<Option<Req>> {
+fn read_request(
+    rd: &mut std::io::BufReader<Tls>,
+    peer: SocketAddr,
+) -> std::io::Result<Option<Req>> {
     let mut lines: Vec<String> = Vec::new();
     loop {
         let mut line = String::new();
@@ -210,10 +225,7 @@ fn read_request(rd: &mut std::io::BufReader<Tls>, peer: SocketAddr) -> std::io::
         }
     }
     let (path, query) = match target.split_once('?') {
-        Some((p, q)) => (
-            p.to_string(),
-            lce_proto::codec::form_decode(q.as_bytes()),
-        ),
+        Some((p, q)) => (p.to_string(), lce_proto::codec::form_decode(q.as_bytes())),
         None => (target.clone(), Vec::new()),
     };
 
@@ -328,13 +340,15 @@ pub fn https_post(url: &str, body: &[u8], content_type: &str) -> Result<Vec<u8>,
     let (host, port, path) = split_url(url)?;
     let ip_hack = host.parse::<std::net::IpAddr>().ok();
     if ip_hack.is_some() {
-        return Err(format!("vendor URL {url} has an IP host; TLS name verification impossible"));
+        return Err(format!(
+            "vendor URL {url} has an IP host; TLS name verification impossible"
+        ));
     }
     let addr = resolve(&host, port)?;
-    let name: ServerName<'_> =
-        host.as_str()
-            .try_into()
-            .map_err(|e: rustls::pki_types::InvalidDnsNameError| e.to_string())?;
+    let name: ServerName<'_> = host
+        .as_str()
+        .try_into()
+        .map_err(|e: rustls::pki_types::InvalidDnsNameError| e.to_string())?;
     let mut roots = rustls::RootCertStore::empty();
     // Load the platform trust store (hashed PEM links under /etc/ssl/certs on
     // Debian); a vendor call must verify against real roots.
@@ -381,8 +395,10 @@ pub fn https_post(url: &str, body: &[u8], content_type: &str) -> Result<Vec<u8>,
          Content-Length: {}\r\nConnection: close\r\nAccept-Encoding: identity\r\n\r\n",
         body.len()
     );
-    tls.write_all(req.as_bytes()).map_err(|e: std::io::Error| e.to_string())?;
-    tls.write_all(body).map_err(|e: std::io::Error| e.to_string())?;
+    tls.write_all(req.as_bytes())
+        .map_err(|e: std::io::Error| e.to_string())?;
+    tls.write_all(body)
+        .map_err(|e: std::io::Error| e.to_string())?;
     tls.flush().map_err(|e: std::io::Error| e.to_string())?;
 
     let mut all = Vec::new();
@@ -462,25 +478,24 @@ mod tests {
             store.add(c).unwrap();
         }
         rustls_rustcrypto::provider().install_default().ok();
-    let cfg = rustls::ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS12])
+        let cfg = rustls::ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS12])
             .with_root_certificates(store)
             .with_no_client_auth();
-        let conn = rustls::ClientConnection::new(
-            Arc::new(cfg),
-            "localhost".try_into().unwrap(),
-        )
-        .unwrap();
+        let conn =
+            rustls::ClientConnection::new(Arc::new(cfg), "localhost".try_into().unwrap()).unwrap();
         let tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        let mut tls: StreamOwned<rustls::ClientConnection, TcpStream> =
-            StreamOwned::new(conn, tcp);
+        let mut tls: StreamOwned<rustls::ClientConnection, TcpStream> = StreamOwned::new(conn, tcp);
 
         for i in 0..2 {
             let body = format!("gm=2&iv=abcd&json=x{i}");
-            tls.write_all(format!(
-                "POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            ).as_bytes())
-                .unwrap();
+            tls.write_all(
+                format!(
+                    "POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .unwrap();
             tls.flush().unwrap();
             let mut resp = Vec::new();
             loop {
@@ -490,7 +505,10 @@ mod tests {
                     let len = text
                         .lines()
                         .find(|l| l.to_ascii_lowercase().starts_with("content-length:"))
-                        .and_then(|l| l.split_once(':').map(|(_, v)| v.trim().parse::<usize>().ok()))
+                        .and_then(|l| {
+                            l.split_once(':')
+                                .map(|(_, v)| v.trim().parse::<usize>().ok())
+                        })
                         .flatten()?;
                     Some(h + len)
                 });

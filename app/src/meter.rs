@@ -85,7 +85,9 @@ pub fn read_once(port: &str, baud: u32, slave: u8, timeout_ms: u64) -> Option<Me
     )
     .ok()?;
     let words: Vec<u16> = regs
-        .as_chunks::<2>().0.iter()
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|c| u16::from_be_bytes([c[0], c[1]]))
         .collect();
     let mut r = decode_block(crate::telemetry::now_unix(), &words)?;
@@ -209,7 +211,11 @@ fn publish(telem: &crate::telemetry::Store, c: &Counters, r: &MeterReading) {
             current_a: r.current_a,
             import_w: r.import_w as f64,
             export_w: r.export_w as f64,
-            net_w: if r.total_reg_w != 0 { r.total_reg_w as f64 } else { r.total_w as f64 },
+            net_w: if r.total_reg_w != 0 {
+                r.total_reg_w as f64
+            } else {
+                r.total_w as f64
+            },
             freq_hz: r.freq_hz,
             day: c.day.clone(),
             import_kwh: c.import_wh / 1000.0,
@@ -222,12 +228,15 @@ fn publish(telem: &crate::telemetry::Store, c: &Counters, r: &MeterReading) {
         // hours-old grid/load data (live 2026-11-30: grid pinned at 545 W
         // through an 8 kW charge). Source-aware instead: the MCU path
         // wins only while it is actually delivering.
-        let mcu_fresh = st.grid.source == "mcu"
-            && r.at.saturating_sub(st.grid.updated_at) < 60;
+        let mcu_fresh = st.grid.source == "mcu" && r.at.saturating_sub(st.grid.updated_at) < 60;
         if !mcu_fresh {
             st.grid.import_w = r.import_w as f64;
             st.grid.export_w = r.export_w as f64;
-            st.grid.net_w = if r.total_reg_w != 0 { r.total_reg_w as f64 } else { r.total_w as f64 };
+            st.grid.net_w = if r.total_reg_w != 0 {
+                r.total_reg_w as f64
+            } else {
+                r.total_w as f64
+            };
             st.grid.source = "meter".into();
             st.grid.updated_at = r.at;
         }
@@ -242,7 +251,9 @@ mod tests {
     #[test]
     fn decode_live_block() {
         // regs from the live 0x61 read
-        let regs = [2327u16, 2332, 2325, 255, 238, 308, 65501, 65493, 586, 507, 65048, 65180];
+        let regs = [
+            2327u16, 2332, 2325, 255, 238, 308, 65501, 65493, 586, 507, 65048, 65180,
+        ];
         let r = decode_block(1000, &regs).unwrap();
         assert!((r.voltage_v[0] - 232.7).abs() < 0.01);
         assert!((r.current_a[2] - 3.08).abs() < 0.01);
