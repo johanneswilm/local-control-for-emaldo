@@ -51,6 +51,16 @@ history lives in `CHANGES.md`.
   (the working Din path) — the app does not push raw Bmtp frames to
   `/dev/mcu1` for EV. Raw `write()` of Bmtp to `/dev/mcu1` fails with EFAULT
   ("Bad address"), confirming that is not the interface.
+- **Charge attempt 2026-12-08 22:13 (deployed 0.15.0 + protection): the full
+  vendor-equivalent bring-up ran and reached the gun.** `start` -> `Waking` ->
+  `ev_enable_sysfs` set inverters `1 1 1` and EV LEDs `1,1` (writes now stick),
+  gate passed (meter ok, inverters healthy, fuse headroom 14 A), waited 5 s,
+  attempted start, retried, gave up after 60 s. Gun still `timeout` on USB4 and
+  `temperature=-999` with rail up + LEDs on. So the sysfs enable sequence and
+  Waking flow are correct; the **EV-gun controller does not answer serial**
+  regardless. Next lead: the vendor drives a specific LED **blink**
+  (`ev_red/green 0` then `1`) with a retry loop ("GPIO not toggled in 5s",
+  `redlightworkaround`) — pattern/timing, not just steady on.
 - **EV gun is not up: `ev_green`/`ev_red` reset to 0 and `temperature=-999`
   even after the vendor's inverter-on + LED-blink sequence.** Writing
   `ev_green=1` is accepted but the sysfs value falls back to 0 — the MCU
