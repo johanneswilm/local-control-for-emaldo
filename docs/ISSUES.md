@@ -53,6 +53,18 @@ history lives in `CHANGES.md`.
   `ForceSettingLightMode`/`redlightworkaround`). Writing them works and holds.
   But the gun still does **not** answer USB4 in any LED state — so the gun's
   serial availability is gated by something else, not the LEDs.
+- **`/dev/mcu1` is an ioctl device, not a frame stream (mcu_driver.ko RE).**
+  The kernel module exposes two ioctls: `0x1436` (1436) → `Din_updata_mode`
+  (enter YMODEM firmware-update mode) and `0x1441` (1441) → the status/control
+  path (copies a user struct via `arm_copy_from_user`). The constant
+  `mcu_ioctl 1436` lines in dmesg are the driver's own ~0.8 s poll. Userspace
+  raw `write()` of Bmtp/Din frames on `/dev/mcu1` or `/dev/ttymxc2` is the
+  **wrong interface** — that is why our `mcu_control` burst and `--mcu-send`
+  never get a reply. To drive the EV gun the way the vendor app does, we must
+  call **`ioctl(0x1441, &arg)`** with the driver's request struct (to decode),
+  not write frames. The gun's enable is a Din command issued through this
+  ioctl; Bmtp `0x0008` heartbeat is not strictly required (the gun kept working
+  after the app stopped sending it).
 - **`temperature = -999.00`** persists (a sentinel = "no reading"), consistent
   with the EV-gun controller not reporting to the MCU. This is the strongest
   current lead for what is actually missing.
