@@ -35,6 +35,19 @@ history lives in `CHANGES.md`.
   None of them feed live control; battery/grid truth is CAN + b-sensor.
 
 ## 3. Sidecar Bmtp layer silent (Din layer alive)
+- **What the vendor app sends the MCU, captured in the emulator (2026-12-08).**
+  With `fake_mcu.py` stubbing `/dev/ttymxc2`, the app's MCU conversation was
+  logged (`/sandbox/ttymxc2_traffic.log`, frame `00 00 01 | len u16le | id u16le
+  | cmd u16le | ver | enc | data | crc`). Startup order: `0x1003` (MCU info)
+  then **`0xFF11` within ~0.4 s** (no data, `ver=0x10`) — this is the first EV/
+  subsystem command at boot, matching the `0x0008`/`0xFF11` note. Steady-state
+  polls: `0x1000` global-err every 5 s, `0x1005` battery 7 s, `0x1004`
+  inverter 18 s, `0x100E` case 30 s, **`0x100A` EvGunStatus 46 s**, `0x1003`
+  MCU-info 222 s, **`0xFF11` re-sent irregularly (~137 s, and on state
+  changes)**. `0x1014` (EV data) is not polled. So the MCU is a
+  **telemetry/status channel that also carries an EV-gun enable-ish `0xFF11`
+  at boot — but the gun's USB4 serial still answered today while the MCU was
+  silent**, so the gun's serial path does not *require* an MCU reply.
 - The sidecar MCU answers Din queries/IO writes via `mcu_driver.ko`
   (see `DRIVER_OPERATION.md` "The MCU link (sidecar)"), but Bmtp is
   silent on both `/dev/mcu1` and `/dev/ttymxc2` (0x1000 timeouts).

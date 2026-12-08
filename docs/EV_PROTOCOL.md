@@ -30,6 +30,19 @@ EV-mode command is confirmed on hardware.
 > was still in the state the vendor stack had put it in. Until we replicate
 > Hello/SetLightMode (via a revived sidecar, or by finding it is *also*
 > accepted on USB4), EV charging cannot be brought up from a fresh gun reset.
+>
+> **Reconciliation with `EMALDO_EV_GUN_PROTOCOL.md` (second RE, v2.36.8).**
+> That analysis calls the gun a plain Modbus-RTU slave and says the "Hello" is
+> just the `0x34`/`0x35` identity reads — no crypto, no MCU pairing. It also
+> notes the gun shares the inverter's peripheral bus via `perispy.EvGunSpy`.
+> That fits everything: the serial data layer is plain Modbus (we do it), but
+> on this unit the gun's line is reached through a peripheral multiplexer
+> (`perispy`) and its state was left enabled by the vendor stack. A cabinet
+> power-cycle likely reset that mux/gun state, and nothing in our driver
+> re-establishes it. The emulator capture also shows the app sends the MCU
+> `0x1003` then `0xFF11` at boot (see ISSUES 3) — `0xFF11` is a boot-time EV/
+> subsystem command; whether replaying it (or `perispy` arbitration) is what
+> re-enables the gun is the open question to test next.
 
 ## Status at a glance
 
