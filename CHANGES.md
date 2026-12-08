@@ -1,5 +1,16 @@
 ## Unreleased
 
+- **EV charging now works end to end (driver role).** The EV-gun board is
+  powered by the inverter **AC output**, enabled with Modbus FC16 `0x0FD3=1`
+  (`ToggleAlternatingCurrent`) — separate from the MCU sysfs `inverter_*` run
+  switches. A Start (or auto mode wanting charge) enters a **Waking** phase that
+  drives the sysfs rail + EV LEDs, writes `0x0FD3=1` to every inverter
+  (`bus::enable_ac_output_all`, ported from Joel Agrell's fork) each tick, waits
+  ~5 s, then starts the gun once the inverters are healthy. Verified live: a
+  car charged at 12 A three-phase (~8.2 kW). Sleep does not drop the rail while
+  a session is active. CLI consolidated under `lce ev start|stop|probe|ac-enable
+  |set-current N` and `lce probe mcu|can|rs485|…` (legacy flags still work).
+  Credits: see CREDITS.md.
 - **Battery-protection derating (driver role).** Every setpoint now passes a
   protection clamp before it reaches the inverter (`app/src/derate.rs`, applied
   in `policy.rs` and for direct MQTT/REST setpoints). Pack temperature (lowest

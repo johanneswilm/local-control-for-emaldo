@@ -24,6 +24,32 @@ their designs, findings, or protocols, they are credited here.
   same author maintains this repository, and its takeover findings (E2E relay,
   hosts pinning, OTA contract) inform `bridge/` and `docs/`.
 
+## Built-in EV charger (EV-gun)
+
+- **[@joelagrell](https://github.com/joelagrell/local-control-for-emaldo)** —
+  the fork whose built-in EV-charger work unblocked EV charging on the Power
+  Core. Two contributions matter most:
+  - **Inverter AC output enable (`0x0FD3 = 1`, `ToggleAlternatingCurrent`,
+    Modbus FC16 to each inverter).** The EV-gun board is powered from the
+    inverter **AC output stage**, which is separate from the MCU sysfs
+    `inverter_*` run switches. Writing `0x0FD3=1` on wake is what actually
+    powers the gun so it answers on `/dev/ttyCH9344USB4`. This was the missing
+    piece in our own EV work — the gun stayed silent (`temperature=-999`) until
+    we adopted it (`bus::enable_ac_output_all`, called from our EV controller's
+    Waking phase). Verified live: a car charged at 12 A three-phase.
+  - The **EV-gun serial driver** (`evgun.rs`): plain-UART (`TIOCSRS485`
+    cleared), the vendor's swapped CRC16 order, the register map (state, IEC
+    61851 CP status, max ampere, per-phase V/I, relay/PCB temperatures), and an
+    **IEC-61851-aware regulator** with 6 A minimum, fast ramp-down / slow
+    ramp-up hysteresis, a stale-meter fail-safe and a thermal melting-fuse hold
+    window — plus joint 3-phase EV + battery load balancing. Our own client and
+    fuse limiter follow the same protocol findings; the regulator design is
+    referenced for further hardening.
+  - Also credited for related fork features we used as reference: the 2 s
+    per-phase B-sensor polling and signal filtering (median-of-3 + moving
+    average), adaptive house-load following, EV-aware inverter sleep, and the
+    web/HA EV entities. Thank you.
+
 ## Planner improvements
 
 - **[Martin Lykke Olesen](https://github.com/martinlykkeolesen)** — the DP, greedy
