@@ -93,7 +93,7 @@ described in [`docs/DRIVER_OPERATION.md`](docs/DRIVER_OPERATION.md).
 | HA-side optimizer (automations using the integration) | **no** — it speaks the bridge's REST/e2e surface | **yes** |
 | Vendor cloud egress | closed (8 `prohibit` routes) | closed by the bridge's pins |
 | Cellular fallback | closeable (`lte off`) | closeable |
-| Starts itself after a reboot | **no** — `lce-driver` is disabled at boot, so a reboot returns to the vendor stack | yes |
+| Starts itself after a reboot | **yes** — `lce-driver.service` is `enabled`, so the box comes back as the driver (the vendor app is disabled). This is how our live unit is installed; the opposite (`lce-driver` disabled, vendor+bridge enabled) is the fallback arrangement | yes (the vendor app + bridge units are enabled) |
 
 The driver is the stronger **observer**: it reads the battery from CAN, the
 meter from the B-Sensor, and publishes everything to Home Assistant directly,
