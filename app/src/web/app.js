@@ -148,7 +148,7 @@ document.addEventListener("fullscreenchange", () => {
 window.addEventListener("resize", () => { renderHistory(); refreshPlanView(); });
 
 function show(which) {
-  ["setup", "login", "overview", "history", "plan", "schedule", "settings", "system", "logs"]
+  ["setup", "login", "overview", "history", "plan", "ev", "schedule", "settings", "system", "logs"]
     .forEach((id) => { const e = $(id); if (e) e.hidden = id !== which; });
   const rs = $("role-state");
   if (rs) rs.textContent = ROLE ? "running: " + ROLE + " role" : "";
@@ -178,8 +178,10 @@ function applyRolePanes() {
   });
   document.querySelectorAll("nav button[data-pane]").forEach((b) => {
     // Every tab exists in both roles except the raw log view, which reads
-    // the bridge's log file.
-    b.hidden = b.dataset.tab === "logs" && ROLE !== "bridge";
+    // the bridge's log file, and the EV tab, which drives the gun directly
+    // (driver role only).
+    b.hidden = (b.dataset.tab === "logs" && ROLE !== "bridge") ||
+               (b.dataset.tab === "ev" && ROLE !== "driver");
   });
 }
 
@@ -573,6 +575,109 @@ function renderDriverState(st) {
   $("s_raw").innerHTML = keys.length ? html : "";
 
   renderPolicy({ policy: pol, actuator: st.control || {}, prices: st.prices, solar: st.solar }, null);
+  renderEv(st.ev);
+}
+
+// ---------------------------------------------------------------- EV card
+function renderEv(ev) {
+  const body = $("ev_body"), ctrl = $("ev_ctrl"), pill = $("ev_pill");
+  if (!body) return;
+  if (!ev || !ev.available) {
+    body.innerHTML = '<span class="muted">No EV charger detected. Enable it in Settings (hardware.ev_enabled), with the vendor app stopped.</span>';
+    if (ctrl) ctrl.hidden = true;
+    if ($("ev_manual")) $("ev_manual").hidden = true;
+    if (pill) { pill.textContent = "absent"; pill.className = "pill"; }
+    return;
+  }
+  if (ctrl) ctrl.hidden = false;
+  if ($("ev_manual")) $("ev_manual").hidden = false;
+  const sess = ev.session || "idle";
+  const charging = (ev.charging_w || 0) > 50;
+  if (pill) {
+    pill.textContent = ev.online ? (charging ? "charging" : sess) : "offline";
+    pill.className = "pill " + (charging ? "ok" : ev.online ? "" : "warn");
+  }
+  const stTxt = ev.online
+    ? (ev.ready ? "ready" : "idle") + " · state 0x" + (ev.state || 0).toString(16).padStart(2, "0")
+    : "offline" + (ev.last_error ? " (" + esc(ev.last_error) + ")" : "");
+  const modes = { manual: "manual", pv_excess: "PV excess", cheapest: "cheapest hours" };
+  body.innerHTML = kv([
+    ["session", "<b>" + esc(sess) + "</b>"],
+    ["status", esc(stTxt)],
+    ["charging power", charging ? fmtkW(ev.charging_w) : "—"],
+    ["current", (ev.target_current_a || 0) + " A set · " + (ev.max_current_a || 0) + " A max" +
+      (ev.desired_current_a ? " · policy wants " + ev.desired_current_a + " A" : "")],
+    ["mode", modes[ev.mode] || ev.mode || (ev.auto ? "auto" : "manual")],
+    ["fuse headroom", ev.fuse_headroom_a ? ev.fuse_headroom_a + " A allowed now" : "no fuse limit"],
+    ["charger", (ev.serial ? esc(ev.serial) : "?") + (ev.version ? " · fw " + esc(ev.version) : "")],
+    ["blocked", ev.blocked_reason ? esc(ev.blocked_reason) : undefined],
+  ]);
+  const amps = $("ev_amps");
+  if (amps && document.activeElement !== amps) {
+    amps.value = ev.target_current_a || 6;
+    const v = $("ev_amps_val"); if (v) v.textContent = amps.value;
+  }
+}
+
+async function loadEvConfig() {
+  const r = await call("/api/v1/config");
+  const j = r.j || {};
+  const hw = j.hardware || {};
+  const mode = hw.ev_charge_mode || "manual";
+  if ($("ev_mode")) $("ev_mode").value = mode;
+  if ($("ev_ready_by")) $("ev_ready_by").value = hw.ev_ready_by || "07:00";
+  if ($("ev_target_kwh")) $("ev_target_kwh").value = hw.ev_target_kwh || 0;
+  if ($("ev_max_a")) $("ev_max_a").value = hw.ev_max_current_a || 0;
+  const autoStart = hw.ev_auto_start !== false;
+  if ($("ev_autostart_on")) $("ev_autostart_on").checked = autoStart;
+  if ($("ev_autostart_off")) $("ev_autostart_off").checked = !autoStart;
+  applyEvUi(mode, autoStart);
+}
+
+function applyEvUi(mode, autoStart) {
+  if ($("ev_target_box")) $("ev_target_box").style.display = (mode === "cheapest") ? "" : "none";
+  // The Start button is only needed when the user must start it by hand.
+  const needStart = mode === "manual" || autoStart === false;
+  if ($("ev_start_box")) $("ev_start_box").hidden = !needStart;
+}
+
+async function evSaveConfig() {
+  if (!CFG || !CFG.hardware) await loadEvConfig();
+  const r0 = await call("/api/v1/config");
+  const c = (r0.j || {});
+  c.hardware = Object.assign(c.hardware || {}, {
+    ev_charge_mode: $("ev_mode").value,
+    ev_auto_start: $("ev_autostart_on").checked,
+    ev_ready_by: $("ev_ready_by").value || "",
+    ev_target_kwh: +$("ev_target_kwh").value || 0,
+    ev_max_current_a: +$("ev_max_a").value || 0,
+  });
+  const r = await call("/api/v1/config", { config: c });
+  const j = r.j || {};
+  msg("ev_settings_msg", r.ok ? "saved" : ("failed: " + (j.error || r.status)), r.ok ? "" : "warn");
+  if (r.ok) applyEvUi($("ev_mode").value, $("ev_autostart_on").checked);
+}
+
+async function evCmd(body, okText) {
+  msg("ev_msg", "…");
+  const r = await call("/api/v1/ev", body);
+  const j = r.j || {};
+  const ok = r.ok && j.ok !== false;
+  msg("ev_msg", ok ? (okText || (j.result || "ok")) : "failed: " + (j.error || r.error || ("HTTP " + r.status)), ok ? "" : "warn");
+  if (ok) loadStatus();
+}
+
+function wireEv() {
+  if ($("ev_start")) $("ev_start").addEventListener("click", () => evCmd({ cmd: "start", amps: +$("ev_amps").value || 0 }, "start requested — watch the car and status"));
+  if ($("ev_stop")) $("ev_stop").addEventListener("click", () => evCmd({ cmd: "stop" }, "stop sent"));
+  if ($("ev_amps")) {
+    $("ev_amps").addEventListener("input", () => { const v = $("ev_amps_val"); if (v) v.textContent = $("ev_amps").value; });
+    $("ev_amps").addEventListener("change", () => evCmd({ cmd: "current", amps: +$("ev_amps").value || 0 }, "current set to " + $("ev_amps").value + " A"));
+  }
+  if ($("ev_save_settings")) $("ev_save_settings").addEventListener("click", evSaveConfig);
+  if ($("ev_mode")) $("ev_mode").addEventListener("change", () => applyEvUi($("ev_mode").value, $("ev_autostart_on").checked));
+  if ($("ev_autostart_on")) $("ev_autostart_on").addEventListener("change", () => applyEvUi($("ev_mode").value, $("ev_autostart_on").checked));
+  if ($("ev_autostart_off")) $("ev_autostart_off").addEventListener("change", () => applyEvUi($("ev_mode").value, $("ev_autostart_on").checked));
 }
 
 // ---------------------------------------------------------------- plan
@@ -1452,6 +1557,9 @@ function fillSettingsFields(CFG) {
   sellFromCfg = sellSaved;
   updateDkRow();
   $("cfg_profile").value = hw.profile || "powercore2";
+  if ($("cfg_grid_fuse")) $("cfg_grid_fuse").value = hw.ev_grid_fuse_a ?? 0;
+  if ($("cfg_fuse_reserve")) $("cfg_fuse_reserve").value = hw.ev_fuse_reserve_a ?? 2;
+  if ($("cfg_ev_phases")) $("cfg_ev_phases").value = String(hw.ev_phases || 1);
   $("cfg_can").value = String(!!hw.can_listen);
   $("cfg_can_poll").value = String(!!hw.can_poll);
   $("cfg_meter").value = String(!!hw.meter_enabled);
@@ -1585,6 +1693,9 @@ async function saveSettings() {
     display_brightness: Math.max(0, Math.min(100, n("cfg_brightness", 50))),
     display_backlight_timeout_secs: Math.max(0, n("cfg_bl_timeout", 60)),
   });
+  if ($("cfg_grid_fuse")) c.hardware.ev_grid_fuse_a = Math.max(0, n("cfg_grid_fuse", 0));
+  if ($("cfg_fuse_reserve")) c.hardware.ev_fuse_reserve_a = Math.max(0, n("cfg_fuse_reserve", 2));
+  if ($("cfg_ev_phases")) c.hardware.ev_phases = Math.max(1, n("cfg_ev_phases", 1));
   c.device = Object.assign(c.device || {}, { name: $("cfg_device_name").value });
   if ($("cfg_emerg")) {
     c.policy.emergency_charge_enabled = $("cfg_emerg").checked;
@@ -1917,6 +2028,7 @@ document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click
   if (b.dataset.tab === "system") { if (ROLE === "bridge") loadSystem(); }
   if (b.dataset.tab === "logs") loadLogs();
   if (b.dataset.tab === "plan") loadStatus();
+  if (b.dataset.tab === "ev") { loadStatus(); loadEvConfig(); }
 }));
 
 $("do-setup").addEventListener("click", doSetup);
@@ -1974,5 +2086,6 @@ $("logq").addEventListener("keydown", (e) => { if (e.key === "Enter") loadLogs()
 
 wireBridgeSettings();
 wireDriverSettings();
+wireEv();
 try { setAdv(localStorage.getItem("emaldo_adv") === "1"); } catch (e) {}
 boot();

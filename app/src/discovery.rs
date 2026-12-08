@@ -79,6 +79,9 @@ pub fn publish_state(c: &Client, base: &str, st: &State, policy: &crate::config:
             "idle".into()
         },
     );
+    p("ev/charging_w", st.ev.charging_w.into());
+    p("ev/fuse_headroom_a", st.ev.fuse_headroom_a.into());
+    p("ev/target_current_a", st.ev.target_current_a.into());
     p(
         "ev/auto_mode",
         serde_json::Value::String(if st.ev.auto { "auto".into() } else { "manual".into() }),
@@ -318,6 +321,9 @@ pub fn publish_discovery(
             "stat_t": format!("{base}/ev/session"),
             "json_attributes_topic": format!("{base}/ev/state"),
         }));
+        add("sensor", "ev_power", "EV charging power", serde_json::json!({
+            "stat_t": format!("{base}/ev/charging_w"),
+            "unit_of_meas": "W", "dev_cla": "power", "state_class": "measurement"}));
         add("switch", "ev_charging", "EV charging", serde_json::json!({
             "cmd_t": format!("{base}/cmd/ev_switch"),
             "stat_t": format!("{base}/ev/switch_state"),

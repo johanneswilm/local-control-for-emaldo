@@ -161,18 +161,53 @@ pub struct HardwareConfig {
     pub ev_timeout_ms: u64,
     #[serde(default = "default_ev_interval")]
     pub ev_poll_interval_secs: u64,
-    #[serde(default)]
-    pub ev_auto: bool,
     #[serde(default = "default_ev_voltage")]
     pub ev_voltage_v: u32,
     #[serde(default = "default_ev_phases")]
     pub ev_phases: u32,
     #[serde(default)]
     pub ev_max_grid_import_w: u32,
+    /// Main-fuse current (A per phase). House load **plus** EV must never
+    /// exceed this: the EV current is continuously capped to the headroom so
+    /// the mains fuse does not trip. 0 disables the limiter. Sweden is often
+    /// 16 A; the charger itself tops out at 16 A.
+    #[serde(default)]
+    pub ev_grid_fuse_a: u32,
+    /// Safety margin (A per phase) kept below the main fuse. The EV is limited
+    /// to `fuse − reserve`, so a sudden house load that lands between grid
+    /// meter updates (and while the car is still ramping its current down)
+    /// stays under the fuse instead of briefly overshooting it. Default 2 A;
+    /// users with a known fuse type (e.g. a slow Swedish smältsäkring) may
+    /// lower it. 0 = no margin.
+    #[serde(default = "default_ev_fuse_reserve")]
+    pub ev_fuse_reserve_a: u32,
     #[serde(default)]
     pub ev_window: String,
     #[serde(default = "default_ev_require_inverters")]
     pub ev_require_inverters: bool,
+    /// How the EV charges when nothing is commanded by hand.
+    /// - `manual`: idle until a Start; holds the set current (fuse-capped).
+    /// - `pv_excess`: only charge from PV surplus (never import from grid for
+    ///   the car); current tracks surplus, capped by the fuse.
+    /// - `cheapest`: charge in the cheapest hours so `ev_target_kwh` is
+    ///   delivered by `ev_ready_by` (prices required).
+    #[serde(default = "default_ev_charge_mode")]
+    pub ev_charge_mode: String,
+    /// Start automatically once a car is plugged in and the mode allows,
+    /// versus waiting for the operator to press Start in the web UI.
+    #[serde(default = "default_true")]
+    pub ev_auto_start: bool,
+    /// `cheapest` mode: be ready (target delivered) by this local time,
+    /// `HH:MM`. Empty = no deadline (charge the cheapest hours greedily).
+    #[serde(default)]
+    pub ev_ready_by: String,
+    /// `cheapest` mode: kWh to deliver to the car by `ev_ready_by`.
+    #[serde(default)]
+    pub ev_target_kwh: f64,
+    /// Hard cap on the EV current (A), independent of the car and fuse. 0 =
+    /// no extra cap (charger/fuse limit applies).
+    #[serde(default)]
+    pub ev_max_current_a: u32,
     #[serde(default = "default_fb")]
     pub framebuffer: String,
     #[serde(default = "default_true")]
@@ -935,6 +970,12 @@ fn default_ev_voltage() -> u32 {
 fn default_ev_phases() -> u32 {
     1
 }
+fn default_ev_fuse_reserve() -> u32 {
+    2
+}
+fn default_ev_charge_mode() -> String {
+    "manual".to_string()
+}
 fn default_ev_require_inverters() -> bool {
     true
 }
@@ -1111,12 +1152,18 @@ impl Default for HardwareConfig {
             ev_baud: default_ev_baud(),
             ev_timeout_ms: default_ev_timeout_ms(),
             ev_poll_interval_secs: default_ev_interval(),
-            ev_auto: false,
             ev_voltage_v: default_ev_voltage(),
             ev_phases: default_ev_phases(),
             ev_max_grid_import_w: 0,
+            ev_grid_fuse_a: 0,
+            ev_fuse_reserve_a: default_ev_fuse_reserve(),
             ev_window: String::new(),
             ev_require_inverters: default_ev_require_inverters(),
+            ev_charge_mode: default_ev_charge_mode(),
+            ev_auto_start: true,
+            ev_ready_by: String::new(),
+            ev_target_kwh: 0.0,
+            ev_max_current_a: 0,
             framebuffer: default_fb(),
             display_enabled: true,
             // The driver owns the panel; the bridge sets this false.

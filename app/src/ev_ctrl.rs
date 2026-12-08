@@ -91,10 +91,20 @@ impl Phase {
 
 struct Session {
     phase: Phase,
+    /// The current actually sent to the gun (after fuse/limit clamping).
     target_amps: u8,
+    /// The current the user asked for (manual sessions). The fuse limiter may
+    /// run below this and returns to it when headroom recovers.
+    requested_amps: u8,
     manual: bool,
     started_at: u64,
     low_surplus_streak: u32,
+    /// Consecutive ticks where we commanded current but the car drew ~none —
+    /// the car finished its charge (or stopped accepting) and drops CP.
+    no_draw_streak: u32,
+    /// This session was adopted from a gun that was already charging (driver
+    /// restart), not started by us. Only affects bookkeeping/logging.
+    adopted: bool,
 }
 
 impl Session {
@@ -102,23 +112,71 @@ impl Session {
         Session {
             phase,
             target_amps,
+            requested_amps: target_amps,
             manual,
             started_at: telemetry::now_unix(),
             low_surplus_streak: 0,
+            no_draw_streak: 0,
+            adopted: false,
         }
     }
 }
+
+/// A car stops accepting current when it reaches its own charge limit (SOC or
+/// kWh target), which it keeps to itself — the gun only shows current fall to
+/// ~0. Two ticks of that while we commanded current — after a grace period for
+/// the start ramp — end the session.
+const COMPLETION_MISSES: u32 = 2;
+const START_GRACE_SECS: u64 = 30;
 
 pub fn watts_per_amp(hw: &crate::config::HardwareConfig) -> f64 {
     (hw.ev_voltage_v.max(1) * hw.ev_phases.max(1)) as f64
 }
 
+/// Amperes the EV may draw (a *total*, not an increment) so that house load
+/// plus EV stays under the main fuse. The household load is total consumption
+/// minus the EV's own draw; the EV may draw up to the rest of the fuse budget.
+/// The result is capped at `fuse − reserve` and the charger maximum. Returns
+/// `None` when no fuse limit is configured.
+pub fn fuse_headroom_amps(hw: &crate::config::HardwareConfig, st: &telemetry::State) -> Option<u8> {
+    if hw.ev_grid_fuse_a == 0 {
+        return None;
+    }
+    // Keep a safety margin below the fuse so a sudden house load that lands
+    // between meter updates (while the car is still ramping down) does not
+    // push the total over the fuse. The EV is capped at `fuse − reserve`.
+    let usable = hw.ev_grid_fuse_a.saturating_sub(hw.ev_fuse_reserve_a);
+    let cap = usable.min(ev::MAX_CURRENT_A as u32) as f64;
+    let fuse_w = usable as f64 * watts_per_amp(hw);
+    // The household load is total consumption minus the EV's own draw. Use the
+    // derived `load` (PV + grid − battery), NOT `grid − ev`: when the battery
+    // discharges, grid import drops below the EV's draw and `grid − ev` goes
+    // negative, which would wrongly look like free headroom. `load` includes
+    // the EV, so subtracting the EV gives the rest of the house.
+    let total = if st.load.derived { st.load.net_w } else { st.grid.net_w };
+    let house_w = (total - st.ev.charging_w).max(0.0);
+    let headroom_w = fuse_w - house_w;
+    if headroom_w <= 0.0 {
+        return Some(0);
+    }
+    let amps = (headroom_w / watts_per_amp(hw)).floor();
+    Some(amps.clamp(0.0, cap) as u8)
+}
+
+/// Auto-mode current: charge from PV/grid surplus, then cap to the fuse
+/// headroom so house + EV never exceeds the main fuse. If the house alone is
+/// already near the fuse, this returns 0 (the caller stops the session).
 pub fn desired_amps(hw: &crate::config::HardwareConfig, st: &telemetry::State) -> u8 {
     let surplus = -st.grid.net_w;
-    if surplus <= 0.0 {
-        return 0;
+    let from_surplus = if surplus <= 0.0 {
+        0
+    } else {
+        ((surplus / watts_per_amp(hw)).floor() as u8).min(ev::MAX_CURRENT_A)
+    };
+    match fuse_headroom_amps(hw, st) {
+        Some(head) => from_surplus.min(head),
+        None => from_surplus,
     }
-    ((surplus / watts_per_amp(hw)).floor() as u8).min(ev::MAX_CURRENT_A)
 }
 
 pub fn window_allows(window: &str, tz_offset_secs: i32, now: u64) -> Result<bool, String> {
@@ -189,6 +247,24 @@ fn gate(
             ));
         }
     }
+    // Main-fuse protection: if the house alone (total load minus the EV's own
+    // draw) is already at or over the fuse, no EV current is safe — refuse to
+    // start and stop an active session. Use the derived `load`, not
+    // `grid − ev` (the battery discharge makes grid < ev otherwise).
+    if hw.ev_grid_fuse_a > 0 {
+        if !st.meter.available {
+            return Err("no grid meter reading".into());
+        }
+        let total = if st.load.derived { st.load.net_w } else { st.grid.net_w };
+        let house_w = total - st.ev.charging_w;
+        let fuse_w = hw.ev_grid_fuse_a as f64 * watts_per_amp(hw);
+        if house_w >= fuse_w {
+            return Err(format!(
+                "house load {:.0} W already at the {} A fuse ({:.0} W)",
+                house_w, hw.ev_grid_fuse_a, fuse_w
+            ));
+        }
+    }
     if for_auto_start && !window_allows(&hw.ev_window, tz_offset_secs, telemetry::now_unix())? {
         return Err("outside ev_window".into());
     }
@@ -207,6 +283,7 @@ struct View {
     desired_current_a: u8,
     blocked_reason: String,
     auto: bool,
+    mode: String,
     session_started_at: u64,
 }
 
@@ -250,6 +327,12 @@ impl Ctx {
     }
 
     fn publish_reading(&self, view: &View, reading: &ev::Reading) {
+        let charging_w = reading
+            .status
+            .as_ref()
+            .and_then(|g| g.power_w())
+            .unwrap_or(0.0);
+        let hw = self.cfg.get().hardware.clone();
         self.telem.update(|st| {
             let id = reading.identity.clone().unwrap_or_default();
             let status = reading.status.clone().unwrap_or_default();
@@ -258,6 +341,9 @@ impl Ctx {
                 updated_at: reading.at,
                 online: reading.error.is_none(),
                 state: status.state,
+                ready: status.is_ready(),
+                charging_w,
+                fuse_headroom_a: 0,
                 max_current_a: status.max_current_a().unwrap_or(0),
                 serial: id.serial,
                 version: id.version,
@@ -267,8 +353,20 @@ impl Ctx {
                 desired_current_a: view.desired_current_a,
                 blocked_reason: view.blocked_reason.clone(),
                 auto: view.auto,
+                mode: view.mode.clone(),
                 session_started_at: view.session_started_at,
             };
+            // The gun measures the car's draw directly. While EV is enabled it
+            // is the source of the vehicle sink, so the load/display/planner
+            // see the charge instead of a permanent 0. Below a few watts treat
+            // it as idle to avoid noise driving the `ev_no_discharge` gate.
+            if hw.ev_enabled {
+                st.vehicle_w = if charging_w > 50.0 { charging_w } else { 0.0 };
+                // Surface the main-fuse headroom in every mode so the operator
+                // (and the UI) can see how much the fuse allows right now, not
+                // just in auto mode via `desired_current_a`.
+                st.ev.fuse_headroom_a = fuse_headroom_amps(&hw, st).unwrap_or(0);
+            }
         });
     }
 
@@ -288,7 +386,8 @@ impl Ctx {
             target_current_a: target,
             desired_current_a: desired,
             blocked_reason: blocked.unwrap_or("").to_string(),
-            auto: hw.ev_auto,
+            auto: hw.ev_charge_mode != "manual",
+            mode: hw.ev_charge_mode.clone(),
             session_started_at: started_at,
         }
     }
@@ -360,17 +459,22 @@ fn handle_command(
     let st = ctx.telem.current();
     match action {
         Action::Stop => {
-            if let Some(s) = session.as_mut() {
-                if s.phase.active() {
-                    let sent = ctx.send_stop(&hw);
-                    journal_send(ctx, "ev_gun_stop", 0, source, &sent, "user request");
+            let active = session.as_ref().is_some_and(|s| s.phase.active());
+            // Send the stop frame if we think a session runs, or if the gun is
+            // physically drawing power (covers a restart-orphaned session that
+            // has not been re-adopted yet). A stop is always safe to send.
+            let drawing = st.ev.charging_w > 200.0 || st.ev.state != 0;
+            if active || drawing {
+                let sent = ctx.send_stop(&hw);
+                journal_send(ctx, "ev_gun_stop", 0, source, &sent, "user request");
+                if let Some(s) = session.as_mut() {
                     s.phase = Phase::Stopping;
                     s.target_amps = 0;
-                    return match sent {
-                        Ok(()) => Ok("stop sent".to_string()),
-                        Err(e) => Err(format!("stop failed: {e}")),
-                    };
                 }
+                return match sent {
+                    Ok(()) => Ok("stop sent".to_string()),
+                    Err(e) => Err(format!("stop failed: {e}")),
+                };
             }
             Ok("not charging".to_string())
         }
@@ -385,19 +489,26 @@ fn handle_command(
             }
             if let Some(s) = session.as_mut() {
                 if s.phase.active() {
-                    let sent = ctx.send_current(&hw, amps);
+                    // Remember what the user asked for; send min(requested,
+                    // fuse headroom) now, and the tick keeps it in step.
+                    s.requested_amps = amps;
+                    s.manual = true;
+                    let send_amps = match fuse_headroom_amps(&hw, &st) {
+                        Some(head) => amps.min(head).max(ev::MIN_CURRENT_A),
+                        None => amps,
+                    };
+                    let sent = ctx.send_current(&hw, send_amps);
                     journal_send(
                         ctx,
                         "ev_gun_max_current",
-                        amps as i32,
+                        send_amps as i32,
                         source,
                         &sent,
                         "user request",
                     );
                     return match sent {
                         Ok(()) => {
-                            s.target_amps = amps;
-                            s.manual = true;
+                            s.target_amps = send_amps;
                             Ok(format!("current set to {amps} A"))
                         }
                         Err(e) => Err(format!("set current failed: {e}")),
@@ -408,18 +519,26 @@ fn handle_command(
                 ctx.journal("ev_gun_start", amps as i32, source, "rejected", &reason);
                 return Err(format!("refused: {reason}"));
             }
-            let sent = ctx.send_start(&hw, amps);
+            // Never start above the fuse headroom: the requested current is
+            // remembered, the current actually sent is the fuse-clamped value.
+            let start_amps = match fuse_headroom_amps(&hw, &st) {
+                Some(head) => amps.min(head.max(ev::MIN_CURRENT_A)),
+                None => amps,
+            };
+            let sent = ctx.send_start(&hw, start_amps);
             journal_send(
                 ctx,
                 "ev_gun_start",
-                amps as i32,
+                start_amps as i32,
                 source,
                 &sent,
                 "user request",
             );
             match sent {
                 Ok(()) => {
-                    *session = Some(Session::new(Phase::Starting, amps, true));
+                    let mut s = Session::new(Phase::Starting, start_amps, true);
+                    s.requested_amps = amps;
+                    *session = Some(s);
                     Ok(format!("charging requested at {amps} A"))
                 }
                 Err(e) => Err(format!("start failed: {e}")),
@@ -428,14 +547,53 @@ fn handle_command(
     }
 }
 
+/// Decide, for the configured mode, whether to charge right now and at what
+/// current (already fuse-capped). `manual` never auto-charges.
+fn auto_target(
+    hw: &crate::config::HardwareConfig,
+    tz: i32,
+    st: &telemetry::State,
+) -> (bool, u8) {
+    let fuse_cap = fuse_headroom_amps(hw, st).unwrap_or(ev::MAX_CURRENT_A);
+    // Honour the user's absolute current cap too.
+    let cap = if hw.ev_max_current_a > 0 {
+        fuse_cap.min(hw.ev_max_current_a as u8)
+    } else {
+        fuse_cap
+    };
+    match hw.ev_charge_mode.as_str() {
+        "pv_excess" => {
+            // Only PV surplus; never import for the car. The surplus-based
+            // desired current already returns 0 when importing.
+            let amps = desired_amps(hw, st).min(cap);
+            (amps >= ev::MIN_CURRENT_A, amps)
+        }
+        "cheapest" => {
+            let watts = watts_per_amp(hw);
+            let change = crate::ev_schedule::cheapest_should_charge(
+                telemetry::now_unix(),
+                (telemetry::now_unix() as i64 + tz as i64).rem_euclid(86_400) as u32,
+                &hw.ev_ready_by,
+                hw.ev_target_kwh,
+                cap.max(ev::MIN_CURRENT_A),
+                &st.prices.next_slots,
+                watts,
+            );
+            (change && cap >= ev::MIN_CURRENT_A, cap)
+        }
+        _ => (false, 0), // manual
+    }
+}
+
 fn auto_step(
     ctx: &Ctx,
     session: &mut Option<Session>,
     st: &telemetry::State,
     desired: u8,
+    mode: &str,
 ) -> Option<String> {
     let hw = ctx.hw();
-    if !hw.ev_auto {
+    if mode == "manual" {
         return None;
     }
     match session.as_mut() {
@@ -466,7 +624,7 @@ fn auto_step(
                         desired as i32,
                         "policy",
                         &sent,
-                        "surplus tracking",
+                        "auto tracking",
                     );
                     if sent.is_ok() {
                         s.target_amps = desired;
@@ -480,6 +638,9 @@ fn auto_step(
             if desired < ev::MIN_CURRENT_A {
                 return None;
             }
+            if !hw.ev_auto_start {
+                return None;
+            }
             if let Err(reason) = gate(&hw, ctx.tz(), st, ctx.vendor_app(), true) {
                 return Some(reason);
             }
@@ -490,7 +651,7 @@ fn auto_step(
                 desired as i32,
                 "policy",
                 &sent,
-                "surplus charging",
+                if mode == "cheapest" { "cheapest-hours charging" } else { "PV-excess charging" },
             );
             match sent {
                 Ok(()) => {
@@ -520,8 +681,42 @@ fn tick(ctx: &Ctx, session: &mut Option<Session>, error_streak: &mut u32) {
         Duration::from_millis(hw.ev_timeout_ms.max(100)),
     );
     let st = ctx.telem.current();
-    let desired = desired_amps(&hw, &st);
+    let mode = hw.ev_charge_mode.clone();
+    let (auto_charge, auto_amps) = auto_target(&hw, ctx.tz(), &st);
+    // `desired` is what the UI shows as the target the policy wants. In auto
+    // modes it is the mode's current; in manual it is the surplus view.
+    let desired = if mode == "manual" {
+        desired_amps(&hw, &st)
+    } else if auto_charge {
+        auto_amps
+    } else {
+        0
+    };
     let mut blocked: Option<String> = None;
+    // Re-adopt a session that is already running but unknown to us — e.g. the
+    // driver was restarted while the gun kept charging, or the previous
+    // process was stopped. Without this the fuse throttle, watchdog and stop
+    // all no-op because `session` is None while the car keeps drawing power.
+    if session.is_none() && reading.error.is_none() {
+        let charging_w = reading
+            .status
+            .as_ref()
+            .and_then(|g| g.power_w())
+            .unwrap_or(0.0);
+        let ready = reading.status.as_ref().is_some_and(|g| g.is_ready());
+        if ready && charging_w > 200.0 {
+            let amps = ((charging_w / watts_per_amp(&hw)).round() as u8)
+                .clamp(ev::MIN_CURRENT_A, ev::MAX_CURRENT_A);
+            let mut s = Session::new(Phase::Charging, amps, true);
+            s.adopted = true;
+            *session = Some(s);
+            ctx.telem.add_event(
+                "info",
+                "evgun",
+                format!("adopted a running session at {amps} A"),
+            );
+        }
+    }
     if reading.error.is_some() {
         *error_streak += 1;
     } else {
@@ -542,11 +737,69 @@ fn tick(ctx: &Ctx, session: &mut Option<Session>, error_streak: &mut u32) {
                 blocked = Some(watchdog_stop(ctx, s, "gun stopped answering", "watchdog"));
             } else if let Err(reason) = gate(&hw, ctx.tz(), &st, ctx.vendor_app(), false) {
                 blocked = Some(watchdog_stop(ctx, s, &reason, "watchdog"));
+            } else if s.manual && s.phase == Phase::Charging {
+                // Manual sessions hold the current the user asked for, but must
+                // always respect the main fuse: each tick set the current to
+                // min(requested, fuse headroom). This moves *both* ways — down
+                // when the house load rises, back up to the requested current
+                // when it drops — and stops only when no room is left. (Auto
+                // sessions are handled in auto_step, tracking surplus/headroom.)
+                if let Some(head) = fuse_headroom_amps(&hw, &st) {
+                    if head < ev::MIN_CURRENT_A {
+                        let sent = ctx.send_stop(&hw);
+                        journal_send(ctx, "ev_gun_stop", 0, "policy", &sent, "fuse headroom exhausted");
+                        s.phase = Phase::Stopping;
+                        s.target_amps = 0;
+                        blocked = Some("stopped: house load at the main fuse".to_string());
+                    } else {
+                        let want = s.requested_amps.min(head).max(ev::MIN_CURRENT_A);
+                        if want != s.target_amps {
+                            let sent = ctx.send_current(&hw, want);
+                            journal_send(
+                                ctx,
+                                "ev_gun_max_current",
+                                want as i32,
+                                "policy",
+                                &sent,
+                                if want < s.requested_amps { "main-fuse throttle" } else { "back to requested current" },
+                            );
+                            if sent.is_ok() {
+                                s.target_amps = want;
+                            }
+                        }
+                    }
+                }
+            }
+            // Charge-complete detection: the car owns its SOC/kWh target and
+            // does not expose it; when it is reached the car stops accepting
+            // current and the gun reports ~0 W even though we asked for more.
+            // After a start-ramp grace, a couple of such ticks end the session.
+            if blocked.is_none() {
+                let drew_w = reading
+                    .status
+                    .as_ref()
+                    .and_then(|g| g.power_w())
+                    .unwrap_or(0.0);
+                let elapsed = telemetry::now_unix().saturating_sub(s.started_at);
+                if s.phase == Phase::Charging && s.target_amps >= ev::MIN_CURRENT_A {
+                    if elapsed >= START_GRACE_SECS && drew_w < 200.0 {
+                        s.no_draw_streak += 1;
+                        if s.no_draw_streak >= COMPLETION_MISSES {
+                            let sent = ctx.send_stop(&hw);
+                            journal_send(ctx, "ev_gun_stop", 0, "policy", &sent, "car draw ended");
+                            s.phase = Phase::Stopping;
+                            s.target_amps = 0;
+                            blocked = Some("session ended: the car stopped drawing (charge complete)".to_string());
+                        }
+                    } else {
+                        s.no_draw_streak = 0;
+                    }
+                }
             }
         }
     }
     if blocked.is_none() {
-        blocked = auto_step(ctx, session, &st, desired);
+        blocked = auto_step(ctx, session, &st, desired, &mode);
     }
     let view = ctx.view(&hw, session.as_ref(), blocked.as_deref(), desired);
     ctx.publish_reading(&view, &reading);
@@ -658,6 +911,111 @@ mod tests {
         h.ev_phases = 3;
         s.grid.net_w = -690.0;
         assert_eq!(desired_amps(&h, &s), 1);
+    }
+
+    #[test]
+    fn fuse_headroom_caps_ev_so_house_plus_ev_stay_under_the_fuse() {
+        // 1-phase 230 V, 16 A fuse = 3680 W. max_current default is 16.
+        let mut h = hw();
+        h.ev_grid_fuse_a = 16;
+        let mut s = st();
+        h.ev_fuse_reserve_a = 0;
+        // House drawing 10 A (2300 W), EV idle: 6 A of headroom.
+        s.grid.net_w = 2300.0;
+        s.ev.charging_w = 0.0;
+        assert_eq!(fuse_headroom_amps(&h, &s), Some(6));
+        // Same house load, EV already drawing 5 A (1150 W): grid would be 10+5=15 A,
+        // house-only = 3450-1150=2300 W -> still 6 A headroom.
+        s.grid.net_w = 3450.0;
+        s.ev.charging_w = 1150.0;
+        assert_eq!(fuse_headroom_amps(&h, &s), Some(6));
+        // House alone at the fuse: no headroom, EV must not add current.
+        s.grid.net_w = 3680.0;
+        s.ev.charging_w = 0.0;
+        assert_eq!(fuse_headroom_amps(&h, &s), Some(0));
+        // Auto desired is the min of surplus and fuse headroom.
+        s.grid.net_w = -4600.0; // 20 A export surplus, but 16 A fuse
+        s.ev.charging_w = 0.0;
+        assert_eq!(desired_amps(&h, &s), 16);
+        // No fuse configured -> not limited.
+        h.ev_grid_fuse_a = 0;
+        assert_eq!(fuse_headroom_amps(&h, &s), None);
+    }
+
+    #[test]
+    fn headroom_uses_load_not_grid_when_the_battery_discharges() {
+        // Night scenario (2026-12-08): no PV, battery discharges ~3.35 kW while
+        // the EV draws ~9.4 kW, so grid import (7.26 kW) is LESS than the EV —
+        // `grid − ev` goes negative and would look like free headroom. The real
+        // house load is load − ev = (0 + 7255 + 3350) − 9447 = 1158 W.
+        let mut h = hw();
+        h.ev_phases = 3;
+        h.ev_voltage_v = 230;
+        h.ev_grid_fuse_a = 16;
+        h.ev_fuse_reserve_a = 2;
+        let mut s = st();
+        s.meter.available = true;
+        s.grid.net_w = 7255.0;
+        s.battery.power_w = -3350.0; // discharging
+        s.load.derived = true;
+        s.load.net_w = 7255.0 + 3350.0; // PV 0 + grid − battery(discharge)
+        s.ev.charging_w = 9447.0;
+        // (16-2)*690 - 1158 = 8502 W -> floor 12 A (NOT 14 from the grid bug).
+        assert_eq!(fuse_headroom_amps(&h, &s), Some(12));
+    }
+
+    #[test]
+    fn fuse_headroom_on_a_live_three_phase_session() {
+        // Live 2026-12-08: 3-phase, 16 A fuse, house ~2919 W, EV drawing 4042 W,
+        // grid net 6961 W. With the 2 A default reserve the budget is 14 A:
+        // (14*690-2919)/690 = 9.77 -> 9 A.
+        let mut h = hw();
+        h.ev_phases = 3;
+        h.ev_voltage_v = 230;
+        h.ev_grid_fuse_a = 16;
+        let mut s = st();
+        s.grid.net_w = 6961.0;
+        s.ev.charging_w = 4042.0;
+        assert_eq!(fuse_headroom_amps(&h, &s), Some(9)); // 2 A reserve (default)
+        h.ev_fuse_reserve_a = 1;
+        assert_eq!(fuse_headroom_amps(&h, &s), Some(10));
+        h.ev_fuse_reserve_a = 0;
+        assert_eq!(fuse_headroom_amps(&h, &s), Some(11));
+    }
+
+    #[test]
+    fn headroom_never_exceeds_the_fuse_even_when_exporting() {
+        // 12 A fuse, 3-phase, PV exporting hard while the EV draws 7500 W.
+        let mut h = hw();
+        h.ev_phases = 3;
+        h.ev_voltage_v = 230;
+        h.ev_grid_fuse_a = 12;
+        let mut s = st();
+        // Net exporting -3.2 A/phase with the EV drawing 11 A: house is
+        // net-negative, so the EV may use the whole 12 A fuse - but never more.
+        h.ev_fuse_reserve_a = 1;
+        s.grid.net_w = -2200.0;
+        s.ev.charging_w = 7500.0;
+        // usable = 12 - 1 = 11 A; never more than the usable budget.
+        assert_eq!(fuse_headroom_amps(&h, &s), Some(11));
+        // Light house load (~1 A) -> floor(11 - 0.97) = 10 A.
+        s.grid.net_w = 670.0;
+        s.ev.charging_w = 0.0;
+        assert_eq!(fuse_headroom_amps(&h, &s), Some(10));
+    }
+
+    #[test]
+    fn gate_refuses_when_house_alone_is_at_the_fuse() {
+        let mut h = hw();
+        h.ev_grid_fuse_a = 16;
+        h.ev_require_inverters = false;
+        let mut s = st();
+        s.meter.available = true;
+        s.grid.net_w = 2000.0;
+        s.ev.charging_w = 0.0;
+        assert!(gate(&h, 0, &s, false, false).is_ok());
+        s.grid.net_w = 3700.0; // house alone over 3680 W
+        assert!(gate(&h, 0, &s, false, false).unwrap_err().contains("fuse"));
     }
 
     #[test]

@@ -14,8 +14,10 @@ pub const REC_STATE: u8 = 0x0A;
 pub const STATE_READY: u8 = 0x02;
 pub const REC_STATUS_BLOCK: u8 = 0x06;
 pub const REC_ERROR: u8 = 0x09;
-pub const REC_SERIAL: u8 = 0x34;
-pub const REC_VERSION: u8 = 0x35;
+// Confirmed on the real gun (2026-12-08): 0x34 returns the firmware version
+// ("V2.2.4.240311") and 0x35 the serial number ("V1205203_2346").
+pub const REC_FIRMWARE: u8 = 0x34;
+pub const REC_SERIAL: u8 = 0x35;
 pub const REC_MEASUREMENTS: [u8; 6] = [0x00, 0x03, 0x01, 0x04, 0x02, 0x05];
 pub const REG_START: u8 = 0x30;
 pub const REG_STOP: u8 = 0x31;
@@ -175,53 +177,97 @@ pub struct GunStatus {
     pub state: u8,
     pub status_block: Vec<u8>,
     pub measurements: [[u8; 4]; 6],
+    /// True when the six measurement records were actually read. On an idle
+    /// gun (cable in, no car) the charger answers state/max-current/error but
+    /// is not asked the measurement records, so they stay all-zero here.
+    pub measurements_valid: bool,
     pub error_word: [u8; 2],
     pub max_current_raw: u8,
 }
 
 impl GunStatus {
-    pub fn from_responses(
+    /// Build a status from the always-answered records (state, max current,
+    /// error). Block and measurements are optional: the real gun only serves
+    /// them once a session is active.
+    pub fn from_core(
         state: &Response,
-        block: &Response,
-        measurements: [&Response; 6],
         max_current: &Response,
         error: &Response,
+        block: Option<&Response>,
+        measurements: Option<[&Response; 6]>,
     ) -> Result<GunStatus, EvError> {
-        let first = state.data.first().copied().unwrap_or(0);
-        if first != STATE_READY {
-            return Err(EvError::UnexpectedState(first));
-        }
-        if block.data.is_empty() {
-            return Err(EvError::BadLength);
-        }
-        let mut meas = [[0u8; 4]; 6];
-        for (slot, resp) in meas.iter_mut().zip(measurements) {
-            let d: [u8; 4] = resp
-                .data
-                .first_chunk::<4>()
-                .copied()
-                .ok_or(EvError::BadLength)?;
-            *slot = d;
-        }
+        let state = state.data.first().copied().unwrap_or(0);
         let max_current_raw = *max_current.data.first().ok_or(EvError::BadLength)?;
-        let error_word = error
-            .data
-            .first_chunk::<2>()
-            .copied()
-            .ok_or(EvError::BadLength)?;
+        // The real gun answers the error record with a single data byte
+        // (`01 04 01 00`); keep the field two bytes wide, zero-padded.
+        let error_word = {
+            let mut w = [0u8; 2];
+            for (dst, src) in w.iter_mut().zip(error.data.iter()) {
+                *dst = *src;
+            }
+            w
+        };
+        let status_block = block.map(|b| b.data.clone()).unwrap_or_default();
+        let mut meas = [[0u8; 4]; 6];
+        let mut measurements_valid = false;
+        if let Some(rs) = measurements {
+            for (slot, resp) in meas.iter_mut().zip(rs) {
+                let d: [u8; 4] = resp
+                    .data
+                    .first_chunk::<4>()
+                    .copied()
+                    .ok_or(EvError::BadLength)?;
+                *slot = d;
+            }
+            measurements_valid = true;
+        }
         Ok(GunStatus {
-            state: first,
-            status_block: block.data.clone(),
+            state,
+            status_block,
             measurements: meas,
+            measurements_valid,
             error_word,
             max_current_raw,
         })
+    }
+
+    /// True when the gun reports the "ready/active" state the vendor app needs
+    /// before it will start a charging session. The idle gun reports 0x00.
+    pub fn is_ready(&self) -> bool {
+        self.state == STATE_READY
     }
 
     pub fn max_current_a(&self) -> Option<u8> {
         (MIN_CURRENT_A..=MAX_CURRENT_A)
             .contains(&self.max_current_raw)
             .then_some(self.max_current_raw)
+    }
+
+    /// Charging power from the measurement records. Records alternate phase
+    /// voltage/current (`0x00`=V1, `0x01`=I1, `0x02`=V2, `0x03`=I2, `0x04`=V3,
+    /// `0x05`=I3), each a big-endian IEEE-754 f32 (confirmed 2026-12-08:
+    /// ~228 V, ~6 A/phase). Returns `None` until the records have been read.
+    pub fn power_w(&self) -> Option<f64> {
+        if !self.measurements_valid {
+            return None;
+        }
+        let f = |r: [u8; 4]| f32::from_be_bytes(r) as f64;
+        let m = &self.measurements;
+        let mut p = 0.0;
+        for phase in 0..3 {
+            let v = f(m[phase * 2]);
+            let i = f(m[phase * 2 + 1]);
+            // Reject garbage (e.g. a phase reporting a wild float) so a bad
+            // read never drives the load calc or the planner.
+            if v.is_finite()
+                && i.is_finite()
+                && (0.0..=400.0).contains(&v)
+                && (0.0..=80.0).contains(&i)
+            {
+                p += v * i;
+            }
+        }
+        Some(p)
     }
 }
 
@@ -309,29 +355,39 @@ impl EvGun {
     }
 
     pub fn read_identity(&mut self) -> Result<Identity, EvError> {
+        let firmware = self.transact(&read_record(REC_FIRMWARE))?;
         let serial = self.transact(&read_record(REC_SERIAL))?;
-        let version = self.transact(&read_record(REC_VERSION))?;
         Ok(Identity {
             serial: decode_text_record(&serial.data).ok_or(EvError::BadLength)?,
-            version: decode_text_record(&version.data).ok_or(EvError::BadLength)?,
+            version: decode_text_record(&firmware.data).ok_or(EvError::BadLength)?,
         })
     }
 
     pub fn read_status(&mut self) -> Result<GunStatus, EvError> {
         let state = self.transact(&read_record(REC_STATE))?;
-        let first = state.data.first().copied().unwrap_or(0);
-        if first != STATE_READY {
-            return Err(EvError::UnexpectedState(first));
-        }
-        let block = self.transact(&read_record(REC_STATUS_BLOCK))?;
-        let mut measurements: Vec<Response> = Vec::with_capacity(6);
-        for rec in REC_MEASUREMENTS {
-            measurements.push(self.transact(&read_record(rec))?);
-        }
         let max_current = self.transact(&read_max_current())?;
         let error = self.transact(&read_record(REC_ERROR))?;
-        let measurements: [&Response; 6] = std::array::from_fn(|i| &measurements[i]);
-        GunStatus::from_responses(&state, &block, measurements, &max_current, &error)
+        // Block and measurement records are only served once a session is
+        // active; on an idle gun they time out. Read them best-effort so a
+        // healthy idle charger still yields a status.
+        let block = self.transact(&read_record(REC_STATUS_BLOCK)).ok();
+        let mut measurements: Option<[&Response; 6]> = None;
+        let mut meas_buf: Vec<Response> = Vec::with_capacity(6);
+        let mut all = true;
+        for rec in REC_MEASUREMENTS {
+            match self.transact(&read_record(rec)) {
+                Ok(r) => meas_buf.push(r),
+                Err(_) => {
+                    all = false;
+                    break;
+                }
+            }
+        }
+        if all && meas_buf.len() == 6 {
+            let refs: [&Response; 6] = std::array::from_fn(|i| &meas_buf[i]);
+            measurements = Some(refs);
+        }
+        GunStatus::from_core(&state, &max_current, &error, block.as_ref(), measurements)
     }
 
     pub fn set_max_current(&mut self, amps: u8) -> Result<Response, EvError> {
@@ -339,10 +395,18 @@ impl EvGun {
     }
 
     pub fn start_charging(&mut self) -> Result<Response, EvError> {
-        self.transact(&start_charging())
+        let resp = self.transact(&start_charging())?;
+        // An 8-byte write reply whose data is all 0xff means the gun refused
+        // (same failure marker the vendor parser checks for start).
+        if resp.data.iter().all(|b| *b == 0xff) {
+            return Err(EvError::UnexpectedState(0xff));
+        }
+        Ok(resp)
     }
 
     pub fn stop_charging(&mut self) -> Result<Response, EvError> {
+        // A stop answered with 0xff (not charging / already idle) is the state
+        // we want, so it is not an error here.
         self.transact(&stop_charging())
     }
 }
@@ -396,8 +460,8 @@ mod tests {
 
     #[test]
     fn requests_match_the_frames_seen_from_the_vendor_app() {
-        assert_eq!(read_record(REC_SERIAL), hex("01 04 00 34 ce 41"));
-        assert_eq!(read_record(REC_VERSION), hex("01 04 00 35 0e 80"));
+        assert_eq!(read_record(REC_FIRMWARE), hex("01 04 00 34 ce 41"));
+        assert_eq!(read_record(REC_SERIAL), hex("01 04 00 35 0e 80"));
         assert_eq!(read_record(REC_STATE), hex("01 04 00 0a 1e c0"));
         assert_eq!(read_record(REC_STATUS_BLOCK), hex("01 04 00 06 1b c0"));
         assert_eq!(read_record(REC_ERROR), hex("01 04 00 09 1f 80"));
@@ -442,7 +506,7 @@ mod tests {
 
     #[test]
     fn incomplete_frame_is_not_an_answer_yet() {
-        let req = read_record(REC_VERSION);
+        let req = read_record(REC_FIRMWARE);
         assert_eq!(parse_response(&[1, 0x04], &req), Err(EvError::Timeout));
         assert_eq!(parse_response(&[1, 0x04, 13], &req), Err(EvError::Timeout));
     }
@@ -489,27 +553,99 @@ mod tests {
     }
 
     #[test]
-    fn status_needs_the_ready_state_and_full_records() {
+    fn idle_status_is_accepted_without_block_or_measurements() {
+        // The real gun, cable in and no car, answers state 0x00, max current
+        // 16 A and error 0x00, but is not asked the block/measurement records.
+        let state = resp(0x04, &[0x00]);
+        let max = resp(0x03, &[0x10]);
+        let err = resp(0x04, &[0x00]);
+        let s = GunStatus::from_core(&state, &max, &err, None, None).unwrap();
+        assert_eq!(s.state, 0x00);
+        assert!(!s.is_ready());
+        assert!(!s.measurements_valid);
+        assert_eq!(s.status_block, Vec::<u8>::new());
+        assert_eq!(s.error_word, [0, 0]);
+        assert_eq!(s.max_current_a(), Some(16));
+    }
+
+    #[test]
+    fn active_status_carries_block_and_measurements() {
         let state = resp(0x04, &[0x02]);
         let block = resp(0x04, &[1, 0, 0, 0]);
         let m = resp(0x04, &[1, 2, 3, 4]);
         let max = resp(0x03, &[0x10]);
         let err = resp(0x04, &[0, 1]);
-        let ok = GunStatus::from_responses(&state, &block, [&m; 6], &max, &err).unwrap();
+        let ok = GunStatus::from_core(&state, &max, &err, Some(&block), Some([&m; 6])).unwrap();
         assert_eq!(ok.state, 0x02);
+        assert!(ok.is_ready());
+        assert!(ok.measurements_valid);
         assert_eq!(ok.measurements[0], [1, 2, 3, 4]);
         assert_eq!(ok.error_word, [0, 1]);
         assert_eq!(ok.max_current_a(), Some(16));
         let short = resp(0x04, &[1, 2]);
         assert_eq!(
-            GunStatus::from_responses(&state, &block, [&m, &m, &short, &m, &m, &m], &max, &err),
+            GunStatus::from_core(
+                &state,
+                &max,
+                &err,
+                Some(&block),
+                Some([&m, &m, &short, &m, &m, &m])
+            ),
             Err(EvError::BadLength)
         );
-        let busy = resp(0x04, &[0x01]);
+    }
+
+    #[test]
+    fn real_capture_handshake_and_idle_replies_decode() {
+        // Byte-for-byte replies from the 2026-12-08 real-unit capture.
+        let fw = hex("01 04 0d 56 32 2e 32 2e 34 2e 32 34 30 33 31 31 7b be");
+        let sn = hex("01 04 0d 56 31 32 30 35 32 30 33 5f 32 33 34 36 cc d7");
+        let req_fw = read_record(REC_FIRMWARE);
+        let req_sn = read_record(REC_SERIAL);
+        let (fw_resp, _) = parse_response(&fw, &req_fw).unwrap();
+        let (sn_resp, _) = parse_response(&sn, &req_sn).unwrap();
         assert_eq!(
-            GunStatus::from_responses(&busy, &block, [&m; 6], &max, &err),
-            Err(EvError::UnexpectedState(1))
+            decode_text_record(&fw_resp.data).as_deref(),
+            Some("V2.2.4.240311")
         );
+        assert_eq!(
+            decode_text_record(&sn_resp.data).as_deref(),
+            Some("V1205203_2346")
+        );
+        let (state, _) =
+            parse_response(&hex("01 04 01 00 89 41"), &read_record(REC_STATE)).unwrap();
+        let (max, _) = parse_response(&hex("01 03 01 10 84 f1"), &read_max_current()).unwrap();
+        let (err, _) = parse_response(&hex("01 04 01 00 89 41"), &read_record(REC_ERROR)).unwrap();
+        let s = GunStatus::from_core(&state, &max, &err, None, None).unwrap();
+        assert_eq!(s.state, 0x00);
+        assert_eq!(s.max_current_a(), Some(16));
+        assert_eq!(s.power_w(), None);
+    }
+
+    #[test]
+    fn charging_power_from_the_decoded_measurement_records() {
+        // Real charged sample: V1=228.5 I1=5.95 V2=228.4 I2=5.83 V3=228.4 I3=5.86.
+        let r = |be: [u8; 4]| resp(0x04, &be);
+        let mv = resp(0x04, &[67, 100, 125, 124]);
+        let mi1 = resp(0x04, &[64, 190, 108, 175]);
+        let mi2 = resp(0x04, &[64, 186, 106, 9]);
+        let mi3 = resp(0x04, &[64, 187, 103, 124]);
+        let mv2 = resp(0x04, &[67, 100, 100, 88]);
+        let mv3 = resp(0x04, &[67, 100, 106, 40]);
+        let state = resp(0x04, &[0x02]);
+        let max = resp(0x03, &[0x06]);
+        let err = resp(0x04, &[0x00]);
+        let _ = r;
+        let s = GunStatus::from_core(
+            &state,
+            &max,
+            &err,
+            None,
+            Some([&mv, &mi1, &mv2, &mi2, &mv3, &mi3]),
+        )
+        .unwrap();
+        let p = s.power_w().unwrap();
+        assert!((p - 4028.0).abs() < 10.0, "power {p} ~ 4.0 kW");
     }
 
     fn open_pty() -> (std::fs::File, String) {
@@ -554,7 +690,7 @@ mod tests {
                 REC_SERIAL => vec![
                     1, 0x04, 13, b'E', b'V', b'0', b'0', b'0', b'1', 0x0d, 0, 0, 0, 0, 0, 0,
                 ],
-                REC_VERSION => vec![
+                REC_FIRMWARE => vec![
                     1, 0x04, 13, b'V', b'1', b'.', b'0', 0x0d, 0, 0, 0, 0, 0, 0, 0, 0,
                 ],
                 REC_STATE => vec![1, 0x04, 1, 0x02],

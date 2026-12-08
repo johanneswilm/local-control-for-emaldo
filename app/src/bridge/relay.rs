@@ -832,6 +832,38 @@ pub fn serve_control(bridge: Arc<Bridge>, relay: Arc<Relay>) -> std::io::Result<
                         let id = bridge.ident.get();
                         json!({"group": id.group_id, "override": relay.override_for_group(&id.group_id)})
                     }
+                    "ev_mode" => {
+                        // Send an EV charging-mode command to the module through
+                        // the live E2E session, as the phone app would.
+                        //   {"op":"ev_mode","kind":"instant_toggle","on":true}
+                        //   {"op":"ev_mode","kind":"instant","mode":4,"kwh":0}
+                        let kind = req.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+                        let picked: Option<(cmds::Cmd, Vec<u8>)> = match kind {
+                            "instant_toggle" => Some((
+                                cmds::C_EV_INSTANT_CHARGE,
+                                cmds::encode_ev_instant_charge(
+                                    req.get("on").and_then(|v| v.as_bool()).unwrap_or(true),
+                                ),
+                            )),
+                            "instant" => Some((
+                                cmds::C_EV_INSTANT,
+                                cmds::encode_ev_instant(
+                                    req.get("mode").and_then(|v| v.as_u64()).unwrap_or(4) as u8,
+                                    req.get("kwh").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
+                                ),
+                            )),
+                            _ => None,
+                        };
+                        match picked {
+                            Some((cmd, payload)) => {
+                                match crate::bridge::e2e::command(&bridge, &relay, cmd, &payload) {
+                                    Ok(pt) => json!({"ok": true, "reply_hex": lce_proto::codec::hex_encode(&pt)}),
+                                    Err(e) => json!({"ok": false, "error": e.to_string()}),
+                                }
+                            }
+                            None => json!({"ok": false, "error": format!("unknown ev kind {kind:?}")}),
+                        }
+                    }
                     "telemetry" => {
                         let now = unix_s();
                         let map = bridge.telemetry.read().unwrap();

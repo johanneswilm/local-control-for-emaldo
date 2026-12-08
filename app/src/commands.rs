@@ -193,14 +193,15 @@ pub fn dispatch(cmd: &str, args: &serde_json::Value, ctx: &CmdCtx) -> Result<Str
             hub.request(action, 0, ctx.source, wait)
         }
         "ev_mode" => {
-            let mode = args["mode"].as_str().ok_or("missing mode (auto|manual)")?;
-            let auto = match mode {
-                "auto" => true,
-                "manual" => false,
-                other => return Err(format!("invalid ev mode {other:?} (auto|manual)")),
+            let mode = args["mode"].as_str().ok_or("missing mode (manual|pv_excess|cheapest)")?;
+            let normalized = match mode {
+                "auto" | "pv_excess" | "surplus" => "pv_excess",
+                "manual" => "manual",
+                "cheapest" => "cheapest",
+                other => return Err(format!("invalid ev mode {other:?} (manual|pv_excess|cheapest)")),
             };
-            update_config(ctx, |c| c.hardware.ev_auto = auto)?;
-            Ok(format!("ev mode set to {mode}"))
+            update_config(ctx, |c| c.hardware.ev_charge_mode = normalized.to_string())?;
+            Ok(format!("ev mode set to {normalized}"))
         }
         "set_grid_limit" => {
             let w = args["watts"].as_i64().ok_or("missing watts")?;

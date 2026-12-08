@@ -234,6 +234,14 @@ pub struct EvState {
     pub updated_at: u64,
     pub online: bool,
     pub state: u8,
+    /// The gun reports its ready/active state (`0x02`), i.e. a session can run.
+    /// Idle with no car reports `0x00`.
+    pub ready: bool,
+    /// Charging power measured by the gun (Σ phase V·I), 0 when not charging.
+    pub charging_w: f64,
+    /// Amperes the main-fuse limiter allows right now (house load already
+    /// subtracted), independent of mode. `None`/0 when no fuse is configured.
+    pub fuse_headroom_a: u8,
     pub max_current_a: u8,
     pub serial: String,
     pub version: String,
@@ -243,6 +251,8 @@ pub struct EvState {
     pub desired_current_a: u8,
     pub blocked_reason: String,
     pub auto: bool,
+    /// Charge mode: manual | pv_excess | cheapest.
+    pub mode: String,
     pub session_started_at: u64,
 }
 

@@ -306,6 +306,7 @@ impl Handler for Ui {
             ("POST", "/api/v1/settings/selling_protection") => self.api_selling(&Ui::body_json(req)),
             ("POST", "/api/v1/settings/manual_selling") => self.api_manual_selling(&Ui::body_json(req)),
             ("POST", "/api/v1/settings/emergency_charge") => self.api_emergency(&Ui::body_json(req)),
+            ("POST", "/api/v1/settings/ev_mode") => self.api_ev_mode(&Ui::body_json(req)),
             ("POST", "/api/v1/settings/thirdparty_pv") => self.api_pv(&Ui::body_json(req)),
             ("POST", "/api/v1/refresh") => self.api_refresh(&Ui::body_json(req)),
             ("GET", "/api/v1/logs") => {
@@ -570,6 +571,47 @@ impl Ui {
             cmds::C_EMERGENCY_CHARGE,
             &payload,
             "emergency charge",
+        ))
+    }
+
+    /// Send an EV charging-mode command to the module, as the phone app does
+    /// over the cloud. `mode` selects the form:
+    ///   `instant_toggle` with `on` -> `0x29` Instant on/off;
+    ///   `instant` with `mode` (4=InstantFull, 5=InstantFixed) + `kwh` -> `0x31`.
+    fn api_ev_mode(&self, body: &Value) -> Resp {
+        let Some(relay) = self.relay() else {
+            return Resp::json(json!({"ok": false, "error": "relay not running"}).to_string().into_bytes());
+        };
+        let kind = body.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+        let (cmd, payload, label) = match kind {
+            "instant_toggle" => (
+                cmds::C_EV_INSTANT_CHARGE,
+                cmds::encode_ev_instant_charge(Ui::flag(body, "on")),
+                "EV instant toggle",
+            ),
+            "instant" => {
+                let mode = body.get("mode").and_then(|v| v.as_u64()).unwrap_or(4) as u8;
+                let kwh = body.get("kwh").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                (
+                    cmds::C_EV_INSTANT,
+                    cmds::encode_ev_instant(mode, kwh),
+                    "EV instant charge",
+                )
+            }
+            other => {
+                return Resp::json(
+                    json!({"ok": false, "error": format!("unknown ev kind {other:?} (instant_toggle, instant)")})
+                        .to_string()
+                        .into_bytes(),
+                )
+            }
+        };
+        Self::reply(crate::bridge::e2e::write_setting(
+            &self.bridge,
+            &relay,
+            cmd,
+            &payload,
+            label,
         ))
     }
 

@@ -1,5 +1,25 @@
-## Unreleased
+## v0.15.0 — 2026-12-08
 
+- **EV charging in the app.** A dedicated **EV charging tab** (driver role) with
+  live status (session, state, power, current, fuse headroom), Start/Stop, and a
+  current slider; the same controls over REST (`GET/POST /api/v1/ev`) and MQTT.
+  A **main-fuse limiter** keeps house load + EV under the grid connection:
+  `hardware.ev_grid_fuse_a` (per phase, e.g. 16 A) with a
+  `hardware.ev_fuse_reserve_a` safety margin (**default 2 A**) — both in
+  Settings. Every poll the EV current is set to `min(requested, fuse − margin
+  − house)`; it drops as the house load rises and returns when it falls, and
+  stops when no room is left. Verified live on a 3-phase unit: a kettle step
+  throttled the EV from 11 A down and back. Session state is re-adopted after a
+  driver restart (previously an orphaned session could not be throttled or
+  stopped), and `stop` always sends the frame when the gun is drawing. The car's
+  own charge limit is authoritative (commanded 8 A, car drew 6 A) and its SOC/
+  kWh target is not in the protocol, so charge completion is detected from the
+  current falling to ~0. EV **charge modes** in the tab: *manual*, *PV excess
+  only* (never buy grid power for the car) and *cheapest hours* (deliver a kWh
+  target by a "ready by" time, from the price forecast), plus **auto-start on
+  plug-in vs. wait for the Start button** and a **max-current cap**. The house
+  load is derived from PV + grid − battery (not grid − EV), so the fuse limiter
+  stays correct at night when the battery discharges.
 - EV groundwork, all behind the default-off `hardware.ev_enabled`
   (`docs/EV_PROTOCOL.md`): the charger's serial client
   (`01 04 00 rr`-style frames, CRC high byte first — the reverse of the
@@ -8,7 +28,30 @@
   inverter-health interlocks, a transport watchdog and a port lock;
   commands over CLI, web (`GET/POST /api/v1/ev`) and MQTT (`cmd/ev_*`) with
   Home Assistant entities once the charger answers; every EV command lands
-  in the write journal. No part of it has touched a real charger yet.
+  in the write journal.
+- EV client corrected against the first real-hardware capture (2026-12-08,
+  cable in, no car): `0x34` is the **firmware** record and `0x35` the
+  **serial** (they were swapped); the status read no longer requires the gun
+  to report the active state `0x02` — an idle gun answers `0x00` and still
+  serves state, max current and error, so `lce --ev-probe` now succeeds on a
+  healthy idle charger; the status block (`0x06`) and the six measurement
+  records (`0x00`..`0x05`) are read best-effort and only appear once a
+  session is active, so an idle probe is not failed by their absence; the
+  error record is a single byte on the real gun and is zero-padded.
+  Telemetry now carries `ev.ready` (the gun's `0x02` state).
+- **EV charging proven on real hardware (2026-12-08):** a car charged at 6 A
+  three-phase (~228 V, ~6 A/phase, ~4.0 kW) driven directly by the gun
+  control (set current → start), with the MCU dead and the vendor app
+  stopped. The six measurement records are decoded — `0x00/02/04` are the
+  L1/L2/L3 voltages and `0x01/03/05` the currents, each a big-endian
+  IEEE-754 f32 — and `GunStatus::power_w()` sums V·I into `ev.charging_w`.
+  The start write's `ff ff` ACK is **not** a refusal (it is the normal
+  write-ACK, same as stop); a start now only errors on an all-`ff` *data*
+  reply. **To start:** set the current first (moves the gun to state `0x02`),
+  then start — starting without setting current is ignored. The vendor app
+  itself never starts on its own: it waits for a cloud EV-mode command
+  (`0x29`/`0x31`). Full details in `docs/EV_PROTOCOL.md`. A live overnight run
+  of the auto modes against a real car remains to be observed.
 # Changelog
 
 Dated entries, newest first.

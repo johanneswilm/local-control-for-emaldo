@@ -5,72 +5,29 @@ not kept in this file: their mechanics are folded into the current-state docs
 (`REGISTERS.md`, `PANEL_UC8276.md`, `DRIVER_OPERATION.md`) and the change
 history lives in `CHANGES.md`.
 
-## 1. EV charging: no field test, no live data source
-- The panel's Vehicle value and the `vehicle_w` telemetry field stay 0:
-  no charging power can be measured yet.
-- This unit has a built-in EV charger, but its port has never answered on
-  the real unit: standard Modbus reads got nothing, and a 45 s passive read
-  with the cable plugged in showed 0 bytes. The charger uses its own compact
-  frames with the checksum's bytes reversed (`EV_PROTOCOL.md`), which is the
-  likely reason standard requests were ignored.
-- The vendor app's request frames are known: captured from v2.35.3 in the
-  emulator, with the same constants in v2.35.7 and v2.36.8. Our driver has a
-  client for them (`app/src/ev.rs`), switched off by default behind
-  `hardware.ev_enabled`.
-- **What is missing before EV charging can really run:**
-  - **A reply from a real charger has never been seen.** The reply formats in
-    the client come from the vendor app's parser and from stand-ins. The
-    first `lce --ev-probe` on the unit decides whether they are right; a
-    timeout means they are not.
-  - **The status records are not understood**, so nothing can tell the driver
-    whether a cable is connected, a car is attached or charging is running.
-    Needs one read-only probe with the cable plugged in, then with the car
-    attached, comparing the records. Until then `session` in the telemetry
-    reflects what we commanded and transport health, not what the charger
-    does.
-  - **The MCU side is unresolved.** The app sends `0x0008` and `0xFF11` to
-    the MCU and reads gun status with `0x100A`; the inverter telemetry on
-    this unit has never shown the gun-present flag — and Bmtp itself is
-    silent (issue 3). Until a probe with the car attached shows otherwise,
-    assume the EV stage has to be enabled before the charger delivers power.
-  - **Control logic is built but unproven.** Surplus-charging auto mode,
-    manual start/stop/current, window, grid-import limit and the inverter
-    health gate exist (`app/src/ev_ctrl.rs`); none has run against a real
-    charger, and the vendor's own session semantics (app-driven sessions,
-    `EvChargeSetting`/`SetEvInstantCharge`) may still differ.
-  - **No web UI tile.** The REST API (`GET/POST /api/v1/ev`), the MQTT
-    commands and the Home Assistant entities are the interface.
-  - **Locking was never observed.** The car did not lock the connector on
-    2026-12-07. With this connector type the car operates the lock, and many
-    cars lock only once they detect an active charging point (general
-    knowledge, not tested here), so an inactive charger is the likely cause.
-  - **The port must be free:** vendor app stopped, and the device node
-    present after a CH9344 re-enumeration.
-- **Live test 2026-12-07 (EV cable in, car asking to charge):** the Volvo
-  went "plugging in", yet the unit showed **no LED change** (`ev_red`/
-  `ev_green` 0), **no CH9344 port opened by any process**, and a 45 s
-  read of `/dev/ttyCH9344USB4` produced **0 bytes**. No software was
-  driving the charger during that test, so the passive read says nothing
-  about what the charger answers.
-- **Vendor-app window 2026-12-08 (egress blocked, battery charged, driver
-  stopped):** the vendor app (v2.35.5, live binary `/root/bin/app`) started
-  from a cold boot with the full vendor stack, logged `device_id`, and
-  stayed up (an earlier "silent exit" reading was our own process-name
-  error: the live app is `/root/bin/app`, not the emulator's
-  `/app/emaldo_iot_fw`). It holds `/dev/mcu1` and **no CH9344 port at all**,
-  and the EV LEDs stayed 0/0 the whole time.
-- **Charger probe sweep 2026-12-08 (cable seated, app running):** the EV
-  identity read was tried on **all eight CH9344 ports (USB0-USB7)** and on
-  USB4 repeatedly — every port answers `timeout`, no identity, no status.
-  So the charger's controller does not speak our (vendor-derived) frames
-  anywhere on the hub today, with the cable seated and the vendor app up.
-  Remaining explanations: the EV stage has to be enabled first (MCU link,
-  cloud, or a vendor handshake we have not replicated), or the charger
-  needs power from a stage that is off. Bmtp stayed silent throughout
-  (issue 3).
-- The emulator can now produce the vendor app's gun traffic
-  (`EV_PROTOCOL.md` "Reproducing the capture"). The stand-in values are
-  guesses, not charger data.
+## 1. EV charging: working; a few UX/validation items remain
+- **2026-12-08: EV charging works end to end on the real unit.** The gun
+  answers every frame; a car charged three-phase driven directly by our gun
+  control (set current → start), independent of the (dead) MCU and with the
+  vendor app stopped. Protocol, measurement records (per-phase V/I,
+  big-endian float32) and the start sequence are confirmed on hardware
+  (`docs/EV_PROTOCOL.md`). The driver client (`app/src/ev.rs`) matches, the
+  web EV tab + REST + MQTT are the interface, and `ev.charging_w`/`vehicle_w`
+  carry the measured charge, so `session`, `ready` and power are live.
+- Main-fuse limiter (`ev_grid_fuse_a` + `ev_fuse_reserve_a`) keeps house + EV
+  under the grid connection and is verified live (kettle step throttles the
+  EV). It uses the derived `load` (PV + grid − battery) minus the EV, so it is
+  correct at night when the battery discharges (a `grid − ev` formula would
+  fake free headroom — fixed and regression-tested).
+- **Still open (none block charging):**
+  - **Live overnight run** of the auto modes (PV-excess, cheapest-hours-to-
+    deadline) against a real session — unit-tested, but not yet observed
+    driving a car through a full scheduled night.
+  - **Connector locking** is car-side and not commanded by the box; harmless
+    for charging.
+  - **Gun-present flag / gun LEDs** (`0x1012`, `0x100a`) live behind the dead
+    MCU link (issue 3); charging does not need them.
+
 ## 2. Unvalidated fields in the 0x0FA0 gauge block
 - `0x0FB2` (constant ≈ −1550, purpose unknown), `0x0FBE` (temperature-ish,
   scale unconfirmed), `0x0FA5..0x0FAD` (names unknown), and the SOC candidate
@@ -100,9 +57,11 @@ history lives in `CHANGES.md`.
   power cycle with the vendor stack booting and the cable seated. Result:
   Bmtp answered nothing in either case (probe before, during and after;
   zero responses). The app survives both boots (the earlier "silent
-  exit" was our own process-name error) and parks on its MCU stage with
-  eight open `/dev/mcu1` descriptors and no serial ports — it never
-  reaches the hardware or EV stage while Bmtp is dead. The link has now
+  exit" was our own process-name error). Correction (2026-12-08): it does
+  **not** park on the MCU stage — it opens `/dev/mcu1`, reads the cached
+  snapshot once, issues no further ioctls, and proceeds to the hardware/EV
+  stage and drives the EV gun. The MCU link is effectively separate from and
+  not required by the EV path. The link has now
   failed to revive on two consecutive power cycles (it revived on the
   two earlier ones), so the "power cycle fixes it" rule no longer holds
   and a failing sidecar is the leading explanation. Capturing the app's

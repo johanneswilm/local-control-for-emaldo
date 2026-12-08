@@ -160,7 +160,7 @@ example:
       "meter_port": "/dev/ttyCH9344USB1",
       "ev_enabled": false,             // EV charger client; never tested on hardware (docs/EV_PROTOCOL.md)
       "ev_port": "/dev/ttyCH9344USB4",
-      "ev_auto": false                 // surplus charging, 6-16 A; window/limits: docs/EV_PROTOCOL.md
+      "ev_charge_mode": "manual",      // manual | pv_excess | cheapest; docs/EV_PROTOCOL.md
     },
 
     "prices": { "enabled": true, "area": "SE4", "currency": "EUR" },   // Nordpool, keyless

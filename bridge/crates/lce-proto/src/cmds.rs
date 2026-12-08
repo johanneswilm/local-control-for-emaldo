@@ -518,6 +518,25 @@ pub fn encode_emergency_charge(on: bool, start_unix: u32, end_unix: u32) -> Vec<
     p
 }
 
+/// `0x29` SET_EVCHARGINGMODE_INSTANTCHARGE: toggle Instant mode (1) or return
+/// to the last smart mode (0). One byte.
+pub fn encode_ev_instant_charge(instant_on: bool) -> Vec<u8> {
+    vec![u8::from(instant_on)]
+}
+
+/// `0x31` SET_EVCHARGINGMODE_INSTANT: pick an instant mode directly.
+/// `mode` is 1-based (4=InstantFull, 5=InstantFixed); `fixed_kwh` is only used
+/// for InstantFixed (0 for InstantFull), and `consume_flag` is 1 unless the
+/// mode is InstantFixed, matching the vendor app.
+pub fn encode_ev_instant(mode: u8, fixed_kwh: u32) -> Vec<u8> {
+    let is_fixed = mode == 5;
+    let consume = u8::from(!is_fixed);
+    let kwh = if is_fixed { fixed_kwh } else { 0 } as u16;
+    let mut p = vec![mode.saturating_sub(1), consume];
+    p.extend_from_slice(&kwh.to_le_bytes());
+    p
+}
+
 /// `0x05` set_virtualpowerplant: needs the account user_id for authorisation.
 pub fn encode_vpp(on: bool, user_id: &str) -> Vec<u8> {
     if user_id.is_empty() {

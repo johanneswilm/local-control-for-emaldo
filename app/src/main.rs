@@ -31,6 +31,7 @@ mod dp;
 mod eds;
 mod ev;
 mod ev_ctrl;
+mod ev_schedule;
 mod font;
 mod geo;
 mod mcu;
@@ -1446,7 +1447,7 @@ fn main() {
             cfg0.hardware.ev_port,
             cfg0.hardware.ev_baud,
             cfg0.hardware.ev_poll_interval_secs,
-            if cfg0.hardware.ev_auto { "on" } else { "off" }
+            cfg0.hardware.ev_charge_mode
         );
         ev_ctrl::start(store.clone(), telem.clone(), state_dir.clone(), ev_rx);
     }

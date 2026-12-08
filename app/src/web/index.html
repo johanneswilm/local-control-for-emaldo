@@ -163,6 +163,7 @@ body:not(.adv) [data-adv] { display:none !important; }
     <button data-tab="overview" class="on">Overview</button>
     <button data-tab="history" data-pane="history">History</button>
     <button data-tab="plan" data-pane="plan">Plan</button>
+    <button data-tab="ev" data-pane="ev">EV charging</button>
     <button data-tab="schedule" data-pane="schedule">Schedule</button>
     <button data-tab="settings" data-pane="settings">Settings</button>
     <button data-tab="system" data-pane="system" data-adv>System</button>
@@ -297,6 +298,66 @@ body:not(.adv) [data-adv] { display:none !important; }
       (default 30 days); older days are rolled up into one line per day. Everything
       is local — nothing is uploaded.</p>
     <a id="hist-export" class="ghost" href="/api/v1/history/export" download="emaldo-history.jsonl">Download full history (JSONL)</a>
+  </div>
+</section>
+
+<!-- ------------------------------------------------------------ EV charging -->
+<section id="ev" hidden>
+  <div class="card">
+    <h2>EV charging <span class="pill" id="ev_pill">…</span></h2>
+    <div id="ev_body" class="muted small">no EV charger</div>
+  </div>
+
+  <div class="card" id="ev_ctrl" hidden>
+    <h2>Charge mode</h2>
+    <div class="row">
+      <div>
+        <label class="small">When plugged in</label>
+        <select id="ev_mode">
+          <option value="manual">Manual — only when I press Start</option>
+          <option value="pv_excess">Only PV excess — never buy grid power for the car</option>
+          <option value="cheapest">Cheapest hours — be ready by a time</option>
+        </select>
+      </div>
+      <div id="ev_target_box" style="display:none">
+        <label class="small">Ready by (local time)</label>
+        <input id="ev_ready_by" type="time" value="07:00">
+        <label class="small" style="margin-left:12px">Energy to add (kWh)</label>
+        <input id="ev_target_kwh" type="number" min="0" step="0.5" value="0" style="width:80px">
+      </div>
+      <div>
+        <label class="small">Max current cap (A, 0 = charger/fuse)</label>
+        <input id="ev_max_a" type="number" min="0" max="16" step="1" value="0" style="width:70px">
+      </div>
+    </div>
+    <p class="small" style="margin:12px 0 6px">On plug-in:</p>
+    <label class="small" style="margin-right:18px"><input type="radio" name="ev_autostart" id="ev_autostart_on" value="1"> Start automatically</label>
+    <label class="small"><input type="radio" name="ev_autostart" id="ev_autostart_off" value="0"> Wait for me to press Start</label>
+    <p style="margin:14px 0 0"><button id="ev_save_settings" class="primary">Save</button>
+      <span id="ev_settings_msg" class="small muted"></span></p>
+  </div>
+
+  <div class="card" id="ev_manual" hidden>
+    <h2>Manual control</h2>
+    <div class="row">
+      <div id="ev_start_box"><button id="ev_start" class="primary" style="margin:0">Start charging</button></div>
+      <div><button id="ev_stop" style="margin:0">Stop</button></div>
+      <div>
+        <div class="muted small">Charging current</div>
+        <input id="ev_amps" type="range" min="6" max="16" step="1" style="width:160px;vertical-align:middle">
+        <b id="ev_amps_val">6</b> A
+      </div>
+    </div>
+    <p class="muted small" style="margin:8px 0 0">Main fuse, fuse safety margin and EV phases are in
+      <a href="#" onclick="return false" title="Settings → Battery / hardware">Settings</a>.</p>
+    <p class="muted small" id="ev_msg" style="margin:12px 0 0"></p>
+  </div>
+
+  <div class="card">
+    <h2>How it works</h2>
+    <p class="small muted" style="margin:0">The battery controls the EV charger directly over its serial
+    link, independent of the cloud. The house supply (main fuse) is always protected: the car charges at
+    the lowest of its own limit, your current cap, the fuse headroom and, in PV mode, the solar surplus.</p>
   </div>
 </section>
 
@@ -529,6 +590,9 @@ body:not(.adv) [data-adv] { display:none !important; }
     <h3>Battery / hardware</h3>
     <div class="row">
       <div data-adv><label>Hardware profile</label><select id="cfg_profile"><option value="powercore2">Power Core 2.0</option></select></div>
+      <div><label>Main fuse / grid connection (A)</label><input id="cfg_grid_fuse" type="number" min="0" max="100" step="1" value="16" title="Your house's main fuse, per phase (e.g. 16 A in Sweden). The house load plus the EV never exceed it — the EV is throttled to the remaining headroom. 0 disables the limit."></div>
+      <div><label>Fuse safety margin (A)</label><input id="cfg_fuse_reserve" type="number" min="0" max="10" step="1" value="2" title="Keep this many amps below the fuse so a sudden house load that lands between meter updates stays under the fuse. Default 2 A; lower it if you know your fuse type (e.g. a slow smältsäkring tolerates short overloads)."></div>
+      <div><label>EV phases</label><select id="cfg_ev_phases"><option value="1">1-phase</option><option value="3">3-phase</option></select></div>
       <div><label>Reserve (%)</label><input id="cfg_reserve" type="number" value="15"></div>
       <div><label>Absolute min SOC (%, always defended)</label><input id="cfg_absmin" type="number" value="10"></div>
       <div><label><input id="cfg_emerg" type="checkbox"> Emergency recharge below the absolute min</label>
