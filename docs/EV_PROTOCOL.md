@@ -14,6 +14,23 @@ now decoded: alternating phase voltage/current as big-endian float32, ~228 V
 and ~6 A per phase, ~4.0 kW at 6 A. Everything below except the cloud-driven
 EV-mode command is confirmed on hardware.
 
+> **The gun needs an enable handshake we don't yet send (2026-12-08, later).**
+> After the cabinet was closed and the car unplugged/re-plugged, the gun
+> stopped answering USB4 — reads and writes time out — while the port,
+> `con_power`, and the CH9344 are all fine. Vendor-app strings show why:
+> before charging, the app performs an **EV-gun `Hello` + `LightMode`
+> ("say hello" / `EVGun SetLightMode`)** step, and that step goes through the
+> **sidecar MCU** (`p.Hermes.LInControl`, `SidecarSetLightMode`,
+> `(*hermes).SidecarReadEVLightMode`, `httpBasedSidecar`), **not** the USB4
+> serial link. There is even a `redlightworkaround` package tying into the gun
+> LED. The USB4 serial protocol we decode is only the *data/poll* layer; the
+> gun only answers it once the sidecar has done Hello/SetLightMode. On this
+> unit the sidecar/Bmtp link is dead (ISSUES 3), so we cannot re-send the
+> enable after a gun reset — which is why it worked today only while the gun
+> was still in the state the vendor stack had put it in. Until we replicate
+> Hello/SetLightMode (via a revived sidecar, or by finding it is *also*
+> accepted on USB4), EV charging cannot be brought up from a fresh gun reset.
+
 ## Status at a glance
 
 | Fact | Basis |
