@@ -35,17 +35,27 @@ history lives in `CHANGES.md`.
   None of them feed live control; battery/grid truth is CAN + b-sensor.
 
 ## 3. Sidecar Bmtp layer silent (Din layer alive)
-- **Reboot test 2026-12-08 21:02 (mcu_control enabled, driver sends
-  0xFF11/0x0008/0x0006):** the driver's control burst fired right after
-  `MCU connected`, but the sidecar **answered nothing even in the boot
-  window** — `0x1003`/`0xFF11` time out, `mcu_ioctl 1436` fires every second
-  and gets no reply, no `MCU telemetry online`. The EV gun stayed silent on
-  USB4 (all bauds, LEDs 0, `con_power=1`). So on this unit the sidecar no
-  longer answers even briefly at boot (earlier today it answered for a few
-  seconds at 14:19). Sending the correct control loop is necessary but not
-  sufficient: the sidecar itself has now failed. The gun cannot be re-enabled
-  until the sidecar responds (firmware/SWD route, issue 4).
-
+- **Correction 2026-12-08 21:03 — the sidecar is NOT dead; it is healthy.**
+  After the reboot the kernel module `mcu_driver.ko` is successfully polling
+  the MCU over its **Din** layer: dmesg shows `Din_data_analysis ... memmove`,
+  `Din_xor=`, and **`do not find header` count = 0**; `mcu_ioctl 1436` runs
+  every ~0.8 s and is answered. Sysfs is live: `mcu_mode=release_app`,
+  `mcu_version=1.0.4`, `hardware_version=2`, `mcu_status=1 1 1`, inverters
+  `1 1 1`, `con_power=1`. So the MCU behaves the same as under the vendor app —
+  it is a healthy component, not a fault. The earlier "dead" reading was our
+  **raw Bmtp writes on `/dev/mcu1`/`/dev/ttymxc2`**, which are the *wrong
+  interface*: the kernel driver owns the UART and speaks **Din via
+  `ioctl 0x1436`**, exposing state through sysfs. Userspace must read sysfs /
+  use the ioctl, not push raw frames. Our `mcu_control` raw burst is therefore
+  ineffective here (harmless; leave it off).
+- **The EV LEDs are the LightMode control and are writable:** `ev_red`/
+  `ev_green` are rw sysfs nodes (this is the vendor `setLightMode`/
+  `ForceSettingLightMode`/`redlightworkaround`). Writing them works and holds.
+  But the gun still does **not** answer USB4 in any LED state — so the gun's
+  serial availability is gated by something else, not the LEDs.
+- **`temperature = -999.00`** persists (a sentinel = "no reading"), consistent
+  with the EV-gun controller not reporting to the MCU. This is the strongest
+  current lead for what is actually missing.
 
 - **What the vendor app sends the MCU, captured in the emulator (2026-12-08).**
   With `fake_mcu.py` stubbing `/dev/ttymxc2`, the app's MCU conversation was
