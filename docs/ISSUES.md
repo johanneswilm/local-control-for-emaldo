@@ -53,6 +53,30 @@ history lives in `CHANGES.md`.
   `ForceSettingLightMode`/`redlightworkaround`). Writing them works and holds.
   But the gun still does **not** answer USB4 in any LED state — so the gun's
   serial availability is gated by something else, not the LEDs.
+- **MCU ABI fully mapped from `mcu_driver.ko` (2026-12-08, 21:15).**
+  - `mcu_ioctl`: logs `mcu_ioctl 1436` on **every** call (a fixed label, not
+    the cmd). The only recognised cmd is **`0x40047400`** (`_IOW('t',0x74,u8)`):
+    it `copy_from_user`s **one byte**; if `1` → `Din_updata_mode` (YMODEM
+    update), else stores the byte as the update-mode flag. There is **no**
+    general Din/EV ioctl and **no** read ioctl.
+  - Sysfs writes compare against **ASCII `'1'`(0x31)/`'0'`(0x30)**: `con_power`,
+    `ev_red`, `ev_green`, `inverter_*`, `network_4g_power`, `updata_mode`
+    (only `1`), `mcu_rst` (schedules a GPIO pulse via `rst_work`).
+  - **The kernel driver does NOT self-poll the MCU.** With no process holding
+    `/dev/mcu1` there is zero `Din_data`/ioctl activity and `temperature` stays
+    `-999`. All MCU traffic is driven by the process that opens the device.
+    (The ~2/s `mcu_ioctl 1436` we saw were **our own `lce`** — its
+    `TIOCSRS485` on open hitting the char device; not a vendor heartbeat.)
+  - **`write()` to `/dev/mcu1` does forward to the MCU UART** (dmesg shows
+    `uart_init_buffer`/`imx_uart_set_clk line=1 baud=115200` on write). So raw
+    Din/Bmtp writes are possible, but the **MCU is not replying** to our frames
+    (`temperature=-999`), which is why our `--ev-probe`/`--mcu-send` time out.
+  - **Open question / next:** get a Din *reply* from the MCU. Either our
+    frame format/checksum differs from what the MCU expects, or the MCU only
+    answers a specific first request. The emulator's `fake_mcu.py` shows the
+    exact Bmtp request the vendor app sends (`0x1003` first) and the reply
+    layout — comparing our on-wire bytes to that is the next step.
+
 - **`/dev/mcu1` is an ioctl device, not a frame stream (mcu_driver.ko RE).**
   The kernel module exposes two ioctls: `0x1436` (1436) → `Din_updata_mode`
   (enter YMODEM firmware-update mode) and `0x1441` (1441) → the status/control
