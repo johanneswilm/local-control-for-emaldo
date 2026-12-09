@@ -239,6 +239,14 @@ body:not(.adv) [data-adv] { display:none !important; }
           <text x="400" y="332" class="node-label" text-anchor="middle">Load</text>
           <text id="v_load" x="400" y="352" class="node-val" text-anchor="middle">–</text>
         </g>
+        <!-- EV charger (bottom-right); shown only when an EV charger is present -->
+        <g id="n_ev" hidden>
+          <path id="a_ev" class="arc" style="stroke:var(--acc2)" d="M320 180 C 380 200, 470 210, 560 210"/>
+          <rect x="510" y="250" width="52" height="60" rx="8" fill="#0c2233" stroke="var(--acc2)" stroke-width="1.5"/>
+          <path d="M532 262 l-3 14 h8 l-3 16" fill="none" stroke="var(--acc2)" stroke-width="2"/>
+          <text x="536" y="240" class="node-label" text-anchor="middle">EV</text>
+          <text id="v_ev" x="536" y="326" class="node-val" text-anchor="middle">–</text>
+        </g>
       </svg>
     <div class="soc-bar"><span id="soc_bar" style="width:0%"></span></div>
     <div class="legend">
@@ -599,6 +607,10 @@ body:not(.adv) [data-adv] { display:none !important; }
     <button id="backtest-run" class="ghost">Run backtest (no battery vs greedy vs DP)</button>
     <p class="muted small" id="backtest_msg"></p>
     <h3>Battery / hardware</h3>
+    <div class="row">
+      <div><label><input id="cfg_ev_present" type="checkbox"> EV charger present</label>
+        <span class="muted small">— show the EV tab, add EV to the overview graph and the e-ink screen, and poll the charger. Off hides EV everywhere and stops polling.</span></div>
+    </div>
     <div class="row">
       <div data-adv><label>Hardware profile</label><select id="cfg_profile"><option value="powercore2">Power Core 2.0</option></select></div>
       <div><label>Main fuse / grid connection (A)</label><input id="cfg_grid_fuse" type="number" min="0" max="100" step="1" value="16" title="Your house's main fuse, per phase (e.g. 16 A in Sweden). The house load plus the EV never exceed it — the EV is throttled to the remaining headroom. 0 disables the limit."></div>

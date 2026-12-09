@@ -157,7 +157,11 @@ pub struct HardwareConfig {
     pub meter_slave: u8,
     #[serde(default = "default_meter_interval")]
     pub meter_interval_secs: u64,
-    #[serde(default)]
+    /// An EV charger is present (the toggle on the EV tab / Settings). This is
+    /// the single visibility + polling switch: when off the EV tab, the
+    /// overview EV node and the e-ink Vehicle row are hidden and the gun is not
+    /// polled. Default **on** (a charger is assumed present).
+    #[serde(default = "default_true")]
     pub ev_enabled: bool,
     #[serde(default = "default_ev_port")]
     pub ev_port: String,
@@ -1300,7 +1304,7 @@ impl Default for HardwareConfig {
             meter_baud: default_meter_baud(),
             meter_slave: default_meter_slave(),
             meter_interval_secs: default_meter_interval(),
-            ev_enabled: false,
+            ev_enabled: true,
             ev_port: default_ev_port(),
             ev_baud: default_ev_baud(),
             ev_timeout_ms: default_ev_timeout_ms(),

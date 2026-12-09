@@ -1,5 +1,19 @@
 ## Unreleased
 
+- **"EV charger present" is an explicit setting (default on), not
+  auto-detected.** The gun cannot be seen over RS485 until the inverter rail
+  is up, so detection was unreliable ("tab vanishes with no cable"). Settings →
+  Battery/hardware now has an **EV charger present** toggle (`hardware.
+  ev_enabled`, default **true**). On: the EV tab shows, the overview flow gets
+  an **EV node** and a Power row, and the e-ink shows the **Vehicle** row. Off:
+  all three disappear and the gun is not polled.
+- **IoT button with no car reverts.** A button-started session that finds no
+  car (gun never ready) is now stopped after a ~20 s grace and goes back to the
+  previous state ("no car on the charger; reverting button start"); a press
+  while already charging is ignored instead of resetting the current.
+
+## Unreleased
+
 - **IoT button starts EV charging (optional).** The front-panel IoT button
   is GPIO `gpiochip0` line 27 (active-high, idle low) — the vendor `monitor`
   read the same line via libgpiod and used a long press for a factory reset.

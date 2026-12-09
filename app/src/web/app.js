@@ -516,6 +516,7 @@ function renderDriverState(st) {
   $("power").innerHTML = kv([
     ["solar", fmtkW(pv)], ["grid", fmtkW(grid) + (grid > 0 ? " import" : grid < 0 ? " export" : "")],
     ["battery", fmtkW(bat)], ["load", fmtkW(load)],
+    ["EV", (st.ev && st.ev.enabled) ? fmtkW(st.vehicle_w || 0) : undefined],
     ["updated", new Date((st.updated_at || 0) * 1000).toLocaleTimeString()],
   ]);
   const pol = st.policy || {};
@@ -536,9 +537,17 @@ function renderDriverState(st) {
     ["inverters", (st.inverters || []).map((i) => i.index + (i.running ? "✓" : "✗")).join(" ") || "–"],
   ]);
 
+  // EV node in the flow graph + a Power row, only when a charger is present.
+  const evOn = !!(st.ev && st.ev.enabled);
+  const veh = st.vehicle_w || 0;
+  const nEv = $("n_ev");
+  if (nEv) nEv.hidden = !evOn;
+  if ($("v_ev")) $("v_ev").textContent = fmtkW(veh);
+  setArc("a_ev", evOn && Math.abs(veh) > 20);
   renderHero(pv, grid, bat, load, soc,
     "updated " + new Date((st.updated_at || 0) * 1000).toLocaleTimeString() +
     " · MCU " + (st.mcu && st.mcu.present ? "present" : "absent") +
+    (evOn ? " · EV " + fmtkW(veh) : "") +
     (st.faults && st.faults.length ? " · FAULTS: " + st.faults.join(", ") : ""));
 
   // Device tree, the same grouping the original page had.
@@ -589,19 +598,16 @@ function renderEv(ev) {
   const body = $("ev_body"), ctrl = $("ev_ctrl"), pill = $("ev_pill");
   const tab = document.querySelector('nav button[data-tab="ev"]');
   if (!body) return;
-  // "No charger" = EV is disabled, or it was polled and no gun answered its
-  // identity query (nothing physically on the RS485 link). Until the first
-  // poll completes we keep the tab visible so it is not hidden on start-up.
-  const harnessAbsent = !ev || ev.enabled === false || (ev.probed && ev.present === false);
+  // Visibility is an explicit setting ("EV charger present"), not auto-detected
+  // — the gun cannot be seen over RS485 until the rail is up, so detection is
+  // unreliable. `ev.enabled` is the config switch (default on).
+  const off = !ev || ev.enabled === false;
   if (tab && ROLE === "driver") {
-    tab.hidden = harnessAbsent;
-    // If the EV tab is the one currently shown, move away before hiding it.
-    if (harnessAbsent && tab.classList.contains("on")) show("overview");
+    tab.hidden = off;
+    if (off && tab.classList.contains("on")) show("overview");
   }
-  if (!ev || harnessAbsent) {
-    body.innerHTML = ev && ev.enabled
-      ? '<span class="muted">No EV charger detected on the RS485 link.</span>'
-      : '<span class="muted">No EV charger configured. Enable it in Settings (hardware.ev_enabled), with the vendor app stopped.</span>';
+  if (off) {
+    body.innerHTML = '<span class="muted">No EV charger configured. Turn on "EV charger present" in Settings.</span>';
     if (ctrl) ctrl.hidden = true;
     if ($("ev_manual")) $("ev_manual").hidden = true;
     if (pill) { pill.textContent = "absent"; pill.className = "pill"; }
@@ -1602,6 +1608,7 @@ function fillSettingsFields(CFG) {
   if ($("cfg_grid_fuse")) $("cfg_grid_fuse").value = hw.ev_grid_fuse_a ?? 0;
   if ($("cfg_fuse_reserve")) $("cfg_fuse_reserve").value = hw.ev_fuse_reserve_a ?? 2;
   if ($("cfg_ev_phases")) $("cfg_ev_phases").value = String(hw.ev_phases || 1);
+  if ($("cfg_ev_present")) $("cfg_ev_present").checked = hw.ev_enabled !== false;
   $("cfg_can").value = String(!!hw.can_listen);
   $("cfg_can_poll").value = String(!!hw.can_poll);
   $("cfg_meter").value = String(!!hw.meter_enabled);
@@ -1763,6 +1770,7 @@ async function saveSettings() {
   if ($("cfg_grid_fuse")) c.hardware.ev_grid_fuse_a = Math.max(0, n("cfg_grid_fuse", 0));
   if ($("cfg_fuse_reserve")) c.hardware.ev_fuse_reserve_a = Math.max(0, n("cfg_fuse_reserve", 2));
   if ($("cfg_ev_phases")) c.hardware.ev_phases = Math.max(1, n("cfg_ev_phases", 1));
+  if ($("cfg_ev_present")) c.hardware.ev_enabled = $("cfg_ev_present").checked;
   c.device = Object.assign(c.device || {}, { name: $("cfg_device_name").value });
   if ($("cfg_emerg")) {
     c.policy.emergency_charge_enabled = $("cfg_emerg").checked;

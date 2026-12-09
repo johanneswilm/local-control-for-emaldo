@@ -173,7 +173,22 @@ fn run(cfg: Arc<ConfigStore>, telem: Arc<TelemStore>, ev_hub: Hub) {
                 continue; // turned off mid-press
             }
             if held.as_secs_f64() >= hw.ev_iot_hold_s.max(0.3) {
+                // A press while a session is already running would just reset
+                // the current; ignore it (the button is for starting).
+                let sess = telem.current().ev.session;
+                if matches!(
+                    sess.as_str(),
+                    "charging" | "starting" | "waking" | "stopping"
+                ) {
+                    telem.add_event(
+                        "info",
+                        "iot-button",
+                        format!("IoT button: ignored, session already {sess}"),
+                    );
+                    continue;
+                }
                 // Start charging (manual) the same way the web "Start" does.
+                // If no car answers, ev_ctrl reverts this (from_button grace).
                 let res = ev_hub.request(Action::Start, 0, "iot-button", Duration::from_secs(3));
                 let msg = match &res {
                     Ok(m) => format!("IoT button: start after {:.1}s — {m}", held.as_secs_f64()),

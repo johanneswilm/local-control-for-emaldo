@@ -110,6 +110,10 @@ struct Session {
     /// This session was adopted from a gun that was already charging (driver
     /// restart), not started by us. Only affects bookkeeping/logging.
     adopted: bool,
+    /// Started by the front-panel IoT button. A button press may have been
+    /// accidental, so a session that finds no car (gun never ready) is reverted
+    /// sooner than a deliberate web/MQTT start.
+    from_button: bool,
 }
 
 impl Session {
@@ -123,6 +127,7 @@ impl Session {
             low_surplus_streak: 0,
             no_draw_streak: 0,
             adopted: false,
+            from_button: false,
         }
     }
 }
@@ -914,19 +919,27 @@ fn tick(ctx: &Ctx, session: &mut Option<Session>, error_streak: &mut u32) {
                     .as_ref()
                     .and_then(|g| g.power_w())
                     .unwrap_or(0.0);
+                let car_ready = reading.status.as_ref().is_some_and(|g| g.is_ready());
                 let elapsed = telemetry::now_unix().saturating_sub(s.started_at);
+                // A button-started session that finds no car (gun never ready)
+                // is reverted after a shorter grace, so an accidental press does
+                // not keep the rail up for long.
+                let grace = if s.from_button { 20 } else { START_GRACE_SECS };
+                let no_car = drew_w < 200.0 || (s.from_button && !car_ready);
                 if s.phase == Phase::Charging && s.target_amps >= ev::MIN_CURRENT_A {
-                    if elapsed >= START_GRACE_SECS && drew_w < 200.0 {
+                    if elapsed >= grace && no_car {
                         s.no_draw_streak += 1;
                         if s.no_draw_streak >= COMPLETION_MISSES {
                             let sent = ctx.send_stop(&hw);
                             journal_send(ctx, "ev_gun_stop", 0, "policy", &sent, "car draw ended");
                             s.phase = Phase::Stopping;
                             s.target_amps = 0;
-                            blocked = Some(
+                            blocked = Some(if s.from_button && !car_ready {
+                                "no car on the charger; reverting button start".to_string()
+                            } else {
                                 "session ended: the car stopped drawing (charge complete)"
-                                    .to_string(),
-                            );
+                                    .to_string()
+                            });
                         }
                     } else {
                         s.no_draw_streak = 0;

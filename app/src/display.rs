@@ -382,7 +382,7 @@ impl Renderer {
             let fp = Self::state_fingerprint(&st, ups);
             if fp != last_fp {
                 last_fp = fp;
-                self.render(&mut cv, &st, ups);
+                self.render(&mut cv, &st, ups, hw.ev_enabled);
                 flush_diff(fb0, cv.shadow, Some(fd), mode);
                 bl.touch();
             }
@@ -475,7 +475,7 @@ impl Renderer {
                         white,
                         black,
                     };
-                    self.render(&mut cv, &st, ups);
+                    self.render(&mut cv, &st, ups, hw.ev_enabled);
                 }
                 let full = full_every > 0 && last_full.elapsed() >= Duration::from_secs(full_every);
                 bl.touch();
@@ -528,7 +528,7 @@ impl Renderer {
         )
     }
 
-    fn render(&self, cv: &mut Canvas, st: &crate::telemetry::State, ups: bool) {
+    fn render(&self, cv: &mut Canvas, st: &crate::telemetry::State, ups: bool, ev: bool) {
         // Full-frame repaint: e-ink keeps whatever is not rewritten, so every
         // element is drawn each time and the canvas is cleared first.
         for y in 0..cv.yres as i32 {
@@ -597,8 +597,14 @@ impl Renderer {
         // Vehicle is EV-gun load (0: no gun answers on this unit);
         // Addition is the balance residual (telemetry::addition_w).
         let k = if ups { st.keepon_w } else { 0.0 };
-        let addition = st.pv.power_w + st.grid.net_w - st.battery.power_w - st.vehicle_w - k;
-        let mut right = vec![("Vehicle", st.vehicle_w)];
+        // Vehicle row only when an EV charger is configured; with no charger
+        // the `vehicle_w` sink is always 0 and the row would be noise.
+        let veh = if ev { st.vehicle_w } else { 0.0 };
+        let addition = st.pv.power_w + st.grid.net_w - st.battery.power_w - veh - k;
+        let mut right = Vec::new();
+        if ev {
+            right.push(("Vehicle", veh));
+        }
         if ups {
             right.push(("KeepOn", st.keepon_w));
         }
