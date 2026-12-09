@@ -138,7 +138,6 @@ function renderHero(pv, grid, bat, load, soc, meta) {
 
 let FLOW_STYLE = "illustrated";
 let HERO_EV = { on: false, w: 0, inLoad: false }; // set by the role renderers
-let HERO_HINT = "";                                 // the policy's one-line why
 let HERO_LAST = null;                               // last renderHero figures
 const FI = {};                                      // element refs once built
 
@@ -253,8 +252,8 @@ function buildIllustrated(svg) {
   ${val("fi_v_ev", 310, 580, 900)}${val("fi_v_load", 690, 580, 900)}
   <rect id="fi_pill" x="389" y="430" width="222" height="42" rx="21" stroke-opacity="0.45"/>
   <text id="fi_state" x="500" y="457" text-anchor="middle" font-size="17" font-weight="800" letter-spacing="1.8"></text>
-  <text id="fi_copy" x="500" y="493" text-anchor="middle" font-size="14" fill="rgba(255,255,255,0.78)"></text>
-  <text id="fi_hint" x="500" y="516" text-anchor="middle" font-size="12" fill="rgba(250,204,21,0.72)"></text>`;
+  <text id="fi_copy" x="500" y="500" text-anchor="middle" font-size="19" fill="rgba(255,255,255,0.8)"
+    filter="url(#fi-text-shadow)"></text>`;
   svg.querySelectorAll("[id]").forEach((e) => { FI[e.id] = e; });
 }
 
@@ -311,8 +310,7 @@ function renderIllustrated(pv, grid, bat, load, soc) {
   FI.fi_state.setAttribute("fill", hub);
   FI.fi_state.textContent = !known ? "" : charging ? "CHARGING" : discharging ? "DISCHARGING" : "IDLE";
   FI.fi_copy.textContent = !known ? "" : charging ? "Charging at " + fiKw(b) + "."
-    : discharging ? "Discharging " + fiKw(b) + " into the home." : "Battery is holding steady.";
-  FI.fi_hint.textContent = HERO_HINT.length > 110 ? HERO_HINT.slice(0, 108) + "…" : HERO_HINT;
+    : discharging ? "Discharging " + fiKw(b) + "." : "Battery is holding steady.";
 
   const dim = "rgba(255,255,255,0.35)";
   const setVal = (id, w, colour) => { FI[id].textContent = fiKw(w); FI[id].setAttribute("fill", colour); };
@@ -354,9 +352,12 @@ function setFlowStyle(style) {
   if (HERO_LAST) renderHero(...HERO_LAST);
 }
 
+/// The policy's one-line "why", under the diagram in either style.
 function setHeroHint(text) {
-  HERO_HINT = text || "";
-  if (FI.fi_hint && FLOW_STYLE === "illustrated") FI.fi_hint.textContent = HERO_HINT.length > 110 ? HERO_HINT.slice(0, 108) + "…" : HERO_HINT;
+  const e = $("hero_why");
+  if (!e) return;
+  e.textContent = text || "";
+  e.hidden = !text;
 }
 
 /// Collapsible device rows (the original page's tree look).
@@ -720,6 +721,7 @@ function placeHero(view) {
   if (view === "login") {
     $("login").appendChild(hero);
     hero.hidden = true; // until there are figures to show
+    setHeroHint(""); // the policy's reasoning is for signed-in users
     refreshLive();
     liveTimer = setInterval(refreshLive, LIVE_POLL_MS);
   } else {

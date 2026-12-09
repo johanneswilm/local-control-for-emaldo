@@ -91,6 +91,7 @@
   /* Illustrated diagram (Settings → App → Power flow picture). */
   .flow-ill { width:100%; height:auto; max-height:600px; display:block; margin:0 auto; }
   .flow-ill .plasma { fill:none; stroke-width:3px; stroke-linecap:round; stroke-dasharray:40 100; animation: plasma 2s linear infinite; }
+  .hero .why { text-align:center; margin:6px 0 0; font-size:14px; color:var(--fg); }
   @keyframes plasma { from { stroke-dashoffset: 140; } to { stroke-dashoffset: 0; } }
   @media (prefers-reduced-motion: reduce) { .flow .arc.active, .flow-ill .plasma { animation: none; } .flow-ill .plasma { stroke-dasharray: none; } }
   .legend { display:flex; gap:18px; flex-wrap:wrap; justify-content:center; margin-top:6px; font-size:12px; color:var(--mut); }
@@ -295,6 +296,7 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
       <span><i style="background:var(--battery)"></i>Battery</span>
       <span><i style="background:var(--load)"></i>Load</span>
     </div>
+    <p id="hero_why" class="why" hidden></p>
     <p class="mut small" id="s_meta" style="text-align:center;margin:8px 0 0"></p>
   </section>
   <div class="grid">
