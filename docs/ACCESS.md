@@ -226,7 +226,7 @@ The relevant `config.json` keys (defaults shown; this is the whole cut):
 | `pin_dns` | `true` | run the local resolver |
 | `dns_bind` / `dns_port` | `127.0.0.1` / `53` | resolver socket |
 | `dns_upstream` | `""` | forwarded for non-vendor names |
-| `dns_hosts` | the four vendor names | names answered locally |
+| `dns_hosts` | the five vendor names (incl. `doh.emaldo.com`, the vendor's DNS-over-HTTPS server — it must not resolve or the app can bypass the pin) | names answered locally |
 | `relay_bind` / `relay_port` | `0.0.0.0` / `1050` | E2E relay |
 | `relay_advertise_host` | detected | address handed to the module |
 
@@ -262,7 +262,7 @@ HOSTS=/etc/hosts
 sed -i '/# >>> emaldo-local (managed) >>>/,/# <<< emaldo-local (managed) <<</d' "$HOSTS"
 printf '%s\n%s\n%s\n' \
   '# >>> emaldo-local (managed) >>>' \
-  '0.0.0.0  api.emaldo.com dp.emaldo.com e2e2.emaldo.com files.digi.iot.emaldo.com' \
+  '0.0.0.0  api.emaldo.com dp.emaldo.com e2e2.emaldo.com files.digi.iot.emaldo.com doh.emaldo.com' \
   '# <<< emaldo-local (managed) <<<' >> "$HOSTS"
 ```
 

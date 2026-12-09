@@ -32,12 +32,17 @@ pub const E2E_UTIL_PORT: u16 = 1051;
 pub const VENDOR_E2E_HOST: &str = "e2e2.emaldo.com";
 
 /// Vendor domains the module resolves. In local mode these are pinned to the
-/// bridge through /etc/hosts (no DNS or router change).
+/// bridge through /etc/hosts (no DNS or router change). `doh.emaldo.com` is
+/// the vendor-run DNS-over-HTTPS server the firmware's resolver can use to
+/// bypass the hosts pin (see docs/FINDINGS.md); pinning it too stops that
+/// path at the name layer, and the bridge's TLS cert covers it so the app's
+/// DoH attempt is answered locally instead of reaching the vendor.
 pub const VENDOR_API_HOSTS: &[&str] = &[
     "api.emaldo.com",
     "dp.emaldo.com",
     "e2e2.emaldo.com",
     "files.digi.iot.emaldo.com",
+    "doh.emaldo.com",
 ];
 
 /// Vendor cloud origins, used only when the optional vendor leg is enabled.

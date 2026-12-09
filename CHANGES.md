@@ -1,5 +1,15 @@
 ## Unreleased
 
+- **`doh.emaldo.com` is now pinned with the other vendor names** (user
+  report via ACCESS.md): the vendor-run DNS-over-HTTPS server the firmware
+  resolves through was neither in the `/etc/hosts` pin nor in
+  `vendor_block_addrs`. In bridge local mode it never resolved anyway (the
+  pinned resolver forwards nothing else), and any DoH answer for the vendor
+  names still pointed at the blackholed vendor IPs — but the name is now
+  pinned too (`VENDOR_API_HOSTS`), the bridge TLS cert covers it so a DoH
+  attempt is answered locally, and the standalone takeover steps in
+  ACCESS.md pin it as well. Its own Cloudflare IPs are deliberately not
+  blocked (shared anycast).
 - **Reserve recharge** (ported from Hannes Westman's fork): instead of
   holding the battery exactly at its reserve with a trickle that the
   inverters' fixed losses mostly eat, the pack may sink below the reserve
