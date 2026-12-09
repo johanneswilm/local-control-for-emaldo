@@ -308,6 +308,11 @@ struct Ctx {
     telem: Arc<TelemStore>,
     state_dir: PathBuf,
     bus: Option<Arc<crate::bus::Bus>>,
+    /// Current the user asked for while nothing is charging. The web current
+    /// slider and the IoT button set this without starting; the next Start
+    /// (button or web) uses it (0 = the charger's default). Changing the
+    /// slider with no session must NOT start charging.
+    idle_amps: Arc<std::sync::atomic::AtomicU8>,
 }
 
 struct View {
@@ -427,9 +432,11 @@ impl Ctx {
         blocked: Option<&str>,
         desired: u8,
     ) -> View {
+        let idle = self.idle_amps.load(std::sync::atomic::Ordering::SeqCst);
         let (session_label, target, started_at) = match session {
             Some(s) => (s.phase.label(), s.target_amps, s.started_at),
-            None => ("idle", 0, 0),
+            // Idle: show the current the slider set for the next start.
+            None => ("idle", idle, 0),
         };
         View {
             session: session_label,
@@ -566,8 +573,26 @@ fn handle_command(
             }
             Ok("not charging".to_string())
         }
-        Action::Start | Action::SetCurrent => {
+        Action::SetCurrent if !session.as_ref().is_some_and(|s| s.phase.active()) => {
+            // No active session: the slider just records the current to use
+            // when a session next starts. It must NOT start charging.
             let amps = if amps != 0 { amps } else { default_amps(&st) };
+            if !(ev::MIN_CURRENT_A..=ev::MAX_CURRENT_A).contains(&amps) {
+                return Err(format!(
+                    "current {amps} A outside {}..{} A",
+                    ev::MIN_CURRENT_A,
+                    ev::MAX_CURRENT_A
+                ));
+            }
+            ctx.idle_amps.store(amps, std::sync::atomic::Ordering::SeqCst);
+            Ok(format!("current set to {amps} A for the next charge (not started)"))
+        }
+        Action::Start | Action::SetCurrent => {
+            // Start, or change the current of an already-running session.
+            // For a fresh Start, prefer the current the user set while idle.
+            let idle = ctx.idle_amps.load(std::sync::atomic::Ordering::SeqCst);
+            let req = if amps != 0 { amps } else if idle != 0 { idle } else { 0 };
+            let amps = if req != 0 { req } else { default_amps(&st) };
             if !(ev::MIN_CURRENT_A..=ev::MAX_CURRENT_A).contains(&amps) {
                 return Err(format!(
                     "current {amps} A outside {}..{} A",
@@ -975,6 +1000,7 @@ pub fn start(
                 telem,
                 state_dir,
                 bus,
+                idle_amps: Arc::new(std::sync::atomic::AtomicU8::new(0)),
             };
             let mut session: Option<Session> = None;
             let mut error_streak = 0u32;

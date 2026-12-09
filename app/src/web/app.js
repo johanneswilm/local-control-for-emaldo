@@ -626,7 +626,7 @@ function renderEv(ev) {
     : "offline" + (ev.last_error ? " (" + esc(ev.last_error) + ")" : "");
   const modes = { manual: "manual", pv_excess: "PV excess", cheapest: "cheapest hours" };
   body.innerHTML = kv([
-    ["session", "<b>" + esc(sess) + "</b>"],
+    ["session", esc(sess)],
     ["status", esc(stTxt)],
     ["charging power", charging ? fmtkW(ev.charging_w) : "—"],
     ["current", (ev.target_current_a || 0) + " A set · " + (ev.max_current_a || 0) + " A max" +
@@ -698,7 +698,7 @@ function wireEv() {
   if ($("ev_stop")) $("ev_stop").addEventListener("click", () => evCmd({ cmd: "stop" }, "stop sent"));
   if ($("ev_amps")) {
     $("ev_amps").addEventListener("input", () => { const v = $("ev_amps_val"); if (v) v.textContent = $("ev_amps").value; });
-    $("ev_amps").addEventListener("change", () => evCmd({ cmd: "current", amps: +$("ev_amps").value || 0 }, "current set to " + $("ev_amps").value + " A"));
+    $("ev_amps").addEventListener("change", () => evCmd({ cmd: "current", amps: +$("ev_amps").value || 0 }, $("ev_amps").value + " A — used when charging"));
   }
   if ($("ev_save_settings")) $("ev_save_settings").addEventListener("click", evSaveConfig);
   if ($("ev_mode")) $("ev_mode").addEventListener("change", () => applyEvUi($("ev_mode").value));

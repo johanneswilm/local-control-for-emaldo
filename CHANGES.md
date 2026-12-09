@@ -1,5 +1,16 @@
 ## Unreleased
 
+- **EV current slider no longer starts charging.** Moving the "Charging
+  current" slider when nothing is charging now only records the current to use
+  on the next start (shown as the idle target); it does not begin a session.
+  While a session is active it still adjusts the live current. (Previously
+  `SetCurrent` fell through into the start path.)
+- **EV session label shows plain text.** The status row wrapped the session in
+  `<b>…</b>` that the `kv()` helper escaped, so it rendered as literal markup;
+  removed the wrapper (`kv` already bolds the value).
+
+## Unreleased
+
 - **"EV charger present" is an explicit setting (default on), not
   auto-detected.** The gun cannot be seen over RS485 until the inverter rail
   is up, so detection was unreliable ("tab vanishes with no cable"). Settings →
