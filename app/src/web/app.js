@@ -721,6 +721,7 @@ function renderDriverState(st) {
   const bat  = st.battery.power_w || 0;
   const load = (st.load && st.load.net_w) || 0;
   const soc  = st.battery.soc_percent ?? 0;
+  const pol = st.policy || {};
 
   $("soc").textContent = soc.toFixed(1) + "%";
   const dr = st.derate || {};
@@ -751,7 +752,6 @@ function renderDriverState(st) {
         + (pol.fuse.meter_ok ? "" : " — no fresh meter data, not charging")],
     ["updated", new Date((st.updated_at || 0) * 1000).toLocaleTimeString()],
   ]);
-  const pol = st.policy || {};
   refreshRate();
   renderBoost(pol);
   $("today").innerHTML = kv([
