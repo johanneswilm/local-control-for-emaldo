@@ -1,5 +1,15 @@
 ## Unreleased
 
+- **MCU sysfs: read the static nodes once, not every tick.** `temperature`
+  (the firmware's `-999.00` sentinel on this unit), `mcu_version`,
+  `hardware_version`, `inverter_factory` and `mcu_mode` never change while
+  running, so they are now read once at startup (`read_mcu(path, true)`) and
+  carried forward; the per-tick path (`read_mcu(path, false)`) only reads the
+  live signals (inverter switch states, `mcu_status`, `con_power`) that the
+  sleep/switch logic needs.
+
+## Unreleased
+
 - **Fixed: all-zero grid/PV/load display (live 2026-12-09).** With
   `mcu_protocol` on, the MCU snapshot always produced a `Powers` value — even
   when the MCU reported no valid CT (`grid_valid: false`), which yielded an

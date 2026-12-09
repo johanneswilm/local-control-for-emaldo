@@ -44,6 +44,10 @@ pub struct Poller {
     mcu_gate: Mutex<Option<std::fs::File>>,
     /// Set once the MCU poll loop has been given its own thread.
     mcu_started: std::sync::atomic::AtomicBool,
+    /// True once the static MCU identification nodes (version, temperature,
+    /// ...) have been read. They never change while running, so they are read
+    /// once at startup and the per-tick path only touches the live signals.
+    mcu_full_read: std::sync::atomic::AtomicBool,
 }
 
 impl Poller {
@@ -57,6 +61,7 @@ impl Poller {
             mcu: Mutex::new(None),
             mcu_gate: Mutex::new(None),
             mcu_started: std::sync::atomic::AtomicBool::new(false),
+            mcu_full_read: std::sync::atomic::AtomicBool::new(false),
         });
         let p2 = p.clone();
         std::thread::Builder::new()
@@ -355,7 +360,14 @@ impl Poller {
         } else {
             self.mcu_gate.lock().unwrap().take();
         }
-        let mut m = mcu::read_mcu(&cfg.hardware.mcu_sysfs);
+        // Read the static identification nodes once, then only the live
+        // signals every tick (they never change; `temperature` is the
+        // firmware's -999 sentinel here). Keeps the version/temperature out
+        // of the every-few-seconds path.
+        let full = !self
+            .mcu_full_read
+            .swap(true, std::sync::atomic::Ordering::SeqCst);
+        let mut m = mcu::read_mcu(&cfg.hardware.mcu_sysfs, full);
         // Sleep mode owns the inverter switches: it turns them off (and
         // re-asserts off). Re-asserting them ON here every poll would fight
         // the sleep controller, toggling the inverters on/off continuously —
@@ -384,7 +396,16 @@ impl Poller {
                 }
             }
         }
-        self.telem.update(|s| s.mcu = m);
+        self.telem.update(|s| {
+            if !full {
+                // A light read returns no `extra`; keep the version/temperature
+                // read at startup instead of blanking them every tick.
+                for (k, v) in &s.mcu.extra {
+                    m.extra.entry(k.clone()).or_insert_with(|| v.clone());
+                }
+            }
+            s.mcu = m;
+        });
     }
 
     /// Read-only MCU/Bmtp poll loop. Opens the MCU device, runs the vendor

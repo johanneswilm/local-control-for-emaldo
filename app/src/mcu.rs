@@ -17,9 +17,12 @@ use crate::telemetry::McuState;
 use std::fs;
 use std::path::Path;
 
-/// Read-only single-value nodes we surface. Anything writable that could
-/// change hardware state (mcu_rst, ev_*, network_4g_power, con_power,
-/// updata_mode) is either read-only here or skipped entirely.
+/// Static/identification nodes. They do not change while running (and
+/// `temperature` is the firmware's `-999.00` "unpopulated" sentinel on this
+/// unit), so they are read only at startup (`read_mcu(path, true)`), never on
+/// the per-tick path. Anything writable that could change hardware state
+/// (mcu_rst, ev_*, network_4g_power, con_power, updata_mode) is either
+/// read-only here or skipped entirely.
 const EXTRA_NODES: &[&str] = &[
     "temperature",
     "hardware_version",
@@ -28,7 +31,14 @@ const EXTRA_NODES: &[&str] = &[
     "mcu_mode",
 ];
 
-pub fn read_mcu(sysfs: &str) -> McuState {
+/// Read the MCU sysfs state.
+///
+/// `full = true` also reads the static identification nodes (`EXTRA_NODES`)
+/// — do that once at startup. The per-tick reader passes `false`: it only
+/// touches the live signals (the inverter switch states, `mcu_status` and
+/// `con_power`), which is all the sleep/switch logic needs and avoids
+/// re-reading dead data every few seconds.
+pub fn read_mcu(sysfs: &str, full: bool) -> McuState {
     let base = Path::new(sysfs);
     let mut st = McuState {
         present: base.is_dir(),
@@ -50,10 +60,12 @@ pub fn read_mcu(sysfs: &str) -> McuState {
     }
     st.mcu_status = read("mcu_status");
     st.con_power = read("con_power");
-    for name in EXTRA_NODES {
-        let v = read(name);
-        if !v.is_empty() {
-            st.extra.insert(name.to_string(), v);
+    if full {
+        for name in EXTRA_NODES {
+            let v = read(name);
+            if !v.is_empty() {
+                st.extra.insert(name.to_string(), v);
+            }
         }
     }
     st
@@ -65,7 +77,7 @@ mod tests {
 
     #[test]
     fn missing_tree_is_absent() {
-        let st = read_mcu("/nonexistent/mcu1");
+        let st = read_mcu("/nonexistent/mcu1", true);
         assert!(!st.present);
         assert!(st.inverter.is_empty());
     }
@@ -78,11 +90,15 @@ mod tests {
         fs::write(dir.join("mcu_status"), "ok\n").unwrap();
         fs::write(dir.join("con_power"), "0\n").unwrap();
         fs::write(dir.join("mcu_version"), "1.0.4\n").unwrap();
-        let st = read_mcu(dir.to_str().unwrap());
+        let st = read_mcu(dir.to_str().unwrap(), true);
         assert!(st.present);
         assert_eq!(st.inverter, vec!["1"]);
         assert_eq!(st.mcu_status, "ok");
         assert_eq!(st.extra.get("mcu_version").unwrap(), "1.0.4");
+        // Light (per-tick) read skips the static nodes but keeps the switches.
+        let light = read_mcu(dir.to_str().unwrap(), false);
+        assert_eq!(light.inverter, vec!["1"]);
+        assert!(light.extra.is_empty(), "per-tick read must not touch EXTRA_NODES");
         fs::remove_dir_all(&dir).ok();
     }
 }
