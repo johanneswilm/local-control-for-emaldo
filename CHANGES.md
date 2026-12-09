@@ -1,4 +1,4 @@
-## Unreleased
+## v0.20.0 — 2026-12-09
 
 - **`doh.emaldo.com` is now pinned with the other vendor names** (user
   report via ACCESS.md): the vendor-run DNS-over-HTTPS server the firmware
