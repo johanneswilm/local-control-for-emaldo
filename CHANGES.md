@@ -1,3 +1,14 @@
+## v0.19.1 — 2026-12-09
+
+- **Startup setpoint zero-verify** (issue #23): `0x0FD8` stays latched in
+  the inverters across a driver restart, and a cold boot can expose a
+  latched value before any host has spoken Modbus. Before the first
+  non-zero setpoint of a process reaches the hardware, the driver now
+  zeroes the register on every inverter (FC16 block write) and verifies
+  the block reads back 0; the result is logged per boot. Failures are
+  logged loudly without stopping the requested write, which replaces the
+  latched value anyway.
+
 ## v0.19.0 — 2026-12-09
 
 Ports the additions from Hannes Westman's fork
