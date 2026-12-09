@@ -826,10 +826,9 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
     <h2>Role</h2>
     <p class="muted small">Bridge: the vendor app stays the hardware controller and this service fronts its cloud.
       Driver: this service replaces the vendor app on the Modbus/CAN/MCU buses and the vendor supervisor is parked.
-      Either direction is one unit command (<code>systemctl enable --now lce[-driver]</code>) and the page
-      comes back on the same address and port.</p>
+      The role is fixed for normal operation; to change it, run <code>systemctl enable --now lce[-driver]</code>
+      over SSH (see the takeover docs). The page comes back on the same address and port.</p>
     <div id="role-state" class="mono small"></div>
-    <p><button id="switch-role-all" class="ghost">Switch to the other role</button> <span id="role-msg" class="muted small"></span></p>
   </div>
   <div class="card" data-pane="bridge">
     <h2>Operating mode</h2>

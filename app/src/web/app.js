@@ -2960,15 +2960,6 @@ if ($("p_sell_from_battery")) $("p_sell_from_battery").addEventListener("change"
   previewPlan = null;
   refreshPlanView();
 });
-$("switch-role-all").addEventListener("click", async () => {
-  const target = ROLE === "bridge" ? "driver" : "bridge";
-  if (!confirm("Hand the box to the " + target + " role? The vendor app is parked for the driver role; the page reloads on the same address.")) return;
-  msg("role-msg", "switching…");
-  const r = await call("/api/v1/role", { role: target });
-  const j = r.j || {};
-  msg("role-msg", r.ok && j.ok ? "starting " + j.unit : "failed: " + (j.error || r.status), r.ok && j.ok ? "" : "warn");
-  if (r.ok && j.ok) setTimeout(() => location.reload(), 6000);
-});
 $("restart-service").addEventListener("click", async () => {
   if (!confirm("Restart this service (the bridge stops for a few seconds)?")) return;
   await call("/api/v1/restart", { target: "bridge" });
