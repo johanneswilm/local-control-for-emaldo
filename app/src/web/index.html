@@ -191,7 +191,7 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
     <button data-tab="logs" data-pane="logs" data-adv>Logs</button>
     <button id="adv-toggle" title="Show technical panes and options">Advanced</button>
   </nav>
-  <div id="mode" class="badge">…</div>
+  <div id="mode" class="badge" title="Role and connection status">connecting…</div>
   <div id="whoami" class="badge" hidden></div>
 </header>
 
@@ -434,7 +434,7 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
 <!-- ------------------------------------------------------------ plan -->
 <section id="plan" hidden>
   <div class="card">
-    <h2>Policy &amp; control <span class="pill" id="c_writes">…</span></h2>
+    <h2>Policy &amp; control <span class="pill" id="c_writes" title="Shown only when the driver does not write to the hardware" hidden>writes disabled</span></h2>
     <div class="row">
       <div><div class="muted small">Mode</div><div class="big" id="c_mode">–</div></div>
       <div><div class="muted small">Battery power target</div><div class="big" id="c_setpoint">–</div></div>

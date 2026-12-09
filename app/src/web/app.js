@@ -1074,11 +1074,11 @@ function renderPolicy(o, bridgeSnap) {
   const lr = $("c_last_raw");
   if (lr) lr.textContent = ctl.last_result ? "last write: " + ctl.last_result : "";
   // Writing is the normal state; only read-only mode is worth a banner.
-  // (style.display, not .hidden: the .pill class sets display and would
-  // override the hidden attribute.)
-  $("c_writes").style.display = ctl.writes_enabled ? "none" : "";
-  $("c_writes").textContent = "READ-ONLY (writes disabled)";
-  $("c_writes").style.background = "#7a2e2e";
+  $("c_writes").hidden = !!ctl.writes_enabled;
+  if (!ctl.writes_enabled) {
+    $("c_writes").textContent = "READ-ONLY (writes disabled)";
+    $("c_writes").style.background = "#7a2e2e";
+  }
   $("c_wcount").textContent = ctl.write_count ?? 0;
   $("c_modehelp").textContent = MODE_HELP[pol.mode] || "";
   // Keep the option list in sync with the basic/advanced level, but do not
