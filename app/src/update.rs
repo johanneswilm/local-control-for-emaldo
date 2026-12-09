@@ -24,7 +24,7 @@ use std::time::Duration;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-const REPO: &str = "johanneswilm/local-control-for-emaldo";
+const REPO: &str = "local-control-for-emaldo/local-control-for-emaldo";
 const API_HOST: &str = "api.github.com";
 const BINARY_ASSET: &str = "lce";
 const SUMS_ASSET: &str = "SHA256SUMS";

@@ -2923,8 +2923,8 @@ function openTab(tab, pushUrl) {
   if (tab === "schedule") loadSchedule();
   if (tab === "settings") { if (ROLE === "bridge") { loadSchema(); fillSettingsForm(snap && snap.telemetry); } else loadConfig(); }
   if (tab === "settings" && ROLE === "driver" && ACCESS === "admin") loadUsers();
-  if (tab === "settings" && ROLE === "driver") { loadHardLimits(); loadUpdate(); }
-  if (tab === "system") { if (ROLE === "bridge") loadSystem(); }
+  if (tab === "settings" && ROLE === "driver") { loadHardLimits(); }
+  if (tab === "system") { if (ROLE === "bridge") loadSystem(); else loadUpdate(); }
   if (tab === "logs") loadLogs();
   if (tab === "hardware") startHardware();
   else stopHardware();

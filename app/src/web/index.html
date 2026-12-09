@@ -764,23 +764,6 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
         <p><button id="hl_apply" class="primary">Confirm change</button> <button id="hl_cancel">Cancel</button></p>
       </div>
     </div>
-    <h3>Software update</h3>
-    <div class="card" data-pane="driver" style="margin:8px 0">
-      <p class="muted small">Updates come from this project's GitHub releases. Only the program is replaced: settings,
-        hard limits and recorded data are never touched. The previous version returns by itself if the new one does
-        not start properly.</p>
-      <div id="up_state"></div>
-      <p data-admin><button id="up_check">Check for update</button> <span id="up_msg" class="muted small"></span></p>
-      <label data-admin>Password (needed to install or to save the token) <input id="up_pw" type="password" autocomplete="off"></label>
-      <p data-admin><button id="up_install" class="primary" disabled>Update now</button></p>
-      <details data-admin><summary class="muted small">GitHub access token</summary>
-        <p class="muted small">A fine-grained GitHub token with read-only <i>Contents</i> access to the
-          <code>johanneswilm/local-control-for-emaldo</code> repository. It is stored on this device only and never
-          shown again. Save it empty to remove it.</p>
-        <label>Token <input id="up_token" type="password" autocomplete="off"></label>
-        <p><button id="up_save_token">Save token</button></p>
-      </details>
-    </div>
     <p class="muted small" data-adv>Ports, baud, slave ids and sysfs paths are fixed by the profile; only change the profile
       for a different model.</p>
     <p data-admin><button id="save-settings" class="primary">Save settings</button>
@@ -829,6 +812,23 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
       The role is fixed for normal operation; to change it, run <code>systemctl enable --now lce[-driver]</code>
       over SSH (see the takeover docs). The page comes back on the same address and port.</p>
     <div id="role-state" class="mono small"></div>
+  </div>
+  <div class="card" data-pane="driver">
+    <h2>Software update</h2>
+    <p class="muted small">Updates come from this project's GitHub releases. Only the program is replaced: settings,
+      hard limits and recorded data are never touched. The previous version returns by itself if the new one does
+      not start properly.</p>
+    <div id="up_state"></div>
+    <p data-admin><button id="up_check">Check for update</button> <span id="up_msg" class="muted small"></span></p>
+    <label data-admin>Password (needed to install or to save the token) <input id="up_pw" type="password" autocomplete="off"></label>
+    <p data-admin><button id="up_install" class="primary" disabled>Update now</button></p>
+    <details data-admin><summary class="muted small">GitHub access token</summary>
+      <p class="muted small">A fine-grained GitHub token with read-only <i>Contents</i> access to the
+        <code>local-control-for-emaldo/local-control-for-emaldo</code> repository. It is stored on this device only
+        and never shown again. Save it empty to remove it.</p>
+      <label>Token <input id="up_token" type="password" autocomplete="off"></label>
+      <p><button id="up_save_token">Save token</button></p>
+    </details>
   </div>
   <div class="card" data-pane="bridge">
     <h2>Operating mode</h2>
