@@ -1,4 +1,4 @@
-## Unreleased
+## v0.20.1 — 2026-12-09
 
 - **Lower CPU load** (ported from Hannes Westman's fork): MQTT state topics
   are now deduplicated per topic — an unchanged value is resent only after
