@@ -199,6 +199,8 @@ This project builds on the community's Home Assistant work — notably
 and the planners owe much of their accuracy to a year-long backtest by
 [@martinlykkeolesen](https://github.com/martinlykkeolesen), who contributed the
 DP/greedy fixes and the pluggable-planner contract.
+[@johanneswilm](https://github.com/johanneswilm) discovered how to gain access to 
+the device and built the initial app from scratch.
 EV charging was unblocked by [@joelagrell](https://github.com/joelagrell)'s
 fork, whose built-in EV-charger driver revealed that the EV-gun board is
 powered by the inverter **AC output** (Modbus `0x0FD3`); that step is now part

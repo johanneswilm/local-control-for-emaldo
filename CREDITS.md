@@ -109,6 +109,10 @@ their designs, findings, or protocols, they are credited here.
   emulator bench in `emulator/` is shared tooling from this project's own
   reverse-engineering effort.
 
+## Initiative
+- **[Johannes Wilm](https://github.com/johanneswilm)** - the initial app itself 
+  and takeover instructions.
+
 ---
 
 If you maintain one of these projects and would like a different
