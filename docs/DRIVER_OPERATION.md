@@ -239,6 +239,70 @@ systemd `ExecStopPost` `lce --zero-setpoint`, which also tries the
 present `ttyCH9344USB*` nodes when the configured inverter ports have
 been renumbered by a replug.
 
+## Main fuse guard
+
+The **main fuse guard** (`policy.fuse_guard`, on by default: 16 A fuse,
+80 % limit) protects the facility's main fuses while the battery charges
+(`app/src/fuse.rs`). It watches the grid meter's per-phase current and
+lowers the charge setpoint so the fullest phase stays under the chosen
+share of the fuse rating. Reductions are immediate (every 5 s meter
+sample); increases ramp at 1 kW per 10 s so the battery cannot
+overshoot while the meter and the inverters lag each other. Without a
+fresh, plausible meter sample it does not charge at all. The planner
+counts on a cautious figure from the recent headroom, so a house load
+that has been leaving little room shortens the planned charge power
+rather than missing the target SOC. It is a software aid that reacts
+within seconds — not a replacement for the fuses or a certified load
+balancer. Settings → **Main fuse guard**. (The separate
+`hardware.ev_grid_fuse_a` setting is the EV-side limiter and is
+unchanged.)
+
+## External solar inverter
+
+A read-only Modbus TCP poller (`app/src/extpv.rs`, off by default) can
+show a second, external PV inverter on the Overview — make, status, AC
+power and lifetime energy. Only read function codes (FC03/FC04) are ever
+sent. **Growatt** (input registers; the standard and TL-X maps are
+auto-detected) and **SunSpec / SolarEdge** are supported today; further
+brands plug in behind `ExternalPvKind`. Settings → **External solar
+inverter** (`external_pv`: enabled, kind, host, port, unit id).
+
+## Hard safety limits
+
+`hardlimits.json` (next to the config, 0600) holds limits no settings
+save, schedule, MQTT/REST command or software update can go past
+(`app/src/hardlimits.rs`): minimum/maximum battery level, maximum main
+fuse load, largest claimable main fuse and a whole-bank power ceiling
+(default 10 000 W; `charge_limit_w`/`discharge_limit_w` are capped at the
+same ceiling on load and save). Enforcement is double: the policy is
+tightened before every plan, and the register controller gates every write
+to the setpoint registers (a violating setpoint is lowered, never refused,
+so nothing unsafe stays latched; every other register is locked, and a
+broken limits file blocks all charging/discharging rather than falling
+back to looser defaults). Changing a limit takes the admin password twice
+plus a confirmation code (Settings → *Hard safety limits*); saves that
+would loosen a limit are refused with the reason.
+
+## Software update and accounts
+
+Settings → *Software update* (`app/src/update.rs`) installs newer releases
+of this repository's `lce` binary from GitHub: checksum-verified, test-run
+before the swap, and a systemd timer rolls back to the kept previous
+version after 3 minutes unless the new program reports itself healthy
+(60 s uptime with live telemetry). A read-only GitHub token
+(`update-token`, 0600) is stored on the device; the repository name is
+fixed in the code. Settings → *User accounts* (`app/src/accounts.rs`)
+adds admin/viewer accounts in their own `users.json`; viewers can look at
+everything but change nothing except their own password, and removing or
+demoting a user takes effect at once. Both, like the hard limits, re-ask
+for the password on every change. Units that ran the bridge role keep their
+users in the shared config document's `users` table; on the first start
+with this version those accounts are imported into `users.json` as admins
+(their legacy password hashes still verify), unless a `users.json` already
+exists. The legacy table is left in place so the bridge role and rollback
+to older builds keep working. Old driver installs need nothing: the
+built-in `admin` account reads the same password hash as before.
+
 ## Housekeeping bleed
 
 The power electronics (three inverters, BMS, module) draw ~170–210 W

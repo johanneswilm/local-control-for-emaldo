@@ -10,6 +10,11 @@
 use crate::config::{self, Store as ConfigStore};
 use crate::telemetry::Store as TelemStore;
 use crate::util;
+mod auth;
+mod price_api;
+mod live_api;
+mod accounts_api;
+mod safety_api;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -31,7 +36,10 @@ pub type CmdHandler = Arc<dyn Fn(&str, &serde_json::Value) -> Result<String, Str
 pub struct WebServer {
     cfg: Arc<ConfigStore>,
     telem: Arc<TelemStore>,
-    sessions: Mutex<HashMap<String, Instant>>,
+    sessions: auth::Sessions,
+    accounts: crate::accounts::AccountStore,
+    /// The software updater (GitHub releases, with automatic rollback).
+    pub updater: std::sync::Arc<crate::update::Updater>,
     started: Instant,
     on_config_change: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     on_cmd: Mutex<Option<CmdHandler>>,
@@ -48,10 +56,26 @@ impl WebServer {
         telem: Arc<TelemStore>,
         tls: Option<Arc<rustls::ServerConfig>>,
     ) -> Arc<WebServer> {
+        let accounts = crate::accounts::AccountStore::load(&cfg.dir());
+        // One-time: units that ran the bridge role keep their users in the
+        // shared config document; bring them into users.json (legacy hashes
+        // still verify). A users.json that already exists wins.
+        for (name, salt, hash, iterations) in cfg.legacy_users() {
+            if let Err(e) =
+                accounts.import_legacy(&name, crate::accounts::Access::Admin, &salt, &hash, iterations)
+            {
+                eprintln!("user import: {name}: {e}");
+            }
+        }
         Arc::new(WebServer {
-            cfg,
+            cfg: cfg.clone(),
             telem,
-            sessions: Mutex::new(HashMap::new()),
+            sessions: auth::Sessions::default(),
+            accounts,
+            updater: std::sync::Arc::new(crate::update::Updater::new(
+                cfg.dir(),
+                env!("CARGO_PKG_VERSION"),
+            )),
             started: Instant::now(),
             on_config_change: Mutex::new(None),
             on_cmd: Mutex::new(None),
@@ -238,6 +262,13 @@ impl WebServer {
         };
 
         let stream = reader.get_mut();
+        // One gate for every route; each route still requires a session itself.
+        if let Some(user) = self.current_user(&headers) {
+            if !auth::permits(user.access, &method, &route) {
+                let _ = respond_json(stream, 403, &serde_json::json!({"error": "your account can only view"}));
+                return;
+            }
+        }
         match (method.as_str(), route.as_str()) {
             ("GET", "/") | ("GET", "/index.html") => {
                 let _ = respond(stream, 200, "text/html; charset=utf-8", INDEX_HTML);
@@ -258,15 +289,44 @@ impl WebServer {
             // serves either. The bridge role implements them in bridge/ui.rs.
             ("GET", "/api/v1/config") => self.api_config(stream, &headers, b"{}"),
             ("POST", "/api/v1/config") => self.api_config(stream, &headers, &body),
+            ("POST", "/api/v1/boost") => {
+                if !self.check_auth(stream, &headers) {
+                    return;
+                }
+                self.handle_boost(stream, &body);
+            }
+            ("GET", "/api/v1/hardware") => {
+                if !self.check_auth(stream, &headers) {
+                    return;
+                }
+                let report = crate::hardware::live(&self.telem.current(), self.started.elapsed());
+                let _ = respond_json(stream, 200, &report);
+            }
+            ("GET", "/api/v1/hardware/info") => {
+                if !self.check_auth(stream, &headers) {
+                    return;
+                }
+                let _ = respond_json(stream, 200, &crate::hardware::info());
+            }
             ("GET", "/api/v1/role") => {
+                let user = self.current_user(&headers);
                 let body = serde_json::json!({
                     "role": "driver",
                     "setup_required": self.cfg.get().admin.password_hash.is_empty(),
-                    "authed": self.authed(&headers),
+                    "authed": user.is_some(),
+                    "user": user.as_ref().map(|u| &u.name),
+                    "access": user.as_ref().map(|u| u.access),
                 });
                 let _ = respond_json(stream, 200, &body);
             }
             ("POST", "/api/v1/login") => self.handle_login(stream, &body, secure),
+            ("GET", "/api/v1/live") => {
+                // No session needed, see live_api.
+                match live_api::live_json(&self.cfg.get(), &self.telem.current()) {
+                    Some(reply) => { let _ = respond_json(stream, 200, &reply); }
+                    None => { let _ = respond(stream, 404, "application/json", br#"{"error":"not found"}"#); }
+                }
+            }
             ("POST", "/api/v1/setup") => self.handle_setup(stream, &body),
             ("GET", "/api/v1/schedule") => {
                 if !self.check_auth(stream, &headers) {
@@ -478,6 +538,25 @@ impl WebServer {
                     return;
                 }
                 let _ = respond_json(stream, 200, &self.telem.events());
+            }
+            ("GET", p) if p.starts_with("/api/v1/prices/range") => {
+                if !self.check_auth(stream, &headers) {
+                    return;
+                }
+                let time_of = |k: &str| query_of(k).and_then(|v| v.parse::<i64>().ok());
+                let (Some(from), Some(to)) = (time_of("from"), time_of("to")) else {
+                    let _ = respond_json(stream, 400, &serde_json::json!({"error": "from and to are required"}));
+                    return;
+                };
+                // Never ask the market for days it cannot have published.
+                let horizon = crate::telemetry::now_unix() as i64 + 2 * 86_400;
+                let reply = price_api::range_json(
+                    &self.cfg.get(),
+                    &self.history_dir(),
+                    (from, to.min(horizon)),
+                    crate::prices::fetch_url,
+                );
+                let _ = respond_json(stream, 200, &reply);
             }
             ("GET", p) if p.starts_with("/api/v1/history/range") => {
                 // Older data on demand: `?from=<unix>&to=<unix>` returns the
@@ -1054,11 +1133,69 @@ impl WebServer {
                 if !self.check_auth(stream, &headers) {
                     return;
                 }
-                self.handle_password(stream, &body);
+                self.handle_password(stream, &headers, &body);
             }
             ("POST", "/api/v1/logout") => self.handle_logout(stream, &headers, secure),
+            // Hard limits and software update (both ported from Hannes
+            // Westman's fork): every change re-asks for the user's password.
+            (method, path) if path.starts_with("/api/v1/hardlimits") || path.starts_with("/api/v1/update") => {
+                if !self.check_auth(stream, &headers) {
+                    return;
+                }
+                if let Some(user) = self.current_user(&headers) {
+                    self.safety_api(stream, &user.name, method, path, &body);
+                }
+            }
+            ("POST", "/api/v1/users") => {
+                if !self.check_auth(stream, &headers) {
+                    return;
+                }
+                if let Some(user) = self.current_user(&headers) {
+                    self.users_api(stream, &user, "POST", &body);
+                }
+            }
+            ("GET", "/api/v1/users") => {
+                if !self.check_auth(stream, &headers) {
+                    return;
+                }
+                if let Some(user) = self.current_user(&headers) {
+                    self.users_api(stream, &user, "GET", &body);
+                }
+            }
             _ => {
                 let _ = respond(stream, 404, "application/json", br#"{"error":"not found"}"#);
+            }
+        }
+    }
+
+    /// Start (`{"minutes": 60}`) or stop (`{"minutes": 0}`) a manual charge.
+    fn handle_boost(&self, stream: &mut impl Write, body: &[u8]) {
+        let request: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+        let Some(minutes) = request["minutes"].as_u64() else {
+            let _ = respond_json(stream, 400, &serde_json::json!({"error": "minutes is required"}));
+            return;
+        };
+        let boost = self.cfg.boost();
+        let outcome = if minutes == 0 {
+            boost.stop().map(|_| 0)
+        } else {
+            boost.start(minutes, crate::telemetry::now_unix())
+        };
+        match outcome {
+            Ok(until) => {
+                self.telem.add_event(
+                    "info",
+                    "boost",
+                    if until > 0 {
+                        format!("manual charge until {}", until)
+                    } else {
+                        "manual charge stopped".to_string()
+                    },
+                );
+                let _ = respond_json(stream, 200, &serde_json::json!({"until": until}));
+            }
+            Err(error) => {
+                let _ = respond_json(stream, 400, &serde_json::json!({"error": error}));
             }
         }
     }
@@ -1102,32 +1239,6 @@ impl WebServer {
         let _ = respond_json(stream, 200, &masked);
     }
 
-    fn authed(&self, headers: &HashMap<String, String>) -> bool {
-        if self.cfg.get().admin.password_hash.is_empty() {
-            return false; // setup mode: API reports setup_required
-        }
-        let mut tok = String::new();
-        if let Some(a) = headers.get("authorization") {
-            tok = a.trim_start_matches("Bearer ").to_string();
-        }
-        if tok.is_empty() {
-            if let Some(c) = headers.get("cookie") {
-                for part in c.split(';') {
-                    let part = part.trim();
-                    if let Some(v) = part.strip_prefix("emaldo_sid=") {
-                        tok = v.to_string();
-                    }
-                }
-            }
-        }
-        if tok.is_empty() {
-            return false;
-        }
-        let mut sessions = self.sessions.lock().unwrap();
-        sessions.retain(|_, exp| *exp > Instant::now());
-        sessions.contains_key(&tok)
-    }
-
     /// Returns true when the request may proceed; otherwise writes the
     /// error response and returns false.
     fn check_auth(&self, stream: &mut impl Write, headers: &HashMap<String, String>) -> bool {
@@ -1140,7 +1251,7 @@ impl WebServer {
             );
             return false;
         }
-        if !self.authed(headers) {
+        if self.current_user(headers).is_none() {
             let _ = respond(
                 stream,
                 401,
@@ -1212,128 +1323,6 @@ impl WebServer {
                 );
             }
         }
-    }
-
-    fn handle_login(&self, stream: &mut impl Write, body: &[u8], secure: bool) {
-        let req: serde_json::Value = match serde_json::from_slice(body) {
-            Ok(v) => v,
-            Err(_) => {
-                let _ = respond(stream, 400, "application/json", br#"{"error":"bad json"}"#);
-                return;
-            }
-        };
-        let pw = req["password"].as_str().unwrap_or("");
-        let cfg = self.cfg.get();
-        if cfg.admin.password_hash.is_empty()
-            || util::hash_password(pw, &cfg.admin.password_salt) != cfg.admin.password_hash
-        {
-            let _ = respond(
-                stream,
-                401,
-                "application/json",
-                br#"{"error":"invalid password"}"#,
-            );
-            return;
-        }
-        let tok = util::new_token();
-        self.sessions.lock().unwrap().insert(
-            tok.clone(),
-            Instant::now() + Duration::from_secs(30 * 24 * 3600),
-        );
-        let body = format!(r#"{{"token":"{tok}"}}"#);
-        let sec = if secure { "; Secure" } else { "" };
-        let resp = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nSet-Cookie: emaldo_sid={tok}; Path=/; HttpOnly; SameSite=Strict{sec}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            body.len(),
-            body
-        );
-        let _ = stream.write_all(resp.as_bytes());
-    }
-
-    /// Change the admin password: current password required, minimum length
-    /// the same as first-run setup.
-    fn handle_password(&self, stream: &mut impl Write, body: &[u8]) {
-        let req: serde_json::Value = match serde_json::from_slice(body) {
-            Ok(v) => v,
-            Err(_) => {
-                let _ = respond(stream, 400, "application/json", br#"{"error":"bad json"}"#);
-                return;
-            }
-        };
-        let cur = req["current"].as_str().unwrap_or("");
-        let fresh = req["new"].as_str().unwrap_or("");
-        if !self.check_password(cur) {
-            let _ = respond(
-                stream,
-                401,
-                "application/json",
-                br#"{"error":"current password does not match"}"#,
-            );
-            return;
-        }
-        if fresh.len() < 8 {
-            let _ = respond(
-                stream,
-                400,
-                "application/json",
-                br#"{"error":"new password must be at least 8 characters"}"#,
-            );
-            return;
-        }
-        let mut cfg = self.cfg.get();
-        let salt = util::new_salt();
-        cfg.admin.password_salt = salt.clone();
-        cfg.admin.password_hash = util::hash_password(fresh, &salt);
-        match self.cfg.save(&cfg) {
-            Ok(()) => {
-                self.telem
-                    .add_event("warn", "auth", "admin password changed");
-                let _ = respond(stream, 200, "application/json", br#"{"ok":true}"#);
-            }
-            Err(e) => {
-                let _ = respond(
-                    stream,
-                    500,
-                    "application/json",
-                    format!(r#"{{"error":"save failed: {e}"}}"#).as_bytes(),
-                );
-            }
-        }
-    }
-
-    /// Verify the admin password against the stored hash.
-    fn check_password(&self, pw: &str) -> bool {
-        let cfg = self.cfg.get();
-        !cfg.admin.password_hash.is_empty()
-            && util::hash_password(pw, &cfg.admin.password_salt) == cfg.admin.password_hash
-    }
-
-    /// Drop the caller's session (best effort; returns 200 regardless).
-    fn handle_logout(
-        &self,
-        stream: &mut impl Write,
-        headers: &HashMap<String, String>,
-        secure: bool,
-    ) {
-        let mut tok = String::new();
-        if let Some(a) = headers.get("authorization") {
-            tok = a.trim_start_matches("Bearer ").to_string();
-        }
-        if tok.is_empty() {
-            if let Some(c) = headers.get("cookie") {
-                for part in c.split(';') {
-                    if let Some(v) = part.trim().strip_prefix("emaldo_sid=") {
-                        tok = v.to_string();
-                    }
-                }
-            }
-        }
-        if !tok.is_empty() {
-            self.sessions.lock().unwrap().remove(&tok);
-        }
-        let sec = if secure { "; Secure" } else { "" };
-        let resp = format!("HTTP/1.1 200 OK\r\nSet-Cookie: emaldo_sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict{sec}\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{{\"ok\":true}}");
-        let _ = stream.write_all(resp.as_bytes());
     }
 
     /// Compact read-only daily summary (REST API / HA consumers): current
@@ -1425,6 +1414,45 @@ impl WebServer {
             }
         };
         self.cfg.merge_secrets(&mut in_cfg);
+        // The fuse guard protects the installation: out-of-range values are
+        // rejected, not silently widened, so a broken client cannot raise
+        // the limit unnoticed.
+        if !in_cfg.policy.fuse_guard.valid() {
+            let _ = respond(
+                stream,
+                400,
+                "application/json",
+                format!(
+                    r#"{{"error":"invalid policy.fuse_guard: main_fuse_a must be within {:?} and limit_percent within {:?}"}}"#,
+                    crate::config::MAIN_FUSE_A_RANGE,
+                    crate::config::FUSE_LIMIT_PERCENT_RANGE
+                )
+                .as_bytes(),
+            );
+            return;
+        }
+        // Refuse rather than silently cap, so the user sees what happened.
+        if !in_cfg.policy.power_limits_valid() {
+            let error = format!(
+                r#"{{"error":"max charge and discharge must be 0..{} W"}}"#,
+                config::MAX_BATTERY_POWER_W
+            );
+            let _ = respond(stream, 400, "application/json", error.as_bytes());
+            return;
+        }
+        if let Some(why) = self.cfg.limits().current().new_violation(&self.cfg.get().policy, &in_cfg.policy) {
+            let _ = respond_json(stream, 400, &serde_json::json!({"error": why}));
+            return;
+        }
+        if !in_cfg.external_pv.valid() {
+            let _ = respond(
+                stream,
+                400,
+                "application/json",
+                br#"{"error":"invalid external_pv: host too long or bad characters, port must be > 0, unit_id 1..=247"}"#,
+            );
+            return;
+        }
         // A DK grid-tariff overlay only makes sense for a DK price area; clear
         // it when the area changes away from DK so it is never misapplied.
         let new_dk = area_is_dk(&in_cfg.prices.area);

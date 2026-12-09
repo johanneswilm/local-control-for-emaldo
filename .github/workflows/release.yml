@@ -63,7 +63,11 @@ jobs:
 
       - name: Build
         working-directory: app
-        run: cargo build --release --locked --target ${{ matrix.target }}
+        # The program is handed to others: keep the builder's home folder out
+        # of the source paths inside it.
+        run: >
+          cargo build --release --locked --target ${{ matrix.target }}
+          --config "target.${{ matrix.target }}.rustflags=['--remap-path-prefix=${{ github.workspace }}=/build']"
 
       - name: Package
         run: |
@@ -98,11 +102,23 @@ jobs:
       - name: List artifacts
         run: ls -R dist
 
+      - name: Prepare updater assets
+        # The on-device updater (app/src/update.rs) downloads the ARMv7
+        # binary and its checksum straight from the release assets by name.
+        run: |
+          set -euo pipefail
+          mkdir -p dist/updater
+          tar -xzf dist/local-control-for-emaldo-armv7.tar.gz -C dist/updater
+          cp dist/updater/*/lce dist/updater/lce
+          cp dist/updater/*/SHA256SUMS dist/updater/SHA256SUMS
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
             dist/**/*.tar.gz
             dist/*.tar.gz
+            dist/updater/lce
+            dist/updater/SHA256SUMS
           generate_release_notes: true
           fail_on_unmatched_files: true

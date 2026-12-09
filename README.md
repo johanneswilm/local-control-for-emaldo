@@ -203,4 +203,9 @@ EV charging was unblocked by [@joelagrell](https://github.com/joelagrell)'s
 fork, whose built-in EV-charger driver revealed that the EV-gun board is
 powered by the inverter **AC output** (Modbus `0x0FD3`); that step is now part
 of our driver.
+The main fuse guard, the "Simple" planner, the external-inverter reader
+(Growatt/SunSpec), the advanced Hardware and Batteries tabs, the Plan tab's
+recorded-history graph, the user accounts, the hard safety limits, the
+timed emergency charge and the in-app software update come from
+[Hannes Westman](https://github.com/klaparp/local-control-for-emaldo)'s fork.
 See [CREDITS.md](CREDITS.md).

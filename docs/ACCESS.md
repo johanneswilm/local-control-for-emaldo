@@ -123,14 +123,23 @@ ssh emaldo-battery uname -a
 ## 4. Persisting access
 
 `authorized_keys` survives reboot — that alone is enough for LAN access to
-persist. Two things to know:
+persist. Three things to know:
 
 ### a. `authorized_keys` is the durable part
 
 Nothing else is needed for the LAN path: `/root/.ssh/authorized_keys` is on
 persistent storage and `sshd` reads it every connection. Do this first.
 
-### b. Out-of-LAN access (optional)
+### b. The vendor can stop `sshd` — the watchdog
+
+The vendor stack has been seen to **stop the ssh service** it knows about,
+which makes even a correct key useless. The fix is a second `sshd` under a
+name the vendor does not know (`net-helper.service`, `Restart=always`): it
+fails to bind while the stock sshd runs and takes over within seconds when
+that one stops. `install.sh` installs it automatically; by hand, see
+[INSTALL.md](takeover/INSTALL.md#keep-ssh-alive--the-watchdog-service).
+
+### c. Out-of-LAN access (optional)
 
 If the box sits behind NAT and you want a path onto it from outside, run your
 **own** reverse SSH tunnel to a server you control (do **not** rely on the

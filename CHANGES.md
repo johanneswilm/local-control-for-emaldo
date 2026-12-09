@@ -1,3 +1,140 @@
+## Unreleased
+
+- **Main fuse guard for battery charging** (ported from the
+  `klaparp/local-control-for-emaldo` fork). A new `policy.fuse_guard` section
+  lowers the charge setpoint so no grid phase exceeds a chosen share of the
+  main fuse (default on: 16 A fuse, 80 % limit). It reacts within seconds —
+  reductions are immediate, increases ramp at 1 kW / 10 s — and stops
+  charging entirely without fresh meter data. The planner counts on a
+  cautious recent-headroom figure, so plans reserve enough quarter-hours
+  (`fuse.rs`). Settings → *Main fuse guard*.
+- **DP planner: minimum spread counted once per cycle.** The minimum-spread
+  hurdle used to be added to both charging and discharging, doubling it; it
+  is now charged once, on the energy going in (`dp.rs`).
+- **"Simple" planner** (ported from the same fork): charges whenever the
+  price is low — the cheapest quarter-hours needed to fill the battery,
+  never above the cheapest 30 % of a day — uses the battery only when the
+  price clears `low + wear`, spread and losses, and otherwise keeps what is
+  stored. For backup-power-first setups that don't chase the last cent of
+  arbitrage (`simple.rs`). Selectable on the Plan page and in Settings.
+- **External solar inverter reader** (ported from the same fork): a
+  read-only Modbus TCP poller shows a second PV system on the Overview
+  (`external_pv` in config, **off by default**). Growatt (input registers,
+  both map variants auto-detected) and SunSpec/SolarEdge are supported; new
+  brands plug in behind `ExternalPvKind` (`extpv.rs`, `extpv/growatt.rs`).
+  Settings → *External solar inverter*.
+- **Hardware tab (advanced).** A new *Hardware* tab, visible only with the
+  *Advanced* toggle, shows everything the unit reports about itself:
+  processor/memory/temperature/storage/network/processes (live, 5 s
+  refresh), plus battery, packs, inverters, MCU, meter and CAN from the
+  telemetry the driver already collects, and a cached software/packages
+  report (`hardware/`). Read-only (`/proc`, `/sys`, a few query commands).
+  Works in both roles; in bridge mode it is the machine part only. (Ported
+  from the same fork.)
+- **USB takeover guide: no more duplicated config lines.** The
+  `sshd_config` and `authorized_keys` append steps are now idempotent, so
+  re-running them — or running them against a unit that already has the
+  settings — no longer duplicates entries (a duplicated `Port` line made
+  sshd listen twice). Reported by Hannes Westman.
+- **SSH watchdog.** The vendor stack has been seen to stop the ssh service,
+  locking the operator out. `install.sh` now installs, enables and starts a
+  second `sshd` under a neutral name (`net-helper.service`,
+  `Restart=always`) that takes over the port whenever the stock one goes
+  away; the takeover docs describe the same unit for manual installs and
+  check it in the reboot verification. (Fix reported by Hannes Westman.)
+- **MQTT username/password in the web UI.** The config and client supported
+  them all along, but only the broker URL was editable; the first-run setup
+  wizard and Settings → MQTT now have username and password fields (the
+  password stays masked over the API).
+- **VAT applied to the spot price (calculation fix).** Nord Pool day-ahead
+  prices are wholesale and *exclude* VAT, but the tariff model treated them
+  as VAT-inclusive — which netted out to no VAT at all on the energy
+  component (import prices ~20-25 % low on the spot part; 20 % shaved off
+  the spot when VAT-on-import was off). The model now adds VAT to
+  `spot + markups` alike (`import = (spot + markup + spot_share) · (1 +
+  VAT)`). Hour rankings are unchanged (the transform is monotonic), but
+  absolute prices, savings estimates and EUR thresholds now match the bill.
+  (Fix ported from Hannes Westman's fork.)
+- **Plan graph: history, "now" marker, click/drag, spans, SEK prices**
+  (ported from the same fork). The Plan tab's chart now shows recorded data
+  (actual prices, battery power, SOC and PV) to the left of a red "now"
+  line and the plan to the right; click the graph to read the price, power
+  and battery level at a time, drag it to move along the time line (a "Back
+  to now" button returns), and 48 h / 4 / 7 / 30-day span buttons widen the
+  window. Recorded prices come from a new authenticated
+  `GET /api/v1/prices/range` endpoint (per-day cache, up to 31 days back,
+  tariff-adjusted "buying price"). Prices can be shown in SEK using Nord
+  Pool's own EUR→SEK rate per delivery day (Settings → Prices → *Show
+  prices in*; automatic for SE areas). Fullscreen toggle moved off the plan
+  chart (it conflicted with click-to-select).
+- **Emergency recharge fixes + timed emergency charge** (ported from the
+  same fork). The absolute-min emergency recharge now latches: once it
+  starts at or below the floor it runs to the target (floor + margin)
+  instead of stopping at the floor, a larger charge the plan already asked
+  for is kept, the step includes the housekeeping bleed so the target is
+  actually reached, and a recharge keeps the inverters awake in planned
+  sleep slots. The Overview's new *Emergency charge* card charges at the
+  charge limit for 15 min – 5 h, overriding mode/plan/schedule without
+  changing any of them; the fuse guard and hard limits still apply, and the
+  setpoint is written back to 0 when it ends (`boost.rs`).
+- **User accounts** (ported from the same fork). Extra accounts with
+  admin/viewer roles live in their own `users.json` (0600, never touched by
+  the settings API, ignored by older builds so rollback keeps working).
+  Viewers can look at every page but change nothing except their own
+  password; the per-route gate refuses everything else by default
+  (`accounts.rs`, `web/auth.rs`, `web/accounts_api.rs`). The sign-in page
+  always has a user field; the header shows who is signed in; Settings →
+  *User accounts* manages users (every change needs the admin's password).
+  it — like the hard limits, re-ask for the password on every change.
+  On a unit that ran the bridge role, the accounts from the shared config's
+  legacy `users` table are imported into `users.json` on the first start
+  (their passwords keep working; a `users.json` that already exists wins).
+  The old single admin password of driver installs is the built-in `admin`
+  account and needs no migration.
+- **Hard safety limits** (ported from the same fork). `hardlimits.json`
+  next to the config holds min/max battery level, maximum fuse load,
+  largest claimable main fuse and a whole-bank power ceiling (default
+  10 000 W). It is enforced twice: the policy is tightened before planning
+  and every register write passes a gate in the controller (the setpoint is
+  lowered rather than refused, so nothing dangerous stays latched; a
+  broken/unreadable file blocks all charging and discharging rather than
+  falling back to looser defaults). Settings saves that would loosen a
+  limit are refused. Changing a limit needs the password twice plus a
+  confirmation code (Settings → *Hard safety limits*). Charge/discharge
+  limits are now also capped at 10 000 W on load and save
+  (`hardlimits.rs`, `web/safety_api.rs`).
+- **Software update** (ported from the same fork, repointed at this
+  repository). Settings → *Software update* checks this project's GitHub
+  releases and installs a newer `lce` after a SHA256 check and a test run;
+  only the program file is replaced. A systemd timer outside the service
+  restores the previous version after 3 minutes unless the new one reports
+  itself healthy (60 s uptime with live telemetry). A read-only
+  fine-grained GitHub token is stored on the device (`update-token`,
+  0600); the repository name is fixed in the code. The release workflow
+  now publishes the `lce` binary and `SHA256SUMS` as release assets for
+  the updater and remaps build paths out of the binary.
+- **Realtime power on the sign-in page** (ported from the same fork): a
+  new unauthenticated `GET /api/v1/live` (only while `web.lan_only` is on
+  and a password is set) feeds the flow diagram under the login form, and
+  a CSS fix keeps `hidden` elements hidden when display rules would
+  override the attribute.
+- **Batteries tab (advanced, driver role).** A new *Batteries* tab, visible
+  only with the *Advanced* toggle, shows one card per pack: SOC, health,
+  voltage/current, capacity, cycles, cell min/avg/max and per-cell voltage
+  tiles (highest/lowest highlighted), per-sensor temperatures, charge-path
+  state and reading age — plus a Balance card with the charge/voltage/
+  current spread between packs, the largest cell difference, and when the
+  periodic full charge (the balancing opportunity) runs. The CAN decoders
+  now keep every cell voltage and temperature sensor from the pack reports
+  (`CanBattery.cells_mv` / `temps_c`). (Ported from the same fork.)
+- **Takeover guide completion.** The pre-built-bundle path now spells out
+  the full `scp` command (including creating the target directory first),
+  and a new post-install list says exactly what still needs configuring
+  (price area, solar strings, MQTT, EV presence, planner).
+- **Meter samples every 5 s** (was the configured window, default longer).
+  The fuse guard needs fresh per-phase readings; the counter file still
+  keeps the configured pace to spare the flash.
+
 ## v0.18.0 — 2026-12-09
 
 - **EV current slider no longer starts charging.** Moving the "Charging

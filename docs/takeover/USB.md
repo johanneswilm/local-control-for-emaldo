@@ -205,7 +205,9 @@ sudo mount -o remount,rw /mnt/emaldo-root
 ```sh
 sudo mkdir -p /mnt/emaldo-root/root/.ssh
 sudo chmod 700 /mnt/emaldo-root/root/.ssh
-sudo sh -c 'cat ~youruser/.ssh/id_ed25519.pub >> /mnt/emaldo-root/root/.ssh/authorized_keys'
+key=$(cat ~youruser/.ssh/id_ed25519.pub)
+grep -qxF "$key" /mnt/emaldo-root/root/.ssh/authorized_keys 2>/dev/null \
+  || echo "$key" | sudo tee -a /mnt/emaldo-root/root/.ssh/authorized_keys >/dev/null
 sudo chmod 600 /mnt/emaldo-root/root/.ssh/authorized_keys
 sudo chown -R 0:0 /mnt/emaldo-root/root/.ssh
 ```
@@ -213,15 +215,18 @@ sudo chown -R 0:0 /mnt/emaldo-root/root/.ssh
 **b. Make sure SSH comes up at boot.** The stock system already runs
 `openssh-server` on port **59282**, key-only, root login enabled. Confirm the
 unit's `sshd_config` has these settings (create or edit the file if a partial
-one exists):
+one exists). This form is safe to re-run: a line that is already there is not
+added again (duplicated `Port` lines would make `sshd` listen on the port
+twice):
 
 ```sh
-sudo sh -c 'cat >> /mnt/emaldo-root/etc/ssh/sshd_config' <<'EOF'
-Port 59282
-PermitRootLogin yes
-PubkeyAuthentication yes
-PasswordAuthentication no
-EOF
+cfg=/mnt/emaldo-root/etc/ssh/sshd_config
+sudo touch "$cfg"
+add_cfg() { grep -qxF "$1" "$cfg" 2>/dev/null || echo "$1" | sudo tee -a "$cfg" >/dev/null; }
+add_cfg "Port 59282"
+add_cfg "PermitRootLogin yes"
+add_cfg "PubkeyAuthentication yes"
+add_cfg "PasswordAuthentication no"
 ```
 
 **c. Mind the immutable attribute.** The vendor marks many files under `/etc`
@@ -238,6 +243,12 @@ After any edit, set ownership and modes so `sshd` will accept the key:
 sudo chown 0:0 /mnt/emaldo-root/etc/ssh/sshd_config
 sudo chmod 644 /mnt/emaldo-root/etc/ssh/sshd_config
 ```
+
+> The vendor stack has also been seen to **stop the ssh service** after the
+> fact. The fix is a second `sshd` under a different unit name with
+> `Restart=always` — install it from the shell once you are in
+> ([INSTALL.md](INSTALL.md#keep-ssh-alive--the-watchdog-service), or
+> automatically via `install.sh`).
 
 > If you are unsure whether a file is immutable, run `lsattr` on it. A capital
 > `i` in the attribute list means it is; clear it with `chattr -i` before

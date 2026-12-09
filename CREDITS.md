@@ -68,6 +68,32 @@ their designs, findings, or protocols, they are credited here.
   together with the `lce-planner-api` contract that lets third-party planning
   models plug in. Thank you.
 
+## Main fuse guard, Simple planner & external PV reader
+
+- **[Hannes Westman](https://github.com/klaparp/local-control-for-emaldo)** —
+  the fork whose **main fuse guard** (`fuse.rs`), **"Simple" planner**
+  (`simple.rs`) and **external inverter reader** (`extpv.rs`, Growatt and
+  SunSpec/SolarEdge over read-only Modbus TCP) we ported into this project,
+  together with the **Hardware tab** (`hardware/`, the unit's own read-only
+  self-report for the web UI), the fuse-aware planning (the planner counts
+  on recent fuse headroom), the DP fix that counts the minimum spread once
+  per cycle instead of on both legs of an arbitrage cycle, and the tariff fix
+  that adds VAT to the wholesale day-ahead price instead of assuming it is
+  included. The Plan tab rework is also his: recorded prices, battery power
+  and SOC next to the plan behind a "now" marker, click-to-read and
+  drag-to-pan, selectable spans, and prices shown in SEK via Nord Pool's own
+  exchange rate — as is the advanced Batteries tab with per-pack readings,
+  per-cell voltage tiles and the balance summary. The same port brought the
+  user accounts with admin/viewer roles, the hard safety limits enforced in
+  the policy and the register controller, the timed emergency charge with
+  the latched emergency-recharge fixes, the in-app software update with
+  automatic rollback, and the live power figures on the sign-in page. His
+  install
+  reports also drove the SSH watchdog (`net-helper.service`, after the vendor
+  stack stopped the ssh service on two units), the idempotent takeover-guide
+  steps, the MQTT credential fields in the web UI and the completed `scp`
+  instructions. Thank you.
+
 ## Reverse-engineering & libraries
 
 - The Emaldo E2E / REST reverse-engineering (Python API/CLI and E2E client,

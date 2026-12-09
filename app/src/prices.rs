@@ -250,9 +250,120 @@ pub fn refresh_keep(
     out.slots = slots;
     // Persist the combined view for fast reload.
     store_cached(&dir.join(format!("prices-{area}-latest.json")), &out);
-    // Housekeeping: drop per-day cache files older than a few days.
-    prune_cache(dir, area, &today, keep_days);
+    // Housekeeping: drop per-day cache files older than the retention, but
+    // never the history the Plan graph can ask for.
+    prune_cache(dir, area, &today, keep_days.max(HISTORY_DAYS));
     Ok(out)
+}
+
+/// How far back `range` serves published prices (the Plan graph's history).
+/// (The range/rate machinery below is ported from Hannes Westman's fork.)
+pub const HISTORY_DAYS: u64 = 31;
+
+/// Fetch a URL with this module's HTTPS client (used by the web API's price
+/// range endpoint and the FX-rate cache).
+pub fn fetch_url(url: &str) -> Result<String, String> {
+    let rest = url
+        .split_once("://")
+        .map(|(_, r)| r)
+        .ok_or_else(|| "bad url".to_string())?;
+    let (hostport, pathq) = rest.split_once('/').ok_or_else(|| "bad url".to_string())?;
+    let host = hostport.split(':').next().unwrap_or(hostport);
+    https_get(host, API_PORT, &format!("/{pathq}"))
+}
+
+/// Nord Pool's own rate (units of `currency` per EUR) in a day response.
+pub fn parse_rate(body: &str) -> Option<f64> {
+    let reply: serde_json::Value = serde_json::from_str(body.trim()).ok()?;
+    reply["exchangeRate"].as_f64().filter(|r| r.is_finite() && *r > 0.0)
+}
+
+/// Exchange rate per delivery date, from Nord Pool. A published day keeps its
+/// rate, so each is asked for once and remembered.
+pub fn day_rates(
+    dir: &Path,
+    area: &str,
+    currency: &str,
+    dates: &[String],
+    mut fetcher: impl FnMut(&str) -> Result<String, String>,
+) -> std::collections::BTreeMap<String, f64> {
+    let path = dir.join(format!("rates-{currency}.json"));
+    let mut known: std::collections::BTreeMap<String, f64> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    let mut changed = false;
+    for date in dates {
+        if known.contains_key(date) {
+            continue;
+        }
+        let url = build_url(area, date, currency);
+        if let Some(rate) = fetcher(&url).ok().as_deref().and_then(parse_rate) {
+            known.insert(date.clone(), rate);
+            changed = true;
+        }
+    }
+    // ISO dates sort by age, so the first entries are the oldest.
+    while known.len() > 2 * HISTORY_DAYS as usize {
+        known.pop_first();
+    }
+    if changed {
+        if let Err(e) = store_rates(&path, &known) {
+            eprintln!("prices: cannot save {}: {e}", path.display());
+        }
+    }
+    known
+}
+
+fn store_rates(path: &Path, rates: &std::collections::BTreeMap<String, f64>) -> std::io::Result<()> {
+    let partial = path.with_extension("json.tmp");
+    std::fs::write(&partial, serde_json::to_string(rates)?)?;
+    std::fs::rename(partial, path)
+}
+
+/// A published day never changes, so the cache is preferred over the API.
+fn published_day(
+    dir: &Path,
+    area: &str,
+    currency: &str,
+    date: &str,
+    fetcher: impl FnMut(&str) -> Result<String, String>,
+) -> Result<Vec<Slot>, String> {
+    match load_cached(&cache_path(dir, area, date)) {
+        Some(c) if c.currency == currency && !c.slots.is_empty() => Ok(c.slots),
+        _ => day(dir, area, currency, date, fetcher).map(|(_, slots)| slots),
+    }
+}
+
+/// Slots starting in `[from, to)`, and the delivery dates that could not be
+/// had. The span is cut to the newest `HISTORY_DAYS` before `to`.
+pub fn range(
+    dir: &Path,
+    area: &str,
+    currency: &str,
+    offset_secs: i64,
+    (from, to): (i64, i64),
+    mut fetcher: impl FnMut(&str) -> Result<String, String>,
+) -> (Vec<Slot>, Vec<String>) {
+    let from = from.max(to.saturating_sub(HISTORY_DAYS as i64 * 86_400));
+    let mut slots = Vec::new();
+    let mut missing = Vec::new();
+    if from >= to {
+        return (slots, missing);
+    }
+    let first = (from + offset_secs).div_euclid(86_400);
+    let last = (to - 1 + offset_secs).div_euclid(86_400);
+    for day_number in first..=last {
+        let date = timectl::date_string(day_number * 86_400, 0);
+        match published_day(dir, area, currency, &date, &mut fetcher) {
+            Ok(found) => slots.extend(found),
+            Err(_) => missing.push(date),
+        }
+    }
+    slots.retain(|s| s.start >= from && s.start < to);
+    slots.sort_by_key(|s| s.start);
+    slots.dedup_by_key(|s| s.start);
+    (slots, missing)
 }
 
 /// Minimal HTTPS GET using the crate's rustls client config.
@@ -475,6 +586,72 @@ fn publish(telem: &crate::telemetry::Store, p: &Prices, offset: i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn day_body(start: &str) -> String {
+        format!(r#"{{"multiAreaEntries":[{{"deliveryStart":"{start}","entryPerArea":{{"SE4":100.0}}}}]}}"#)
+    }
+
+    #[test]
+    fn range_uses_the_cache_filters_and_reports_missing_days() {
+        let dir = std::env::temp_dir().join(format!("lce-price-range-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // 2026-12-06 and 07, as UTC delivery days.
+        let from = timectl::ymd_to_unix_days(2026, 12, 6) * 86_400;
+        let span = (from, from + 2 * 86_400);
+        let mut calls = 0;
+        let (slots, missing) = range(&dir, "SE4", "EUR", 0, span, |url| {
+            calls += 1;
+            if url.contains("2026-12-06") {
+                Ok(day_body("2026-12-06T10:00:00Z"))
+            } else {
+                Err("offline".into())
+            }
+        });
+        assert_eq!((slots.len(), calls), (1, 2));
+        assert_eq!(missing, vec!["2026-12-07".to_string()]);
+        // The fetched day now comes from the cache.
+        let (again, _) = range(&dir, "SE4", "EUR", 0, span, |url| {
+            assert!(url.contains("2026-12-07"), "{url}");
+            Err("offline".into())
+        });
+        assert_eq!(again.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn day_rates_are_asked_for_once() {
+        let dir = std::env::temp_dir().join(format!("lce-rates-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dates = ["2026-12-07".to_string(), "2026-12-08".to_string()];
+        let rates = day_rates(&dir, "SE4", "SEK", &dates, |url| {
+            assert!(url.contains("currency=SEK"), "{url}");
+            if url.contains("2026-12-07") {
+                Ok(r#"{"exchangeRate":11.25}"#.into())
+            } else {
+                Ok("2".into()) // what the API sends for an unpublished day
+            }
+        });
+        assert_eq!(rates.get("2026-12-07"), Some(&11.25));
+        assert_eq!(rates.len(), 1);
+        let again = day_rates(&dir, "SE4", "SEK", &dates[..1], |_| unreachable!());
+        assert_eq!(again, rates);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn range_is_bounded() {
+        let mut calls = 0;
+        let to = timectl::ymd_to_unix_days(2026, 12, 8) * 86_400;
+        let dir = std::path::Path::new("/nonexistent");
+        range(dir, "SE4", "EUR", 0, (0, to), |_| {
+            calls += 1;
+            Err("offline".into())
+        });
+        assert_eq!(calls, HISTORY_DAYS);
+        assert!(range(dir, "SE4", "EUR", 0, (to, to), |_| unreachable!()).0.is_empty());
+    }
 
     const SAMPLE: &str = r#"{"deliveryDateCET":"2026-11-25","version":3,"deliveryAreas":["SE4"],
       "multiAreaEntries":[

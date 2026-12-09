@@ -224,6 +224,10 @@ fn decode_tunnel(data: &[u8]) -> Option<CanBattery> {
                 charging: bak.charging(),
                 current_limiting: bak.current_limiting().unwrap_or(false),
                 last_seen: crate::telemetry::now_unix(),
+                // Per-cell voltages and per-sensor temperatures for the
+                // Batteries tab (ported from Hannes Westman's fork).
+                cells_mv: bak.cells_mv,
+                temps_c: bak.temps_c,
             });
         }
     }

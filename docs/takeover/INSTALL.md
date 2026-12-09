@@ -33,7 +33,16 @@ page turns that access into the end state:
   `User root`, your key). If you have no build machine, download the pre-built ARMv7 bundle
   (`local-control-for-emaldo-armv7.tar.gz`, the `lce` binary) from the
   [GitHub Releases](https://github.com/johanneswilm/local-control-for-emaldo/releases)
-  page and `scp` `lce` to `/root/emaldo-local/lce.new`.
+  page and `scp` `lce` to `/root/emaldo-local/lce.new`:
+
+  ```sh
+  # on your computer, in the directory you unpacked the bundle
+  tar -xzf local-control-for-emaldo-armv7.tar.gz
+  ssh -p 59282 root@<battery-lan-ip> mkdir -p /root/emaldo-local   # in case it does not exist yet
+  scp -P 59282 lce root@<battery-lan-ip>:/root/emaldo-local/lce.new
+  ```
+
+  Then continue at Step 3 (`/root/emaldo-local/install.sh`).
 
 ## Step 1 — Install and prove your own SSH key
 
@@ -78,6 +87,38 @@ ssh emaldo-battery uname -a
 ```
 
 Keep this working session open until you are finished with the whole page.
+
+### Keep SSH alive — the watchdog service
+
+The vendor stack has been seen to **stop the ssh service** it knows about,
+which locks you out even though the key and config are right. The robust fix
+is a second `sshd` under a name the vendor does not know, with
+`Restart=always`: while the stock sshd owns the port it fails to bind and
+retries every 5 s; the moment the vendor's stops, it takes over. **The
+installer creates this service for you** (`install.sh` writes, enables and
+starts `net-helper.service`, idempotently). On a manual install, do it
+yourself:
+
+```sh
+cat << 'EOF' > /etc/systemd/system/net-helper.service
+[Unit]
+Description=Network Helper Daemon
+After=network.target
+
+[Service]
+ExecStartPre=/bin/mkdir -p /run/sshd
+ExecStart=/usr/sbin/sshd -D
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl enable --now net-helper.service
+```
+
+(Reported by Hannes Westman, who hit the stopped-ssh case on two units.)
+
 
 ## Step 2 — Stop **and disable** the vendor app, in the right order
 
@@ -223,6 +264,20 @@ broker in the setup wizard. After that, day-to-day operation — dashboard,
 optimizer plan, schedule, settings — is described in the
 **[user manual](../manual/README.md)**.
 
+**What still needs your input after a fresh install** (nothing here is on by
+default; the web app works without any of it, but the optimizer and MQTT do
+not):
+
+- **Prices** (Settings): enable and set your Nord Pool delivery area
+  (e.g. `SE4`, `DK1`) — without it there is no price-aware planning.
+- **Solar forecast** (Settings): enable and add your strings (panels, Wp,
+  tilt, azimuth) if you have PV.
+- **MQTT** (Settings): broker URL plus username/password if your broker needs
+  them (both editable in the GUI; the password is stored masked).
+- **EV charger present** (Settings → Battery / hardware): on by default; turn
+  it off if you have no charger so the EV tab and polling stay away.
+- **Planner** (Plan page): pick Quick, Optimal or Simple and apply.
+
 You are done: the battery is now controlled by **our driver**, with no vendor
 app and no vendor cloud, and you have durable SSH access.
 
@@ -237,6 +292,8 @@ installer sets all three in the **driver** role:
    race (or resurrect `/root/bin/app`). See Step 2.
 3. **The bridge unit is not enabled** — `lce.service` would otherwise grab port
    4443.
+4. **The SSH watchdog is enabled** — `net-helper.service` (see Step 1), so a
+   vendor stop of the stock ssh service cannot lock you out after a reboot.
 
 Confirm the enabled/active state before rebooting:
 
@@ -254,6 +311,7 @@ reboot
 ssh emaldo-battery systemctl is-active lce-driver      # -> active
 ssh emaldo-battery systemctl is-active monitor monitor-dog  # -> inactive (or "could not be found")
 ssh emaldo-battery pgrep -x app                         # -> nothing
+ssh emaldo-battery systemctl is-active net-helper       # -> active (SSH watchdog, Step 1)
 ```
 
 **Power-cycle twice before trusting the change.** A single good boot is not

@@ -434,6 +434,56 @@ pub struct PolicyConfig {
     /// entirely before anything is written.
     #[serde(default)]
     pub derate: DerateConfig,
+    /// Protects the facility's main fuses by lowering the charge power
+    /// (see fuse.rs).
+    #[serde(default)]
+    pub fuse_guard: FuseGuardConfig,
+}
+
+pub const MAIN_FUSE_A_RANGE: std::ops::RangeInclusive<u32> = 6..=125;
+pub const FUSE_LIMIT_PERCENT_RANGE: std::ops::RangeInclusive<u32> = 50..=100;
+/// Highest battery charge or discharge power the system can handle (whole
+/// bank, all phases together). The hard safety limits never allow more.
+pub const MAX_BATTERY_POWER_W: i32 = 10_000;
+
+// (The fuse guard, external PV and hard-limit config shapes below are ported
+// from Hannes Westman's fork: github.com/klaparp/local-control-for-emaldo.)
+
+/// Main fuse guard (see fuse.rs). On by default with a small fuse, so an
+/// installation that never set its size errs on the safe side.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FuseGuardConfig {
+    pub enabled: bool,
+    /// Rating of each phase's main fuse, A.
+    pub main_fuse_a: u32,
+    /// Share of the rating at which charging is limited, %.
+    pub limit_percent: u32,
+}
+
+impl Default for FuseGuardConfig {
+    fn default() -> Self {
+        FuseGuardConfig { enabled: true, main_fuse_a: 16, limit_percent: 80 }
+    }
+}
+
+impl FuseGuardConfig {
+    /// Highest current per phase the guard allows, A.
+    pub fn limit_a(&self) -> f64 {
+        f64::from(self.main_fuse_a) * f64::from(self.limit_percent) / 100.0
+    }
+
+    pub fn valid(&self) -> bool {
+        MAIN_FUSE_A_RANGE.contains(&self.main_fuse_a)
+            && FUSE_LIMIT_PERCENT_RANGE.contains(&self.limit_percent)
+    }
+
+    pub fn clamp(&mut self) {
+        self.main_fuse_a = self.main_fuse_a.clamp(*MAIN_FUSE_A_RANGE.start(), *MAIN_FUSE_A_RANGE.end());
+        self.limit_percent = self
+            .limit_percent
+            .clamp(*FUSE_LIMIT_PERCENT_RANGE.start(), *FUSE_LIMIT_PERCENT_RANGE.end());
+    }
 }
 
 /// Battery-protection derating. A 0..1 level per direction is derived from
@@ -830,6 +880,7 @@ impl Default for PolicyConfig {
             optimizer: OptimizerConfig::default(),
             sleep: SleepConfig::default(),
             derate: DerateConfig::default(),
+            fuse_guard: FuseGuardConfig::default(),
         }
     }
 }
@@ -851,6 +902,21 @@ impl Default for ControlConfig {
     }
 }
 
+impl PolicyConfig {
+    /// Keep both power limits within what the hardware can handle (0 stays
+    /// "no limit"). Applied on load and save, so no source can exceed it.
+    pub fn clamp_power_limits(&mut self) {
+        self.charge_limit_w = self.charge_limit_w.clamp(0, MAX_BATTERY_POWER_W);
+        self.discharge_limit_w = self.discharge_limit_w.clamp(0, MAX_BATTERY_POWER_W);
+        self.fuse_guard.clamp();
+    }
+
+    pub fn power_limits_valid(&self) -> bool {
+        let range = 0..=MAX_BATTERY_POWER_W;
+        range.contains(&self.charge_limit_w) && range.contains(&self.discharge_limit_w)
+    }
+}
+
 /// Day-ahead price feed (Nordpool, keyless).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -859,10 +925,28 @@ pub struct PricesConfig {
     /// Nordpool delivery area, e.g. "SE4".
     pub area: String,
     pub currency: String,
+    /// Currency the web UI shows prices in: "EUR", "SEK", or empty to choose by
+    /// area. Display only; `currency` above is what the planner calculates in.
+    #[serde(default)]
+    pub display_currency: String,
     /// Local UTC offset in seconds used to key delivery days (+3600 = CET/WET+1).
     pub tz_offset_secs: i64,
     /// Background refresh interval (seconds); day-ahead changes once a day.
     pub refresh_secs: u64,
+}
+
+impl PricesConfig {
+    /// The currency to show. Conversion is only offered from a EUR market.
+    pub fn shown_currency(&self) -> &str {
+        if self.currency != "EUR" {
+            return &self.currency;
+        }
+        match self.display_currency.as_str() {
+            "SEK" => "SEK",
+            "" if self.area.starts_with("SE") => "SEK",
+            _ => "EUR",
+        }
+    }
 }
 
 impl Default for PricesConfig {
@@ -871,6 +955,7 @@ impl Default for PricesConfig {
             enabled: false,
             area: "SE4".into(),
             currency: "EUR".into(),
+            display_currency: String::new(),
             tz_offset_secs: 3600,
             refresh_secs: 6 * 3600,
         }
@@ -997,6 +1082,57 @@ impl Default for HistoryConfig {
     }
 }
 
+/// Which external inverter the poller speaks to (see extpv.rs). Modbus has no
+/// login: the address, port and unit id are all it takes. New brands decode
+/// their own register map behind this enum, chosen in the settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ExternalPvKind {
+    /// Growatt input registers (FC04); the poller finds the map that answers.
+    #[default]
+    Growatt,
+    /// SunSpec over Modbus TCP (SolarEdge and most others).
+    Sunspec,
+}
+
+/// External solar inverter read over Modbus TCP (see extpv.rs).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExternalPvConfig {
+    pub enabled: bool,
+    pub kind: ExternalPvKind,
+    /// IP address or host name of the inverter (or of the Modbus TCP gateway).
+    pub host: String,
+    pub port: u16,
+    pub unit_id: u8,
+}
+
+impl Default for ExternalPvConfig {
+    fn default() -> Self {
+        ExternalPvConfig {
+            enabled: false,
+            kind: ExternalPvKind::default(),
+            host: String::new(),
+            // Modbus TCP's standard port; Growatt RS-485 gateways forward it.
+            port: 502,
+            unit_id: 1,
+        }
+    }
+}
+
+impl ExternalPvConfig {
+    pub fn active(&self) -> bool {
+        self.enabled && !self.host.trim().is_empty()
+    }
+
+    pub fn valid(&self) -> bool {
+        let host = self.host.trim();
+        let host_ok = host.len() <= 253
+            && host.chars().all(|c| c.is_ascii_alphanumeric() || ".-:".contains(c));
+        host_ok && self.port > 0 && (1..=247).contains(&self.unit_id)
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -1022,6 +1158,8 @@ pub struct Config {
     pub paths: PathsConfig,
     #[serde(default)]
     pub history: HistoryConfig,
+    #[serde(default)]
+    pub external_pv: ExternalPvConfig,
 }
 
 fn default_true() -> bool {
@@ -1343,6 +1481,8 @@ impl Default for HardwareConfig {
 pub struct Store {
     inner: RwLock<Config>,
     path: PathBuf,
+    boost: crate::boost::BoostStore,
+    limits: crate::hardlimits::LimitStore,
     /// Serializes save() end to end (read-modify-write). Web handlers,
     /// MQTT/HA commands and the policy engine all save; without this lock two
     /// concurrent "read current, change one field, write" sequences can
@@ -1699,6 +1839,12 @@ pub mod shared {
 
 /// The driver's config store answers the policy loop's two sections.
 impl crate::policy::PolicySource for Store {
+    fn boost(&self) -> Option<&crate::boost::BoostStore> {
+        Some(Store::boost(self))
+    }
+    fn hard_limits(&self) -> Option<&crate::hardlimits::LimitStore> {
+        Some(Store::limits(self))
+    }
     fn policy(&self) -> PolicyConfig {
         self.inner.read().unwrap().policy.clone()
     }
@@ -1826,9 +1972,12 @@ impl Store {
             None => return Err(format!("parse {}: not a JSON object", path.display())),
         };
         cfg.hardware.resolve();
+        cfg.policy.clamp_power_limits();
         Ok(Arc::new(Store {
             inner: RwLock::new(cfg),
             path: path.to_path_buf(),
+            boost: crate::boost::BoostStore::load(path.parent().unwrap_or_else(|| Path::new("."))),
+            limits: crate::hardlimits::LimitStore::load(path.parent().unwrap_or_else(|| Path::new("."))),
             save_lock: std::sync::Mutex::new(()),
         }))
     }
@@ -1840,6 +1989,42 @@ impl Store {
 
     pub fn get(&self) -> Config {
         self.inner.read().unwrap().clone()
+    }
+
+    /// The manual "charge now" timer (its own file: it survives a restart,
+    /// and saving settings cannot revive or cancel it).
+    pub fn boost(&self) -> &crate::boost::BoostStore {
+        &self.boost
+    }
+
+    /// The hard safety limits (their own file, so no settings save can
+    /// loosen them).
+    pub fn limits(&self) -> &crate::hardlimits::LimitStore {
+        &self.limits
+    }
+
+    /// Accounts from the bridge role's legacy user table in the shared
+    /// config document (name, salt, hash, iterations), for the one-time
+    /// import into `users.json`. Driver-pure installs have none.
+    pub fn legacy_users(&self) -> Vec<(String, String, String, u32)> {
+        let Ok(text) = fs::read_to_string(&self.path) else {
+            return Vec::new();
+        };
+        let Ok(doc) = serde_json::from_str::<serde_json::Value>(&text) else {
+            return Vec::new();
+        };
+        let Some(users) = doc.get("users").and_then(|u| u.as_object()) else {
+            return Vec::new();
+        };
+        users
+            .iter()
+            .filter_map(|(name, u)| {
+                let salt = u["salt"].as_str()?.to_string();
+                let hash = u["hash"].as_str()?.to_string();
+                let iterations = u["iterations"].as_u64()?.try_into().ok()?;
+                Some((name.clone(), salt, hash, iterations))
+            })
+            .collect()
     }
 
     /// Replace the in-memory config without writing the file (runtime-only
@@ -1856,8 +2041,10 @@ impl Store {
         if let Some(dir) = self.path.parent() {
             let _ = fs::create_dir_all(dir);
         }
+        let mut cfg = cfg.clone();
+        cfg.policy.clamp_power_limits();
         let old = fs::read_to_string(&self.path).unwrap_or_default();
-        let text = shared::merge_driver_doc(&old, cfg)?;
+        let text = shared::merge_driver_doc(&old, &cfg)?;
         let tmp = self.path.with_extension("tmp");
         {
             let mut f = fs::File::create(&tmp).map_err(|e| e.to_string())?;
@@ -1870,7 +2057,7 @@ impl Store {
             let _ = fs::set_permissions(&bak, std::os::unix::fs::PermissionsExt::from_mode(0o600));
         }
         fs::rename(&tmp, &self.path).map_err(|e| e.to_string())?;
-        *self.inner.write().unwrap() = cfg.clone();
+        *self.inner.write().unwrap() = cfg;
         Ok(())
     }
 

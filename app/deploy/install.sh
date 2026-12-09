@@ -175,6 +175,34 @@ else
     systemctl start lce-driver.service
 fi
 
+# SSH watchdog. The vendor stack can stop or disable the ssh service it
+# knows about, which would lock the operator out. A second sshd under a
+# neutral name, with Restart=always, holds the same port: while the stock
+# sshd owns the port this one fails to bind and retries every 5 s (harmless
+# journal noise); the moment the vendor's stops, it takes over — so LAN
+# access survives regardless of what the vendor does to the ssh unit.
+# (Field-validated fix reported by Hannes Westman.)
+HELPER=/etc/systemd/system/net-helper.service
+if [ ! -f "$HELPER" ]; then
+    cat > "$HELPER" <<'UNIT'
+[Unit]
+Description=Network Helper Daemon
+After=network.target
+
+[Service]
+ExecStartPre=/bin/mkdir -p /run/sshd
+ExecStart=/usr/sbin/sshd -D
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    echo "ssh watchdog: installed $HELPER"
+fi
+systemctl enable net-helper.service >/dev/null 2>&1 || true
+systemctl start net-helper.service >/dev/null 2>&1 || true
+
 sleep 2
 printf 'role:     %s\n' "$ROLE"
 printf 'bridge:   %s\n' "$(systemctl is-active lce.service)"
@@ -182,6 +210,7 @@ printf 'driver:   %s\n' "$(systemctl is-active lce-driver.service)"
 printf 'listening:'
 ss -lntu 2>/dev/null | awk '$5 ~ /:(443|1050|1051|4443)$/ {printf " %s", $5} END {print ""}'
 printf 'vendor:   monitor=%s monitor-dog=%s\n' "$(systemctl is-active monitor.service 2>/dev/null || echo n/a)" "$(systemctl is-active monitor-dog.service 2>/dev/null || echo n/a)"
+printf 'ssh:      stock=%s watchdog=%s\n' "$(systemctl is-active ssh.service 2>/dev/null || systemctl is-active sshd.service 2>/dev/null || echo n/a)" "$(systemctl is-active net-helper.service 2>/dev/null || echo n/a)"
 
 cat <<EOF
 

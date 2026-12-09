@@ -8,6 +8,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 let ROLE = "";
+let ACCESS = "admin";
 let snap = null;
 let es = null;
 let timer = null;
@@ -148,17 +149,19 @@ document.addEventListener("fullscreenchange", () => {
 window.addEventListener("resize", () => { renderHistory(); refreshPlanView(); });
 
 function show(which) {
-  ["setup", "login", "overview", "history", "plan", "ev", "schedule", "settings", "system", "logs"]
+  ["setup", "login", "overview", "history", "plan", "ev", "batteries", "schedule", "settings", "hardware", "system", "logs"]
     .forEach((id) => { const e = $(id); if (e) e.hidden = id !== which; });
   const rs = $("role-state");
   if (rs) rs.textContent = ROLE ? "running: " + ROLE + " role" : "";
   $("nav").hidden = which === "setup" || which === "login";
   $("mode").hidden = which === "setup" || which === "login";
+  if (which === "setup" || which === "login") $("whoami").hidden = true;
   // The footer (and its sign-out link) only belongs on the authenticated app,
   // not on the first-run setup or login cards.
   const appPane = which !== "setup" && which !== "login";
   const f = $("sitefoot");
   if (f) f.hidden = !appPane;
+  placeHero(which);
   // The chart is sized from the element's box, which is zero while hidden:
   // redraw when the pane is actually shown (and after the layout settles).
   if (which === "history") {
@@ -181,8 +184,196 @@ function applyRolePanes() {
     // the bridge's log file, and the EV tab, which drives the gun directly
     // (driver role only).
     b.hidden = (b.dataset.tab === "logs" && ROLE !== "bridge") ||
-               (b.dataset.tab === "ev" && ROLE !== "driver");
+               (b.dataset.tab === "ev" && ROLE !== "driver") ||
+               (b.dataset.tab === "batteries" && ROLE !== "driver");
   });
+}
+
+// ---------------------------------------------------------------- access and accounts
+// (Ported from Hannes Westman's fork.)
+
+function applyAccess(probe) {
+  ACCESS = probe.access || "admin";
+  document.body.classList.toggle("viewer", ACCESS === "viewer");
+  const who = $("whoami");
+  who.hidden = !probe.user;
+  who.textContent = probe.user ? probe.user + (ACCESS === "viewer" ? " · view only" : "") : "";
+}
+
+/// Disable the inputs a viewer must not change. The plan model selector stays
+/// usable (it only previews), as does their own password.
+function lockForViewer() {
+  if (ACCESS !== "viewer") return;
+  document.querySelectorAll("#plan input, #plan select, #schedule input, #schedule select, #settings input, #settings select, #system input, #system select")
+    .forEach((e) => { if (!["pw-cur", "pw-new"].includes(e.id)) e.disabled = true; });
+}
+
+function userRow(u) {
+  const name = esc(u.name);
+  if (u.builtin) return `<tr><td>${name}</td><td>admin (built in)</td><td></td></tr>`;
+  const option = (v) => `<option value="${v}"${u.access === v ? " selected" : ""}>${v}</option>`;
+  return `<tr><td>${name}</td><td><select data-access="${name}">${option("viewer")}${option("admin")}</select></td>` +
+    `<td><button class="ghost" data-reset="${name}">New password</button> <button class="ghost" data-remove="${name}">Remove</button></td></tr>`;
+}
+
+function showUsers(view) {
+  $("users").innerHTML = "<tr><th>user</th><th>access</th><th></th></tr>" + view.users.map(userRow).join("");
+  $("users_fault").hidden = !view.fault;
+  $("users_fault").textContent = view.fault ? view.fault + " — only the built-in admin can sign in." : "";
+}
+
+async function loadUsers() {
+  const r = await call("/api/v1/users");
+  if (r.ok && r.j && r.j.users) showUsers(r.j);
+}
+
+async function changeUser(change, done) {
+  change.admin_password = $("users_pw").value;
+  if (!change.admin_password) { msg("users_msg", "Enter your password first.", "warn"); loadUsers(); return false; }
+  msg("users_msg", "Saving…"); // password hashing takes a few seconds on the unit
+  const r = await call("/api/v1/users", change);
+  if (!r.ok) { msg("users_msg", (r.j && r.j.error) || "Not saved.", "warn"); loadUsers(); return false; }
+  showUsers(r.j);
+  msg("users_msg", done, "");
+  return true;
+}
+
+function wireUsers() {
+  $("user_add").addEventListener("click", async () => {
+    const change = { action: "create", name: $("user_name").value, access: $("user_access").value, password: $("user_password").value };
+    if (await changeUser(change, "User added.")) { $("user_name").value = ""; $("user_password").value = ""; }
+  });
+  $("users").addEventListener("change", (e) => {
+    const name = e.target.dataset.access;
+    if (name) changeUser({ action: "set_access", name, access: e.target.value }, "Access changed.");
+  });
+  $("users").addEventListener("click", (e) => {
+    const { reset, remove } = e.target.dataset;
+    if (reset) {
+      const password = $("user_password").value;
+      if (!password) return msg("users_msg", "Type the new password in the password field below, then press again.", "warn");
+      changeUser({ action: "set_password", name: reset, password }, "Password changed for " + reset + ".")
+        .then((ok) => { if (ok) $("user_password").value = ""; });
+    }
+    if (remove && confirm("Remove the user " + remove + "?")) changeUser({ action: "delete", name: remove }, "User removed.");
+  });
+}
+
+// ---------------------------------------------------------------- hard limits & update
+// (Ported from Hannes Westman's fork; power is entered in W, not A.)
+
+const HL_FIELDS = [
+  ["hl_min", "min_soc_percent", "minimum level", "%"],
+  ["hl_max", "max_soc_percent", "maximum level", "%"],
+  ["hl_load", "max_fuse_load_percent", "maximum fuse load", "%"],
+  ["hl_fuse", "max_main_fuse_a", "largest main fuse", "A"],
+  ["hl_power", "max_power_w", "maximum power", "W"],
+];
+
+function showHardLimits(view) {
+  HL_FIELDS.forEach(([id, key]) => { $(id).value = view.limits[key]; });
+  $("hl_fault").hidden = !view.fault;
+  $("hl_fault").textContent = view.fault ? view.fault + " — charging and discharging are blocked." : "";
+}
+
+async function loadHardLimits() {
+  const r = await call("/api/v1/hardlimits");
+  if (r.ok && r.j) showHardLimits(r.j);
+}
+
+function closeHardLimitConfirm() {
+  $("hl_confirm").hidden = true;
+  $("hl_code_in").value = "";
+  $("hl_pw2").value = "";
+}
+
+async function reviewHardLimits() {
+  closeHardLimitConfirm();
+  const limits = {};
+  for (const [id, key, name] of HL_FIELDS) {
+    if ($(id).value.trim() === "") return msg("hl_msg", "Fill in the " + name + ".", "warn");
+    limits[key] = Number($(id).value);
+  }
+  const r = await call("/api/v1/hardlimits/propose", { password: $("hl_pw").value, limits });
+  $("hl_pw").value = "";
+  if (!r.ok) return msg("hl_msg", (r.j && r.j.error) || "Not accepted.", "warn");
+  const changes = HL_FIELDS.filter(([, key]) => r.j.current[key] !== r.j.proposed[key])
+    .map(([, key, name, unit]) => `${name}: ${r.j.current[key]} → ${r.j.proposed[key]} ${unit}`);
+  $("hl_changes").textContent = changes.length ? "Changes: " + changes.join("; ") : "No value differs.";
+  $("hl_code").textContent = r.j.code;
+  $("hl_confirm").hidden = false;
+  msg("hl_msg", "Nothing has changed yet.");
+}
+
+async function confirmHardLimits() {
+  const r = await call("/api/v1/hardlimits/confirm",
+    { password: $("hl_pw2").value, code: $("hl_code_in").value.trim() });
+  if (!r.ok) return msg("hl_msg", (r.j && r.j.error) || "Not accepted.", "warn");
+  closeHardLimitConfirm();
+  showHardLimits(r.j);
+  msg("hl_msg", "Hard limits changed.");
+}
+
+function wireHardLimits() {
+  if (!$("hl_review")) return;
+  $("hl_review").addEventListener("click", reviewHardLimits);
+  $("hl_apply").addEventListener("click", confirmHardLimits);
+  $("hl_cancel").addEventListener("click", () => { closeHardLimitConfirm(); msg("hl_msg", "Discarded."); });
+}
+
+let latestVersion = null;
+
+function showUpdate(s) {
+  latestVersion = s.update_available ? s.latest : null;
+  $("up_state").innerHTML = kv([
+    ["installed version", s.current],
+    ["latest release", s.latest || (s.checked_at ? "–" : "not checked")],
+    ["access token", s.token_set ? "saved" : "not set"],
+  ]);
+  $("up_install").disabled = !(latestVersion && s.installable);
+  const blocked = latestVersion && !s.installable ? " (this run cannot install it)" : "";
+  msg("up_msg", s.message ? s.message + blocked : "");
+}
+
+async function loadUpdate() {
+  const r = await call("/api/v1/update");
+  if (r.ok && r.j) showUpdate(r.j);
+}
+
+async function checkUpdate() {
+  msg("up_msg", "Checking…");
+  const r = await call("/api/v1/update/check", {});
+  if (r.ok && r.j) showUpdate(r.j);
+  else msg("up_msg", "Check failed.", "warn");
+}
+
+async function saveUpdateToken() {
+  const r = await call("/api/v1/update/token", { password: $("up_pw").value, token: $("up_token").value });
+  if (!r.ok) return msg("up_msg", (r.j && r.j.error) || "Not saved.", "warn");
+  $("up_pw").value = "";
+  $("up_token").value = "";
+  showUpdate(r.j);
+  msg("up_msg", "Token updated.");
+}
+
+async function installUpdate() {
+  if (!latestVersion) return;
+  $("up_install").disabled = true;
+  msg("up_msg", "Installing " + latestVersion + "…");
+  const r = await call("/api/v1/update/install", { password: $("up_pw").value, version: latestVersion });
+  $("up_pw").value = "";
+  if (!r.ok) {
+    $("up_install").disabled = false;
+    return msg("up_msg", (r.j && r.j.error) || "Update failed.", "warn");
+  }
+  msg("up_msg", r.j.message + " Reload this page in a minute.");
+}
+
+function wireUpdate() {
+  if (!$("up_check")) return;
+  $("up_check").addEventListener("click", checkUpdate);
+  $("up_install").addEventListener("click", installUpdate);
+  $("up_save_token").addEventListener("click", saveUpdateToken);
 }
 
 // ---------------------------------------------------------------- auth
@@ -192,10 +383,8 @@ function applyRolePanes() {
 // which is how a form default silently overrode the input.
 
 async function loadCreds() {
-  // Shows/hides the user field and offers a default name; the submit path
-  // reads the input itself.
-  const field = $("cred-field");
-  if (field) field.hidden = ROLE !== "bridge";
+  // Offers a default name on the bridge (single operator account); the
+  // driver's built-in account is "admin".
   if (ROLE !== "bridge") return;
   const r = await call("/api/v1/config");
   const names = ((r.j || {}).users) || [];
@@ -214,6 +403,8 @@ async function boot() {
   await loadCreds();
   if (j.setup_required) { show("setup"); return; }
   if (!j.authed) { show("login"); return; }
+  applyAccess(j);
+  lockForViewer();
   startApp();
 }
 
@@ -223,6 +414,8 @@ async function doSetup() {
     password: $("su_pw").value,
     device_name: $("su_name").value,
     broker_url: $("su_url").value,
+    username: $("su_mqtt_user") ? $("su_mqtt_user").value : "",
+    mqtt_password: $("su_mqtt_pass") ? $("su_mqtt_pass").value : "",
   };
   const r = await call("/api/v1/setup", body);
   if (r.ok) { $("su_pw").value = ""; msg("su-msg", "created — log in"); show("login"); $("li_user").value = body.user; }
@@ -263,6 +456,37 @@ async function startApp() {
 
 /// Both roles answer `/api/status`; the bridge wraps the vendor front's
 /// snapshot, the driver answers its telemetry state directly.
+// The power flow is also shown on the sign-in view, below the form, fed by the
+// one endpoint that needs no session.
+const LIVE_POLL_MS = 5000;
+let liveTimer = null;
+
+function placeHero(view) {
+  const hero = $("hero");
+  if (!hero) return;
+  clearInterval(liveTimer);
+  liveTimer = null;
+  if (view === "login") {
+    $("login").appendChild(hero);
+    hero.hidden = true; // until there are figures to show
+    refreshLive();
+    liveTimer = setInterval(refreshLive, LIVE_POLL_MS);
+  } else {
+    $("overview").prepend(hero);
+    hero.hidden = false;
+  }
+}
+
+async function refreshLive() {
+  const r = await call("/api/v1/live").catch(() => null);
+  if (!liveTimer || !r) return; // signed in meanwhile, or unreachable
+  const live = r.ok && r.j;
+  $("hero").hidden = !live;
+  if (!live) return;
+  renderHero(live.pv_w, live.grid_w, live.battery_w, live.load_w, live.soc_percent,
+    "updated " + new Date(live.updated_at * 1000).toLocaleTimeString());
+}
+
 async function loadStatus() {
   const r = await call("/api/v1/status");
   if (r.status === 401) { show("login"); return; }
@@ -328,6 +552,7 @@ const PLAN_OPTIONS_BASIC = [
   ["auto", "Auto"],
   ["optimize:greedy", "Quick"],
   ["optimize:dp", "Optimal"],
+  ["optimize:simple", "Simple"],
 ];
 const PLAN_OPTIONS_ADV = PLAN_OPTIONS_BASIC.concat([
   ["idle", "Idle"],
@@ -517,13 +742,22 @@ function renderDriverState(st) {
     ["solar", fmtkW(pv)], ["grid", fmtkW(grid) + (grid > 0 ? " import" : grid < 0 ? " export" : "")],
     ["battery", fmtkW(bat)], ["load", fmtkW(load)],
     ["EV", (st.ev && st.ev.enabled) ? fmtkW(st.vehicle_w || 0) : undefined],
+    ["ext. PV", (st.external_pv && st.external_pv.enabled)
+      ? (st.external_pv.connected ? fmtkW(st.external_pv.ac_power_w) + " — " + esc(st.external_pv.status)
+        : "not connected" + (st.external_pv.error ? " (" + esc(st.external_pv.error) + ")" : "")) : undefined],
+    ["fuses", (pol.fuse && pol.fuse.enabled) !== true ? undefined
+      : (pol.fuse.limiting ? "limiting — held below " + pol.fuse.limit_a.toFixed(1) + " A"
+        : "ok ≤ " + pol.fuse.limit_a.toFixed(1) + " A")
+        + (pol.fuse.meter_ok ? "" : " — no fresh meter data, not charging")],
     ["updated", new Date((st.updated_at || 0) * 1000).toLocaleTimeString()],
   ]);
   const pol = st.policy || {};
+  refreshRate();
+  renderBoost(pol);
   $("today").innerHTML = kv([
     ["mode", MODE_NAME[appliedMode()] || appliedMode() || "Auto"],
     ["price now", st.prices && st.prices.next_slots && st.prices.next_slots[0]
-      ? st.prices.next_slots[0].eur_kwh.toFixed(3) + " " + (st.prices.currency || "") + "/kWh" : "–"],
+      ? fmtPrice(st.prices.next_slots[0].eur_kwh) : "–"],
     ["PV forecast today", st.solar && st.solar.kwp ? (st.solar.today_kwh || 0).toFixed(1) + " kWh" : "–"],
   ]);
   $("conn").innerHTML = kv([
@@ -578,6 +812,25 @@ function renderDriverState(st) {
   const stEl = $("s_tree");
   if (stEl) stEl.innerHTML = tree;
 
+  const fgEl = $("fuseguard_status");
+  if (fgEl) {
+    const fg = pol.fuse;
+    fgEl.textContent = !fg || !fg.enabled ? "off"
+      : "limit " + (fg.limit_a || 0).toFixed(1) + " A per phase · now " +
+        (fg.meter_ok ? (fg.phase_a || []).map((a) => a.toFixed(1)).join(" / ") + " A"
+          : "no fresh meter data — charging is stopped") +
+        (fg.limiting ? " · limiting" : "") +
+        (fg.planning_charge_w ? " · plans for " + fg.planning_charge_w + " W" : "");
+  }
+  const xpEl = $("extpv_status");
+  if (xpEl) {
+    const xp = st.external_pv;
+    xpEl.textContent = !xp || !xp.enabled ? "off"
+      : xp.connected ? (xp.model || "?") + " — " + (xp.status || "") + " · " +
+        fmtkW(xp.ac_power_w || 0) + " AC · " + (xp.lifetime_kwh || 0).toFixed(0) + " kWh lifetime"
+      : "not connected" + (xp.error ? ": " + xp.error : "");
+  }
+
   const badge = $("mode");
   badge.textContent = "direct control · driver";
   badge.className = "badge ok";
@@ -591,6 +844,7 @@ function renderDriverState(st) {
 
   renderPolicy({ policy: pol, actuator: st.control || {}, prices: st.prices, solar: st.solar }, null);
   renderEv(st.ev);
+  if (!$("batteries").hidden) renderBatteries(st);
 }
 
 // ---------------------------------------------------------------- EV card
@@ -704,7 +958,108 @@ function wireEv() {
   if ($("ev_mode")) $("ev_mode").addEventListener("change", () => applyEvUi($("ev_mode").value));
 }
 
+// ---------------------------------------------------------------- currency
+// (Ported from Hannes Westman's fork.)
+// The planner works in the market currency (EUR). The page can show kronor
+// instead, using Nord Pool's rate for each delivery day as the driver reports
+// it. The choice is the "Show prices in" setting.
+
+const RATE_MAX_AGE_MS = 15 * 60 * 1000;
+const RATE_RETRY_MS = 60 * 1000;
+// currency: what to show; rate: shown units per market unit, for today.
+let FX = { currency: null, rate: null, at: 0 };
+let fxTriedAt = 0;
+
+// The newest day's rate that is not in the future, else any known one.
+function currentRate(slots, now) {
+  const known = slots.filter((s) => s.rate > 0);
+  const started = known.filter((s) => s.start <= now);
+  const pick = started.length ? started[started.length - 1] : known[0];
+  return pick ? pick.rate : null;
+}
+
+async function refreshRate() {
+  const now = Date.now();
+  if (now - FX.at < RATE_MAX_AGE_MS || now - fxTriedAt < RATE_RETRY_MS) return;
+  fxTriedAt = now;
+  const seconds = Math.floor(now / 1000);
+  const r = await call("/api/v1/prices/range?from=" + (seconds - 86400) + "&to=" + (seconds + 900));
+  if (!r.ok || !r.j || !r.j.display_currency) return;
+  const rate = currentRate(r.j.slots || [], seconds);
+  FX = { currency: r.j.display_currency, rate, at: rate === null ? 0 : now };
+  refreshPriceTexts();
+}
+
+// Asks again right away, after the setting changed.
+function resetRate() {
+  FX = { currency: null, rate: null, at: 0 };
+  fxTriedAt = 0;
+  refreshRate();
+}
+
+function marketCurrency() {
+  const p = window.LASTSTATE && window.LASTSTATE.prices;
+  return (p && p.currency) || "EUR";
+}
+
+// Whether amounts are converted; false while no rate is known.
+function converting() {
+  return FX.rate !== null && FX.currency !== marketCurrency();
+}
+
+function priceUnit() {
+  const currency = converting() ? FX.currency : marketCurrency();
+  return currency === "SEK" ? "kr" : currency;
+}
+// `rate` is the delivery day's own rate when the caller has it.
+function toShownPrice(value, rate) { return converting() ? value * (rate || FX.rate) : value; }
+function fmtPrice(value) { return toShownPrice(value).toFixed(2) + " " + priceUnit() + "/kWh"; }
+function fmtMoney(value) { return value == null ? "?" : toShownPrice(value).toFixed(2) + " " + priceUnit(); }
+
+// Rewrites the "<number> EUR" amounts in texts composed by the driver.
+function convertEurText(text, rate) {
+  if (!rate) return text;
+  return String(text).replace(/(-?\d+(?:\.\d+)?) EUR\b(?!\/MWh)/g, (all, n) => (n * rate).toFixed(2) + " kr");
+}
+function localPriceText(text) {
+  return convertEurText(text, converting() && FX.currency === "SEK" && marketCurrency() === "EUR" ? FX.rate : null);
+}
+
+function exchangeNote() {
+  if (converting()) return "Nord Pool rate: 1 " + marketCurrency() + " = " + FX.rate.toFixed(2) + " " + priceUnit();
+  return FX.currency && FX.currency !== marketCurrency() ? "no exchange rate yet, showing " + marketCurrency() : "prices in " + priceUnit();
+}
+
+// The settings are stored in EUR; show what each one is in kronor.
+const EUR_SETTINGS = ["cfg_tariff_markup", "cfg_tariff_hourly_extra", "cfg_tariff_export_fee",
+  "cfg_tariff_export_floor", "cfg_wear", "cfg_opt_spread"];
+
+function updateKrHints() {
+  for (const id of EUR_SETTINGS) {
+    const input = $(id);
+    if (!input) continue;
+    let hint = $(id + "_kr");
+    if (!hint) {
+      hint = document.createElement("div");
+      hint.id = id + "_kr";
+      hint.className = "muted small";
+      input.insertAdjacentElement("afterend", hint);
+      input.addEventListener("input", updateKrHints);
+    }
+    const value = parseFloat(input.value);
+    hint.textContent = converting() && isFinite(value) ? "≈ " + (value * FX.rate).toFixed(3) + " " + priceUnit() + "/kWh" : "";
+  }
+}
+
+function refreshPriceTexts() {
+  updateKrHints();
+  if (window.LASTSTATE && ROLE === "driver") renderDriverState(window.LASTSTATE);
+}
+
 // ---------------------------------------------------------------- plan
+// The chart (history backdrop, "now" marker, click-to-read, drag-to-pan,
+// selectable spans) is ported from Hannes Westman's fork:
+// github.com/klaparp/local-control-for-emaldo.
 
 function renderPolicy(o, bridgeSnap) {
   const pol = o.policy || {}, ctl = o.actuator || {};
@@ -854,7 +1209,9 @@ function onPolicyApplied() {
 }
 
 function planLabel(planner) {
-  return planner === "dp" ? "Optimal plan" : "Quick plan";
+  if (planner === "dp") return "Optimal plan";
+  if (planner === "simple") return "Simple plan";
+  return "Quick plan";
 }
 function setPlanNote(text) {
   const note = $("planner_note");
@@ -869,100 +1226,451 @@ function showPlanMessage(text) {
   if (note) note.textContent = text;
 }
 
+// Time span shown by the Plan graph, in local calendar days. It ends with the
+// last day that has published prices, so it moves on when tomorrow's arrive.
+function planWindow(days, now, publishedTomorrow) {
+  const d = new Date(now * 1000);
+  const midnight = (offset) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + offset);
+  const last = publishedTomorrow ? 2 : 1;
+  return [midnight(last - days).getTime() / 1000, midnight(last).getTime() / 1000];
+}
+
+// `prices.tomorrow` is compared with the date here: just after midnight the
+// driver may still call the new day "tomorrow" until its next refresh.
+function hasTomorrowPrices(prices, now) {
+  const d = new Date(now * 1000);
+  const today = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  return !!(prices && prices.tomorrow && prices.tomorrow > today);
+}
+
+// Mean of the recorded samples in each `step` seconds, as {t, bat, pv, soc}.
+function bucketSamples(samples, step, from, until) {
+  const buckets = new Map();
+  for (const s of samples) {
+    if (s.t < from || s.t >= until) continue;
+    const t = s.t - (s.t % step);
+    const b = buckets.get(t) || { t, n: 0, bat: 0, pv: 0, soc: 0 };
+    b.n += 1; b.bat += s.bat; b.pv += s.pv; b.soc += s.soc;
+    buckets.set(t, b);
+  }
+  return Array.from(buckets.values()).sort((a, b) => a.t - b.t)
+    .map((b) => ({ t: b.t, bat: b.bat / b.n, pv: b.pv / b.n, soc: b.soc / b.n }));
+}
+
+// Published prices where there are any; the plan fills in the rest.
+function planPrices(published, plan, from, to) {
+  const byStart = new Map(plan.map((s) => [s.start, { t: s.start, price: s.price, estimated: !!s.estimated }]));
+  for (const p of published) byStart.set(p.start, { t: p.start, price: p.import, rate: p.rate, estimated: false });
+  return Array.from(byStart.values()).filter((p) => p.t >= from && p.t < to).sort((a, b) => a.t - b.t);
+}
+
+// SVG polylines through `points`, broken where data is missing.
+function gappedLines(points, maxGap, x, y, attrs) {
+  const runs = [];
+  points.forEach((p, i) => {
+    if (!i || p.t - points[i - 1].t > maxGap) runs.push([]);
+    runs[runs.length - 1].push(x(p.t).toFixed(1) + "," + y(p.v).toFixed(1));
+  });
+  return runs.map((r) => '<polyline points="' + r.join(" ") + '" fill="none" ' + attrs + "/>").join("");
+}
+
+// Vertical "now" line, with the local time.
+function planNowMarker(x, from, to, top, bottom, now) {
+  if (now < from || now >= to) return "";
+  const at = x(now).toFixed(1);
+  const d = new Date(now * 1000);
+  const time = [d.getHours(), d.getMinutes()].map((v) => String(v).padStart(2, "0")).join(":"); // 24 h, like the axis
+  return '<line x1="' + at + '" y1="' + top + '" x2="' + at + '" y2="' + bottom + '" stroke="#ff5c5c" stroke-width="1.5"/>'
+    + '<text x="' + (+at + 3) + '" y="' + (top + 22) + '" fill="#ff5c5c" font-size="10">now ' + time + "</text>";
+}
+
+// Day separators and time labels; fewer of them the longer the span.
+function planTimeAxis(x, from, to, top, bottom) {
+  const days = Math.round((to - from) / 86400);
+  const labelEvery = days > 10 ? 5 : 1;
+  const hours = days <= 2 ? [0, 6, 12, 18] : days <= 4 ? [0, 12] : [0];
+  const line = (at, colour) => '<line x1="' + at + '" y1="' + top + '" x2="' + at + '" y2="' + bottom + '" stroke="' + colour + '" stroke-width="1"/>';
+  let g = "";
+  let day = 0;
+  const first = new Date(from * 1000);
+  first.setMinutes(0, 0, 0);
+  if (first.getTime() / 1000 < from) first.setHours(first.getHours() + 1);
+  for (const d = first; d.getTime() / 1000 < to; d.setHours(d.getHours() + 1)) {
+    const h = d.getHours();
+    if (!hours.includes(h)) continue;
+    const at = x(d.getTime() / 1000).toFixed(1);
+    g += line(at, h === 0 ? "#ffffff40" : "#ffffff18");
+    // The first label starts at the line, clear of the price unit beside it.
+    const anchor = +at - x(from) < 15 ? "start" : "middle";
+    if (days <= 4) g += '<text x="' + at + '" y="' + (bottom + 16) + '" fill="var(--mut)" font-size="10" text-anchor="' + anchor + '">' + String(h).padStart(2, "0") + ":00</text>";
+    if (h === 0 && day++ % labelEvery === 0) {
+      const label = days <= 4 ? { weekday: "short", day: "numeric", month: "short" } : { day: "numeric", month: "short" };
+      const yAt = days <= 4 ? top + 10 : bottom + 16;
+      g += '<text x="' + (+at + 3) + '" y="' + yAt + '" fill="var(--mut)" font-size="9">' + d.toLocaleDateString(undefined, label) + "</text>";
+    }
+  }
+  return g;
+}
+
+// What the graph shows. `pan` is how far (s) it is dragged back in time from
+// the default window, `selected` the clicked time. Recorded data is loaded for
+// a wider range than the window, so a drag has something to uncover.
+const PLANHIST = {
+  days: 2, pan: 0, selected: null, drag: null, view: null, plan: null,
+  loaded: [0, 0], stamp: "", request: 0, published: [], samples: [], error: "",
+};
+const PLAN_HISTORY_SECS = 31 * 86400; // as far back as the driver serves prices
+
+// Never past the default window's end, nor further back than there is data.
+function clampPan(pan, from, to) {
+  const most = Math.max(0, from - (to - PLAN_HISTORY_SECS));
+  return Math.min(most, Math.max(0, Math.round(pan / 900) * 900));
+}
+
+// The time under a horizontal chart position, or null outside the plot.
+function timeAtPosition(view, px) {
+  const share = (px - view.pad) / (view.width - 2 * view.pad);
+  return share < 0 || share >= 1 ? null : view.from + share * (view.to - view.from);
+}
+
+async function loadPlanHistory(stamp, from, to) {
+  PLANHIST.stamp = stamp;
+  PLANHIST.loaded = [from, to];
+  const request = ++PLANHIST.request;
+  const span = "?from=" + from + "&to=" + to;
+  const [prices, history] = await Promise.all([
+    call("/api/v1/prices/range" + span),
+    call("/api/v1/history/range" + span),
+  ]);
+  if (PLANHIST.request !== request) return; // another range was asked meanwhile
+  PLANHIST.published = (prices.ok && prices.j && prices.j.slots) || [];
+  PLANHIST.samples = (history.ok && history.j && history.j.samples) || [];
+  const missing = ((prices.j && prices.j.missing) || []).length;
+  PLANHIST.error = !prices.ok || !history.ok ? "some recorded data could not be loaded"
+    : missing ? "prices for " + missing + " day(s) could not be fetched" : "";
+  refreshPlanView();
+}
+
+function setPlanDays(days) {
+  PLANHIST.days = days;
+  PLANHIST.pan = 0;
+  PLANHIST.stamp = "";
+  document.querySelectorAll("#plan_span button[data-days]").forEach((b) => b.classList.toggle("on", +b.dataset.days === days));
+  refreshPlanView();
+}
+
+function selectionMarker(x, from, to, top, bottom) {
+  const t = PLANHIST.selected;
+  if (t === null || t < from || t >= to) return "";
+  const at = x(t).toFixed(1);
+  const d = new Date(t * 1000);
+  const time = [d.getHours(), d.getMinutes()].map((v) => String(v).padStart(2, "0")).join(":");
+  return '<line x1="' + at + '" y1="' + top + '" x2="' + at + '" y2="' + bottom + '" stroke="#ffd84d" stroke-width="1.5"/>'
+    + '<text x="' + (+at + 3) + '" y="' + (top + 36) + '" fill="#ffd84d" font-size="11" font-weight="700">' + time + "</text>";
+}
+
+// The line under the graph: the clicked time and what applies then.
+function selectionText(t, data) {
+  const when = new Date(t * 1000).toLocaleString(undefined,
+    { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+  const covering = (items, key, secs) => items.find((i) => t >= i[key] && t < i[key] + secs);
+  const parts = [when];
+  const price = covering(data.line, "t", 900);
+  if (price) parts.push("buying price " + toShownPrice(price.price, price.rate).toFixed(2) + " " + priceUnit() + "/kWh" + (price.estimated ? " (estimated)" : ""));
+  const slot = covering(data.planned, "start", 900);
+  const record = slot ? null : covering(data.past, "t", data.step);
+  const power = slot ? slot.power_w || 0 : record ? record.bat : null;
+  if (power !== null) {
+    parts.push((slot ? "planned " : "recorded ")
+      + (Math.abs(power) < 1 ? "idle" : (power > 0 ? "charging " : "discharging ") + fmtkW(Math.abs(power))));
+  }
+  const level = record ? record.soc : slot ? (data.projected.find((p) => p.t >= t) || {}).v : undefined;
+  if (level !== undefined) parts.push("battery " + Math.round(level) + " %");
+  return parts.join(" · ");
+}
+
+function showSelection(data) {
+  const out = $("plan_selected");
+  if (!out) return;
+  out.textContent = PLANHIST.selected === null ? "Click the graph to read a time; drag it to move along the time line."
+    : selectionText(PLANHIST.selected, data);
+}
+
+function redrawPlan() {
+  if (PLANHIST.plan) renderPlanner(PLANHIST.plan);
+}
+
+// "Charging until 14:30 (12 min left)", or empty when no charge runs.
+function boostText(until, now) {
+  if (!until || until <= now) return "";
+  const d = new Date(until * 1000);
+  const time = [d.getHours(), d.getMinutes()].map((v) => String(v).padStart(2, "0")).join(":");
+  const minutes = Math.ceil((until - now) / 60);
+  const left = minutes >= 60 ? Math.floor(minutes / 60) + " h " + (minutes % 60) + " min" : minutes + " min";
+  return "Emergency charge runs until " + time + " (" + left + " left)";
+}
+
+function renderBoost(policy) {
+  const out = $("boost_state");
+  if (!out) return;
+  const text = boostText(policy.boost_until, Date.now() / 1000);
+  // The summary says what the charge is doing, including a fuse or level limit.
+  out.textContent = text ? text + ". " + localPriceText(policy.summary || "") : "Not running.";
+  $("boost_stop").hidden = !text;
+}
+
+// Start/stop buttons for the timed emergency charge.
+function wireBoost() {
+  const start = $("boost_start");
+  if (!start) return;
+  const send = async (minutes) => {
+    const r = await call("/api/v1/boost", { minutes });
+    if (!r.ok) { msg("boost_msg", "failed: " + ((r.j && r.j.error) || ("HTTP " + r.status)), "warn"); return; }
+    msg("boost_msg", minutes ? "started — takes effect within a few seconds" : "stopped — back to normal within a few seconds");
+  };
+  start.addEventListener("click", () => send(+$("boost_minutes").value));
+  $("boost_stop").addEventListener("click", () => send(0));
+}
+
+// Mouse and touch: a press that stays put selects a time, one that moves drags.
+function wirePlanChart() {
+  const svg = $("planner");
+  if (!svg) return;
+  const CLICK_SLACK_PX = 5;
+  const chartX = (e) => {
+    const box = svg.getBoundingClientRect();
+    return (e.clientX - box.left) * (PLANHIST.view.width / box.width);
+  };
+  svg.addEventListener("pointerdown", (e) => {
+    if (!PLANHIST.view || e.button !== 0) return;
+    PLANHIST.drag = { x: chartX(e), pan: PLANHIST.pan, moved: false };
+    svg.setPointerCapture(e.pointerId);
+  });
+  svg.addEventListener("pointermove", (e) => {
+    const drag = PLANHIST.drag;
+    if (!drag) return;
+    const dx = chartX(e) - drag.x;
+    if (!drag.moved && Math.abs(dx) < CLICK_SLACK_PX) return;
+    drag.moved = true;
+    const v = PLANHIST.view;
+    // Pulling to the right uncovers earlier times.
+    PLANHIST.pan = drag.pan + (dx / (v.width - 2 * v.pad)) * (v.to - v.from);
+    redrawPlan();
+  });
+  svg.addEventListener("pointerup", (e) => {
+    const drag = PLANHIST.drag;
+    if (!drag) return;
+    PLANHIST.drag = null;
+    if (!drag.moved) {
+      const t = timeAtPosition(PLANHIST.view, chartX(e));
+      const slot = t === null ? null : Math.floor(t / 900) * 900;
+      PLANHIST.selected = slot === PLANHIST.selected ? null : slot; // again = clear
+    }
+    redrawPlan();
+  });
+  svg.addEventListener("pointercancel", () => { PLANHIST.drag = null; redrawPlan(); });
+  const back = $("plan_now");
+  if (back) back.addEventListener("click", () => {
+    PLANHIST.pan = 0;
+    PLANHIST.selected = null;
+    redrawPlan();
+  });
+}
+
 function renderPlanner(st) {
   const svg = document.getElementById("planner");
   if (!svg) return;
   const note = document.getElementById("planner_note");
   const plan = (st.policy && st.policy.plan && st.policy.plan.slots) || [];
   if (!plan.length) { svg.innerHTML = ""; if (note) note.textContent = "No plan yet — the Cost Optimizer builds one when prices and PV forecast are available (set the mode to “Cost Optimizer”)."; return; }
+  const lst = window.LASTSTATE;
+  const now = Date.now() / 1000;
+  const prices = lst && lst.prices;
+  const days = PLANHIST.days;
+  PLANHIST.plan = st;
+  const [start, end] = planWindow(days, now, hasTomorrowPrices(prices, now));
+  PLANHIST.pan = clampPan(PLANHIST.pan, start, end);
+  const from = start - PLANHIST.pan, to = end - PLANHIST.pan;
+  // New samples every quarter-hour; no requests while the mouse is dragging.
+  const stamp = [end, Math.floor(now / 900), FX.currency].join(":");
+  const [loadedFrom, loadedTo] = PLANHIST.loaded;
+  if (!PLANHIST.drag && (PLANHIST.stamp !== stamp || from < loadedFrom || to > loadedTo)) {
+    const margin = to - from;
+    loadPlanHistory(stamp, Math.max(end - PLAN_HISTORY_SECS, from - margin), Math.min(end, to + margin));
+  }
+  const back = $("plan_now");
+  if (back) back.hidden = !PLANHIST.pan && PLANHIST.selected === null;
+
+  const step = days > 4 ? 3600 : 900;
+  const planned = plan.filter((s) => s.start + 900 > Math.max(now, from) && s.start < to);
+  const planStart = planned.length ? planned[0].start : now;
+  const past = bucketSamples(PLANHIST.samples, step, from, Math.min(planStart, to));
+  const line = planPrices(PLANHIST.published, plan, from, to);
+
   const H = chartHeight(svg, 220), padL = 34, padB = 22, padT = 12;
   const W = chartWidth(svg, 720);
   setViewBox(svg, W, H);
-  const n = plan.length;
-  const x = (i) => padL + (i / Math.max(1, n - 1)) * (W - 2 * padL);
-  const bw = (W - 2 * padL) / n;
-  let pmin = Infinity, pmax = -Infinity, pvmax = 1, powmax = 1;
-  plan.forEach((s) => { pmin = Math.min(pmin, s.price); pmax = Math.max(pmax, s.price); pvmax = Math.max(pvmax, s.pv_w || 0); powmax = Math.max(powmax, Math.abs(s.power_w || 0)); });
-  if (!isFinite(pmin)) { pmin = 0; pmax = 1; }
+  const bottom = H - padB, height = bottom - padT;
+  const x = (t) => padL + ((t - from) / (to - from)) * (W - 2 * padL);
+  const width = (secs) => Math.max(1, x(from + secs) - x(from));
+
+  const shown = line.map((p) => toShownPrice(p.price, p.rate));
+  let pmin = shown.length ? Math.min(...shown) : 0, pmax = shown.length ? Math.max(...shown) : 1;
   if (pmax === pmin) pmax = pmin + 0.01;
-  const yP = (v) => padT + (1 - (v - pmin) / (pmax - pmin)) * (H - padB - padT);
-  const yPv = (v) => (H - padB) - (v / pvmax) * (H - padB - padT) * 0.55;
-  const powAreaMid = H - padB;
+  const pvmax = Math.max(1, ...past.map((b) => b.pv), ...planned.map((s) => s.pv_w || 0));
+  const powmax = Math.max(1, ...past.map((b) => Math.abs(b.bat)), ...planned.map((s) => Math.abs(s.power_w || 0)));
+  const yP = (v) => padT + (1 - (v - pmin) / (pmax - pmin)) * height;
+  const yPv = (v) => bottom - (v / pvmax) * height * 0.55;
+  const yS = (v) => padT + (1 - v / 100) * height;
+
   let g = "";
-  // Sleep slots: band over the full height (inverters off, nothing flows),
-  // with a marker where each sleep run starts.
-  plan.forEach((s, i) => {
+  // Sleep slots: band over the full height (inverters off, nothing flows).
+  planned.forEach((s, i) => {
     if (s.intent !== "sleep") return;
-    g += '<rect x="' + (x(i) - bw / 2).toFixed(1) + '" y="' + padT + '" width="' + Math.max(1, bw).toFixed(1) + '" height="' + (H - padB - padT) + '" fill="#5a6acf" opacity="0.28"/>';
-    if (i === 0 || plan[i - 1].intent !== "sleep") {
-      g += '<text x="' + (x(i) + 2).toFixed(1) + '" y="' + (padT + 10) + '" fill="#aab4ff" font-size="9">sleep</text>';
+    g += '<rect x="' + x(s.start).toFixed(1) + '" y="' + padT + '" width="' + width(900).toFixed(1) + '" height="' + height + '" fill="#5a6acf" opacity="0.28"/>';
+    if (i === 0 || planned[i - 1].intent !== "sleep") {
+      g += '<text x="' + (x(s.start) + 2).toFixed(1) + '" y="' + (padT + 10) + '" fill="#aab4ff" font-size="9">sleep</text>';
     }
   });
-  const pvPts = plan.map((s, i) => x(i).toFixed(1) + "," + yPv(s.pv_w || 0).toFixed(1)).join(" ");
-  g += '<polygon points="' + padL + "," + (H - padB) + " " + pvPts + " " + (W - padL) + "," + (H - padB) + '" fill="var(--solar)" opacity="0.28"/>';
-  // Estimated slots (tomorrow extrapolated from today, day-ahead not yet
-  // published) get a dotted price line (same colour/width, round-cap dots)
-  // and a tinted backdrop so they cannot be mistaken for confirmed prices.
-  const estIdx = plan.findIndex((s) => s.estimated);
-  if (estIdx >= 0) {
-    g += '<rect x="' + (x(estIdx) - bw / 2).toFixed(1) + '" y="' + padT + '" width="' + (W - padL - x(estIdx) + bw / 2).toFixed(1) + '" height="' + (H - padB - padT) + '" fill="#ffffff" opacity="0.05"/>';
+
+  const pv = past.map((b) => ({ t: b.t, w: b.pv })).concat(planned.map((s) => ({ t: s.start, w: s.pv_w || 0 })));
+  if (pv.length) {
+    g += '<polygon points="' + x(pv[0].t).toFixed(1) + "," + bottom + " "
+      + pv.map((p) => x(p.t).toFixed(1) + "," + yPv(p.w).toFixed(1)).join(" ")
+      + " " + x(pv[pv.length - 1].t).toFixed(1) + "," + bottom + '" fill="var(--solar)" opacity="0.28"/>';
   }
-  const confEnd = estIdx >= 0 ? estIdx : n;
-  const confPts = plan.slice(0, confEnd + (estIdx >= 0 ? 1 : 0)).map((s, i) => x(i).toFixed(1) + "," + yP(s.price).toFixed(1)).join(" ");
-  g += '<polyline points="' + confPts + '" fill="none" stroke="var(--grid)" stroke-width="2" opacity="0.9"/>';
-  if (estIdx >= 0) {
-    const estPts = plan.slice(estIdx).map((s, k) => x(estIdx + k).toFixed(1) + "," + yP(s.price).toFixed(1)).join(" ");
-    g += '<polyline points="' + estPts + '" fill="none" stroke="var(--grid)" stroke-width="2" stroke-linecap="round" stroke-dasharray="0.1 5" opacity="0.9"/>';
-  }
-  const half = (H - padB - padT) * 0.22;
-  plan.forEach((s, i) => {
-    const p = s.power_w || 0;
-    if (Math.abs(p) < 1) return;
-    const h = Math.min(half, (Math.abs(p) / powmax) * half);
-    if (p > 0) g += '<rect x="' + (x(i) - bw * 0.4).toFixed(1) + '" y="' + (powAreaMid - h).toFixed(1) + '" width="' + Math.max(1, bw * 0.8).toFixed(1) + '" height="' + h.toFixed(1) + '" fill="var(--battery)" opacity="0.85"/>';
-    else g += '<rect x="' + (x(i) - bw * 0.4).toFixed(1) + '" y="' + powAreaMid + '" width="' + Math.max(1, bw * 0.8).toFixed(1) + '" height="' + h.toFixed(1) + '" fill="var(--load)" opacity="0.7"/>';
-  });
-  let lastH = -1;
-  let lastDay = new Date(plan[0].start * 1000).getDate();
-  plan.forEach((s, i) => {
-    const d = new Date(s.start * 1000);
-    const h = d.getHours();
-    if (d.getDate() !== lastDay) {
-      lastDay = d.getDate();
-      g += '<line x1="' + x(i) + '" y1="' + padT + '" x2="' + x(i) + '" y2="' + (H - padB) + '" stroke="#ffffff40" stroke-width="1"/>';
-      g += '<text x="' + (x(i) + 3) + '" y="' + (padT + 10) + '" fill="var(--mut)" font-size="9">' + d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }) + (plan[i].estimated ? " (estimated)" : "") + "</text>";
-    }
-    if (h % 6 === 0 && h !== lastH) {
-      lastH = h;
-      g += '<line x1="' + x(i) + '" y1="' + padT + '" x2="' + x(i) + '" y2="' + (H - padB) + '" stroke="#ffffff18" stroke-width="1"/>';
-      g += '<text x="' + x(i) + '" y="' + (H - 6) + '" fill="var(--mut)" font-size="10" text-anchor="middle">' + String(h).padStart(2, "0") + ":00</text>";
-    }
-  });
-  const pmid = (pmin + pmax) / 2;
-  const axis = (v) => '<text x="6" y="' + (yP(v) + 3).toFixed(1) + '" fill="var(--grid)" font-size="9">' + v.toFixed(2) + "</text>";
-  g += axis(pmax) + axis(pmid) + axis(pmin);
-  g += '<text x="6" y="' + (H - 2) + '" fill="var(--mut)" font-size="8">EUR/kWh</text>';
-  g += '<text x="' + (W - 4) + '" y="' + (yPv(pvmax) + 9).toFixed(1) + '" fill="var(--solar)" font-size="9" text-anchor="end">PV ' + (pvmax / 1000).toFixed(1) + " kW</text>";
-  // Projected battery trajectory (dashed): integrate the plan's slot powers
-  // from the current SOC, so the whole charge/discharge/sleep story is
-  // visible — including energy tonight's cheap block buys for tomorrow.
-  const lst = window.LASTSTATE;
-  if (lst && lst.battery && lst.battery.capacity_wh > 0) {
+
+  // Battery power: recorded (faded) before now, planned after.
+  const half = height * 0.22;
+  const bar = (t, secs, w, opacity) => {
+    if (Math.abs(w) < 1) return "";
+    const h = Math.min(half, (Math.abs(w) / powmax) * half);
+    const charge = w > 0;
+    return '<rect x="' + x(t).toFixed(1) + '" y="' + (charge ? bottom - h : bottom).toFixed(1) + '" width="' + Math.max(1, width(secs) * 0.8).toFixed(1)
+      + '" height="' + h.toFixed(1) + '" fill="var(--' + (charge ? "battery" : "load") + ')" opacity="' + opacity + '"/>';
+  };
+  past.forEach((b) => { g += bar(b.t, Math.min(step, planStart - b.t), b.bat, 0.45); });
+  planned.forEach((s) => { g += bar(s.start, 900, s.power_w || 0, 0.85); });
+
+  // Estimated prices (not yet published) are dotted.
+  const asPoint = (p) => ({ t: p.t, v: toShownPrice(p.price, p.rate) });
+  const priceStyle = 'stroke="var(--grid)" stroke-width="2" opacity="0.9"';
+  g += gappedLines(line.filter((p) => !p.estimated).map(asPoint), 1800, x, yP, priceStyle);
+  g += gappedLines(line.filter((p) => p.estimated).map(asPoint), 1800, x, yP, priceStyle + ' stroke-linecap="round" stroke-dasharray="0.1 5"');
+
+  g += planTimeAxis(x, from, to, padT, bottom);
+  const axis = (v) => '<text x="4" y="' + (yP(v) + 3).toFixed(1) + '" fill="var(--grid)" font-size="9">' + v.toFixed(2) + "</text>";
+  g += axis(pmax) + axis((pmin + pmax) / 2) + axis(pmin);
+  g += '<text x="4" y="' + (H - 2) + '" fill="var(--mut)" font-size="8">' + esc(priceUnit()) + "/kWh</text>";
+  if (pvmax >= 100) g += '<text x="' + (W - 4) + '" y="' + (yPv(pvmax) + 9).toFixed(1) + '" fill="var(--solar)" font-size="9" text-anchor="end">PV ' + (pvmax / 1000).toFixed(1) + " kW</text>";
+
+  // Battery level: recorded (solid) before now, projected from the current
+  // level through the plan's slot powers (dashed) after it.
+  const socStyle = 'stroke="#eaf6f1" stroke-width="1.6" opacity="0.85"';
+  g += gappedLines(past.map((b) => ({ t: b.t, v: b.soc })), step * 2, x, yS, socStyle);
+  let projected = [];
+  if (to > now && lst && lst.battery && lst.battery.capacity_wh > 0) {
     const cap = lst.battery.capacity_wh;
     let wh = cap * (lst.battery.soc_percent || 0) / 100;
-    const yS = (v) => padT + (1 - v / 100) * (H - padB - padT);
-    const pts = plan.map((s, i) => {
-      wh = Math.max(0, Math.min(cap, wh + (s.power_w || 0) * 0.25));
-      return x(i).toFixed(1) + "," + yS(wh * 100 / cap).toFixed(1);
+    projected = [{ t: Math.max(from, now), v: lst.battery.soc_percent || 0 }];
+    planned.forEach((s) => {
+      const hours = (s.start + 900 - Math.max(s.start, now)) / 3600;
+      wh = Math.max(0, Math.min(cap, wh + (s.power_w || 0) * hours));
+      projected.push({ t: s.start + 900, v: wh * 100 / cap });
     });
-    g += '<polyline points="' + pts.join(" ") + '" fill="none" stroke="#eaf6f1" stroke-width="1.6" stroke-dasharray="5 4" opacity="0.85"/>';
+    g += gappedLines(projected, 1800, x, yS, socStyle + ' stroke-dasharray="5 4"');
     [0, 50, 100].forEach((v) => {
       g += '<text x="' + (W - 4) + '" y="' + (yS(v) + 3).toFixed(1) + '" fill="#eaf6f1" font-size="8" text-anchor="end" opacity="0.6">' + v + "%</text>";
     });
   }
+  PLANHIST.view = { from, to, width: W, pad: padL };
+  g += selectionMarker(x, from, to, padT, bottom);
+  showSelection({ now, step, line, past, planned, projected });
+  // Last, so it stays on top. Redrawn with the chart on every status update.
+  g += planNowMarker(x, from, to, padT, bottom, now);
   svg.innerHTML = g;
-  if (note) note.textContent = "Price " + pmin.toFixed(2) + "–" + pmax.toFixed(2) + " EUR/kWh · PV peak " + (pvmax / 1000).toFixed(1) + " kW · bars: green = charge, orange = discharge · shaded = sleep · dashed line = projected battery %"
-    + (estIdx >= 0 ? " · prices after midnight are ESTIMATED (today's curve repeated; day-ahead publishes around midday)" : "");
+  if (note) {
+    note.textContent = "Buying price " + pmin.toFixed(2) + "–" + pmax.toFixed(2) + " " + priceUnit() + "/kWh · " + exchangeNote()
+      + " · left of “now” is recorded, right is planned · battery %: solid recorded, dashed projected"
+      + (line.some((p) => p.estimated) ? " · dotted prices are ESTIMATED" : "")
+      + (PLANHIST.error ? " · " + PLANHIST.error : "");
+  }
+}
+
+// ---------------------------------------------------------------- batteries
+// (Ported from Hannes Westman's fork.)
+
+// The hard maximum decides whether a full charge can ever happen.
+let hardMaxSoc = null;
+
+const packName = (p) => p.cabinet + "." + p.position;
+const spread = (values) => Math.max(...values) - Math.min(...values);
+
+async function openBatteries() {
+  renderBatteries(snap);
+  if (!CFG) loadConfig().then(() => renderBatteries(snap));
+  const limits = await call("/api/v1/hardlimits");
+  if (limits.ok && limits.j && limits.j.limits) hardMaxSoc = limits.j.limits.max_soc_percent;
+  renderBatteries(snap);
+}
+
+/// Whether and when the periodic full charge, the balancing opportunity, runs.
+function fullChargeText(now) {
+  const op = (CFG && CFG.policy && CFG.policy.optimizer) || null;
+  if (hardMaxSoc === null || !op) return "";
+  if (hardMaxSoc < 99) {
+    return "Periodic full charge: OFF. Your hard limit stops charging at " + hardMaxSoc +
+      " %, so the battery never reaches the top where cells balance (Settings → Hard safety limits).";
+  }
+  if (!op.full_charge_interval_days) return "Periodic full charge: off in the configuration.";
+  const due = (op.full_charge_last || 0) + op.full_charge_interval_days * 86400;
+  const when = !op.full_charge_last ? "counting from now" : due <= now ? "due now" : "next from " + new Date(due * 1000).toLocaleDateString();
+  return "Periodic full charge: every " + op.full_charge_interval_days + " days, " + when + ".";
+}
+
+function packCard(p, now) {
+  const cells = p.cells_mv || [];
+  const high = cells.length ? Math.max(...cells) : 0, low = cells.length ? Math.min(...cells) : 0;
+  const tile = (mv, i) => {
+    const mark = high === low ? "" : mv === high ? " high" : mv === low ? " low" : "";
+    return `<div class="cell${mark}"><small>${i + 1}</small>${(mv / 1000).toFixed(3)}</div>`;
+  };
+  const volts = p.voltage_mv / 1000, amps = p.current_ma / 1000;
+  const rows = [
+    ["State of charge", p.soc_percent + " %"],
+    ["Health", p.health_percent + " %"],
+    ["Voltage / current", volts.toFixed(2) + " V · " + amps.toFixed(1) + " A"],
+    ["Capacity", (p.full_charge / 100).toFixed(1) + " Ah"],
+    ["Charge cycles", p.discharges],
+    ["Cells lowest / average / highest", p.cell_min_mv + " / " + p.cell_avg_mv + " / " + p.cell_max_mv + " mV"],
+    ["Cell difference", (p.cell_max_mv - p.cell_min_mv) + " mV"],
+    ["Temperatures", (p.temps_c || []).map((c) => c.toFixed(0) + " °C").join(" · ")],
+    ["Charge path", p.charge_mos_open ? "open (will not charge)" : "closed"],
+    ["Last reading", Math.max(0, Math.round(now - p.last_seen)) + " s ago"],
+  ];
+  return `<div class="card"><h2>Battery ${esc(packName(p))}</h2>` +
+    `<div class="soc-bar"><span style="width:${Number(p.soc_percent)}%"></span></div>` +
+    rows.map(([k, v]) => `<div class="kv"><span class="muted">${esc(k)}</span><b>${esc(v)}</b></div>`).join("") +
+    (cells.length ? `<div class="cells">${cells.map(tile).join("")}</div>` : "") + "</div>";
+}
+
+function renderBatteries(st) {
+  const packs = (st && st.can && st.can.batteries) || [];
+  const now = Date.now() / 1000;
+  if ($("bal_full")) $("bal_full").textContent = fullChargeText(now);
+  if (!packs.length) {
+    if ($("bal_summary")) $("bal_summary").innerHTML = '<span class="muted">No battery packs have reported yet.</span>';
+    if ($("bal_packs")) $("bal_packs").innerHTML = "";
+    return;
+  }
+  const worst = packs.reduce((a, b) => (b.cell_max_mv - b.cell_min_mv > a.cell_max_mv - a.cell_min_mv ? b : a));
+  $("bal_summary").innerHTML = kv([
+    ["Difference in charge between batteries", spread(packs.map((p) => p.soc_percent)) + " % points"],
+    ["Difference in voltage between batteries", (spread(packs.map((p) => p.voltage_mv)) / 1000).toFixed(2) + " V"],
+    ["Difference in current between batteries", (spread(packs.map((p) => p.current_ma)) / 1000).toFixed(1) + " A"],
+    ["Largest cell difference", (worst.cell_max_mv - worst.cell_min_mv) + " mV (battery " + packName(worst) + ")"],
+  ]);
+  $("bal_packs").innerHTML = packs.map((p) => packCard(p, now)).join("");
 }
 
 // ---------------------------------------------------------------- history
@@ -1534,12 +2242,15 @@ function fillSettingsFields(CFG) {
   $("cfg_mqtt_on").checked = !!m.broker_url;
   $("cfg_mqtt_box").hidden = !$("cfg_mqtt_on").checked;
   $("cfg_mqtt_url").value = m.broker_url || "";
+  if ($("cfg_mqtt_user")) $("cfg_mqtt_user").value = m.username || "";
+  if ($("cfg_mqtt_pass")) $("cfg_mqtt_pass").value = m.password || "";
   $("cfg_mqtt_prefix").value = m.topic_prefix || "emaldo/powercore";
   $("cfg_mqtt_disc").value = String(m.ha_discovery !== false);
   $("cfg_mqtt_dprefix").value = m.discovery_prefix || "homeassistant";
   $("cfg_prices_enabled").value = String(!!pr.enabled);
   $("cfg_prices_area").value = pr.area || "";
   $("cfg_prices_currency").value = pr.currency || "EUR";
+  if ($("cfg_prices_display")) $("cfg_prices_display").value = pr.display_currency || "";
   $("cfg_prices_tz").value = pr.tz_offset_secs ?? 3600;
   $("cfg_prices_refresh").value = pr.refresh_secs ?? 21600;
   $("cfg_solar_enabled").value = String(!!so.enabled);
@@ -1609,6 +2320,16 @@ function fillSettingsFields(CFG) {
   if ($("cfg_fuse_reserve")) $("cfg_fuse_reserve").value = hw.ev_fuse_reserve_a ?? 2;
   if ($("cfg_ev_phases")) $("cfg_ev_phases").value = String(hw.ev_phases || 1);
   if ($("cfg_ev_present")) $("cfg_ev_present").checked = hw.ev_enabled !== false;
+  const fg = po.fuse_guard || {};
+  if ($("cfg_fuseguard_on")) $("cfg_fuseguard_on").checked = fg.enabled !== false;
+  if ($("cfg_fuseguard_a")) $("cfg_fuseguard_a").value = fg.main_fuse_a ?? 16;
+  if ($("cfg_fuseguard_pct")) $("cfg_fuseguard_pct").value = fg.limit_percent ?? 80;
+  const xp = CFG.external_pv || {};
+  if ($("cfg_extpv_on")) $("cfg_extpv_on").checked = !!xp.enabled;
+  if ($("cfg_extpv_kind")) $("cfg_extpv_kind").value = xp.kind || "growatt";
+  if ($("cfg_extpv_host")) $("cfg_extpv_host").value = xp.host || "";
+  if ($("cfg_extpv_port")) $("cfg_extpv_port").value = xp.port ?? 502;
+  if ($("cfg_extpv_unit")) $("cfg_extpv_unit").value = xp.unit_id ?? 1;
   $("cfg_can").value = String(!!hw.can_listen);
   $("cfg_can_poll").value = String(!!hw.can_poll);
   $("cfg_meter").value = String(!!hw.meter_enabled);
@@ -1692,13 +2413,17 @@ async function saveSettings() {
   const n = (id, d) => { const v = parseFloat($(id).value); return isNaN(v) ? d : v; };
   c.mqtt = Object.assign(c.mqtt || {}, {
     broker_url: $("cfg_mqtt_on").checked ? $("cfg_mqtt_url").value : "",
+    username: $("cfg_mqtt_user") ? $("cfg_mqtt_user").value : "",
+    password: $("cfg_mqtt_pass") ? $("cfg_mqtt_pass").value : "",
     topic_prefix: $("cfg_mqtt_prefix").value,
     ha_discovery: b("cfg_mqtt_disc"),
     discovery_prefix: $("cfg_mqtt_dprefix").value,
   });
   c.prices = Object.assign(c.prices || {}, {
     enabled: b("cfg_prices_enabled"), area: $("cfg_prices_area").value,
-    currency: $("cfg_prices_currency").value, tz_offset_secs: n("cfg_prices_tz", 3600),
+    currency: $("cfg_prices_currency").value,
+    display_currency: $("cfg_prices_display") ? $("cfg_prices_display").value : "",
+    tz_offset_secs: n("cfg_prices_tz", 3600),
     refresh_secs: n("cfg_prices_refresh", 21600),
   });
   const so = c.solar || {};
@@ -1778,6 +2503,22 @@ async function saveSettings() {
   }
   if ($("cfg_hist_raw")) {
     c.history = { raw_days: Math.max(1, n("cfg_hist_raw", 30)), rollup_days: Math.max(0, n("cfg_hist_rollup", 0)) };
+  }
+  if ($("cfg_fuseguard_on")) {
+    pol.fuse_guard = {
+      enabled: $("cfg_fuseguard_on").checked,
+      main_fuse_a: Math.round(n("cfg_fuseguard_a", 16)),
+      limit_percent: Math.round(n("cfg_fuseguard_pct", 80)),
+    };
+  }
+  if ($("cfg_extpv_on")) {
+    c.external_pv = {
+      enabled: $("cfg_extpv_on").checked,
+      kind: $("cfg_extpv_kind").value,
+      host: $("cfg_extpv_host").value.trim(),
+      port: Math.max(1, Math.min(65535, Math.round(n("cfg_extpv_port", 502)))),
+      unit_id: Math.max(1, Math.min(247, Math.round(n("cfg_extpv_unit", 1)))),
+    };
   }
   const r = await call("/api/v1/config", { config: c });
   const j = r.j || {};
@@ -1904,6 +2645,13 @@ function wireDriverSettings() {
   $("cfg_planner").addEventListener("change", () => { readPlannerSettings(); renderPlannerSettings(); });
   $("reload-config").addEventListener("click", loadConfig);
   if ($("cfg_prices_area")) $("cfg_prices_area").addEventListener("input", updateDkRow);
+  if ($("cfg_prices_display")) $("cfg_prices_display").addEventListener("change", resetRate);
+  document.querySelectorAll("#plan_span button[data-days]").forEach((b) => b.addEventListener("click", () => setPlanDays(+b.dataset.days)));
+  wirePlanChart();
+  wireBoost();
+  if ($("user_add")) wireUsers();
+  wireHardLimits();
+  wireUpdate();
   if ($("cfg_tariff_preset")) $("cfg_tariff_preset").addEventListener("change", applyTariffPreset);
   if ($("geo-go")) $("geo-go").addEventListener("click", async () => {
     const address = $("geo_addr").value.trim();
@@ -2092,6 +2840,61 @@ async function loadLogs() {
   $("log").textContent = r.ok ? lines.join("\n") : ((j.error || ("HTTP " + r.status)) + " — the driver role writes events, not a log file");
 }
 
+// ---------------------------------------------------------------- hardware
+// (Ported from Hannes Westman's fork.)
+
+const HARDWARE_POLL_MS = 5000;
+let hardwareTimer = null;
+// Which cards the user opened or folded, kept across refreshes.
+const hardwareOpen = {};
+
+function hardwareCard(s) {
+  const open = s.title in hardwareOpen ? hardwareOpen[s.title] : !s.collapsed;
+  const meters = s.meters.map((m) =>
+    `<div class="meter"><div class="kv"><span>${esc(m.label)}</span><b>${esc(m.text)}</b></div>` +
+    `<div class="soc-bar"><span style="width:${Number(m.percent).toFixed(1)}%"></span></div></div>`).join("");
+  const rows = s.rows.map(([k, v]) => `<div class="kv"><span class="muted">${esc(k)}</span><b>${esc(v)}</b></div>`).join("");
+  const cells = (tag, list) => "<tr>" + list.map((c) => `<${tag} title="${esc(c)}">${esc(c)}</${tag}>`).join("") + "</tr>";
+  const table = s.table
+    ? `<div class="hw-scroll"><table>${cells("th", s.table.columns)}${s.table.rows.map((r) => cells("td", r)).join("")}</table></div>`
+    : "";
+  return `<details class="card hw-card" data-title="${esc(s.title)}"${open ? " open" : ""}><summary>${esc(s.title)}</summary>${meters}${rows}${table}</details>`;
+}
+
+function showHardware(id, report) {
+  const box = $(id);
+  // Keep the sideways position of wide tables across a refresh.
+  const scrolled = Array.from(box.querySelectorAll(".hw-scroll"), (e) => e.scrollLeft);
+  box.innerHTML = report.sections.map(hardwareCard).join("");
+  box.querySelectorAll(".hw-scroll").forEach((e, i) => { e.scrollLeft = scrolled[i] || 0; });
+  box.querySelectorAll("details").forEach((d) => d.addEventListener("toggle", () => { hardwareOpen[d.dataset.title] = d.open; }));
+}
+
+async function loadHardware(path, id) {
+  const r = await call(path).catch(() => null);
+  if (r && r.status === 401) { stopHardware(); show("login"); return; }
+  const ok = r && r.ok && r.j && r.j.sections;
+  msg("hw_msg", ok ? "Updated " + new Date().toLocaleTimeString() + "." : "Could not read from the unit.", ok ? "" : "warn");
+  if (ok) showHardware(id, r.j);
+}
+
+/// One request at a time: the unit is slow enough for them to pile up.
+async function pollHardware(timer) {
+  if (!document.hidden) await loadHardware("/api/v1/hardware", "hw_live");
+  if (hardwareTimer === timer) hardwareTimer = setTimeout(() => pollHardware(timer), HARDWARE_POLL_MS);
+}
+
+function startHardware() {
+  stopHardware();
+  hardwareTimer = setTimeout(() => pollHardware(hardwareTimer), 0);
+  loadHardware("/api/v1/hardware/info", "hw_info");
+}
+
+function stopHardware() {
+  clearTimeout(hardwareTimer);
+  hardwareTimer = null;
+}
+
 // ---------------------------------------------------------------- wiring
 
 document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => {
@@ -2100,10 +2903,15 @@ document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click
   show(b.dataset.tab);
   if (b.dataset.tab === "schedule") loadSchedule();
   if (b.dataset.tab === "settings") { if (ROLE === "bridge") { loadSchema(); fillSettingsForm(snap && snap.telemetry); } else loadConfig(); }
+  if (b.dataset.tab === "settings" && ROLE === "driver" && ACCESS === "admin") loadUsers();
+  if (b.dataset.tab === "settings" && ROLE === "driver") { loadHardLimits(); loadUpdate(); }
   if (b.dataset.tab === "system") { if (ROLE === "bridge") loadSystem(); }
   if (b.dataset.tab === "logs") loadLogs();
+  if (b.dataset.tab === "hardware") startHardware();
+  else stopHardware();
   if (b.dataset.tab === "plan") loadStatus();
   if (b.dataset.tab === "ev") { loadStatus(); loadEvConfig(); }
+  if (b.dataset.tab === "batteries") openBatteries();
 }));
 
 $("do-setup").addEventListener("click", doSetup);

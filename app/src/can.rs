@@ -413,6 +413,10 @@ pub fn parse_battery_cells(m: &DinMessage) -> Option<CanBattery> {
         charging: bak.charging(),
         current_limiting: bak.current_limiting().unwrap_or(false),
         last_seen: crate::telemetry::now_unix(),
+        // Per-cell voltages and per-sensor temperatures for the Batteries
+        // tab (ported from Hannes Westman's fork).
+        cells_mv: bak.cells_mv,
+        temps_c: bak.temps_c,
     })
 }
 
@@ -683,6 +687,8 @@ mod tests {
         assert_eq!(b.cabinet, 1);
         assert_eq!(b.position, 2);
         assert_eq!(b.cell_count, 16);
+        assert_eq!((b.cells_mv.len(), b.temps_c.len()), (16, 6));
+        assert_eq!(b.cells_mv.iter().min(), Some(&b.cell_min_mv));
         assert_eq!(b.cell_min_mv, 0x0cda);
         assert_eq!(b.cell_max_mv, 0x0ce0);
         assert_eq!(b.cell_avg_mv, 3293);
@@ -742,6 +748,7 @@ mod tests {
             charging: false,
             current_limiting: false,
             last_seen: 0,
+            ..Default::default()
         };
         let packs = vec![
             mk(1, 56, 9875, 52270, -6420),

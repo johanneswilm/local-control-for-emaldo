@@ -22,6 +22,10 @@ mod bus;
 mod can;
 mod can_poll;
 mod commands;
+mod accounts;
+mod boost;
+mod hardlimits;
+mod update;
 mod config;
 mod control;
 mod discovery;
@@ -30,12 +34,15 @@ mod dns;
 mod dp;
 mod derate;
 mod eds;
+mod extpv;
 mod iot_button;
 mod ev;
 mod ev_ctrl;
 mod ev_schedule;
 mod font;
+mod fuse;
 mod geo;
+mod hardware;
 mod mcu;
 mod meter;
 mod history;
@@ -58,6 +65,7 @@ mod ptytest;
 mod regs;
 mod rs485;
 mod serial;
+mod simple;
 mod sim;
 mod sleep;
 mod tariff;
@@ -1569,7 +1577,7 @@ fn main() {
 
     if cfg0.hardware.meter_enabled {
         eprintln!(
-            "meter: {} @{} slave {} every {}s (windowed; vendor app may own it)",
+            "meter: {} @{} slave {} — reads every 5 s, counters saved every {}s (vendor app may own it)",
             cfg0.hardware.meter_port, cfg0.hardware.meter_baud,
             cfg0.hardware.meter_slave, cfg0.hardware.meter_interval_secs
         );
@@ -1583,6 +1591,8 @@ fn main() {
             telem.clone(),
         );
     }
+    // Idle until enabled in the settings.
+    extpv::start(store.clone(), telem.clone());
     if cfg0.hardware.ev_enabled && !vendor_app_running() {
         eprintln!(
             "ev: {} @{} every {}s, auto {} (protocol taken from the vendor app, not yet field-tested)",
@@ -1713,6 +1723,13 @@ fn main() {
     if store.get().admin.password_hash.is_empty() {
         eprintln!("FIRST BOOT: open https://<device-ip>:4443/ to run the setup wizard");
     }
+    if let Err(e) = store.limits().ensure_file() {
+        eprintln!("hard limits: {e}");
+    }
+    if let Some(fault) = store.limits().fault() {
+        eprintln!("hard limits: {fault} — charging and discharging are blocked until the file is repaired");
+    }
+    server.updater.report_healthy_later(telem.clone());
     telem.add_event("info", "main", format!("local-control-for-emaldo {VERSION} up"));
     eprintln!(
         "local-control-for-emaldo {VERSION} up: web {} (TLS), device id {}, bus {}, writes {}",

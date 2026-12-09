@@ -374,8 +374,27 @@ impl Controller {
                 spec.name, req.value, req.source));
             return rec;
         }
+        // Gate 2b: hard limits. A violating setpoint is lowered rather than
+        // refused, because refusing would leave the previous one latched.
+        let value = match self.hard_limited(req, phases) {
+            Ok((value, why)) => {
+                if let Some(why) = why {
+                    rec.reason = format!("hard limit ({why}): {} -> {value}; {}", req.value, rec.reason);
+                    self.telem.add_event("warn", "control", format!(
+                        "hard limit ({why}): {}={} lowered to {value} ({})", spec.name, req.value, req.source));
+                }
+                rec.value = value;
+                value
+            }
+            Err(why) => {
+                rec.result = format!("rejected: {why}");
+                self.telem.add_event("warn", "control", format!(
+                    "rejected write {}={} ({}): {why}", spec.name, req.value, req.source));
+                return rec;
+            }
+        };
         // Gate 3: rate limits.
-        if let Err(why) = self.rate_check(req.register, cfg.control.min_write_interval_ms, cfg.control.max_writes_per_minute, req.source == "rollback" || req.source == "deadman") {
+        if let Err(why) = self.rate_check(req.register, cfg.control.min_write_interval_ms, cfg.control.max_writes_per_minute, req.source == "rollback" || req.source == "deadman" || req.source == SAFETY_SOURCE) {
             rec.result = format!("rejected: {why}");
             self.telem.add_event("warn", "control", format!(
                 "rate-limited write {}={} ({}): {why}", spec.name, req.value, req.source));
@@ -403,7 +422,7 @@ impl Controller {
         // the UART (modbus::read_frame). Defaults to 1500 ms: the real
         // inverters answer slower than the bench fakes.
         let timeout = Duration::from_millis(cfg.control.inverter_timeout_ms.clamp(200, 10_000));
-        let raw = (req.value as i64 & 0xFFFF) as u16;
+        let raw = (value as i64 & 0xFFFF) as u16;
         // Use read-modify-write on the 6-register setpoint block for any
         // register inside it, FC06 for everything else.
         if fanout {
@@ -412,7 +431,7 @@ impl Controller {
             // window under the bus lock; no separate read pass.
             // A system-wide wattage is divided per phase first: the bank
             // delivers phases x register value otherwise.
-            let per = if req.system_watts { req.value / phases } else { req.value };
+            let per = if req.system_watts { value / phases } else { value };
             let per_raw = (per as i64 & 0xFFFF) as u16;
             let results = {
                 crate::modbus::probe(&format!("write_setpoint_all enter ports={:?}", self.bus.port_indices()));
@@ -500,6 +519,32 @@ impl Controller {
             }
         }
         rec
+    }
+
+    /// The register value the hard limits allow for this request, and why it
+    /// differs from the requested one. (Ported from Hannes Westman's fork.)
+    fn hard_limited(&self, req: &WriteRequest, phases: i32) -> Result<(i32, Option<String>), String> {
+        use crate::regs::hs_control::{BAT_MAX_POWER, MAX_POWER};
+        let cfg = self.cfg.get();
+        let limits = self.cfg.limits();
+        // Register units -> whole-bank watts.
+        let scale = cfg.control.power_scale.max(1);
+        let per_unit = if req.system_watts { scale } else { scale.saturating_mul(phases) };
+        match req.register {
+            MAX_POWER => {
+                let soc = crate::hardlimits::usable_soc(&self.telem.current(), crate::telemetry::now_unix());
+                let (watts, why) = limits.gate(req.value.saturating_mul(per_unit), soc);
+                Ok((if why.is_some() { watts / per_unit } else { req.value }, why))
+            }
+            // A cap only: it cannot move energy, but must not exceed ours.
+            BAT_MAX_POWER => {
+                let top = limits.current().max_power_w / per_unit;
+                let value = req.value.clamp(-top, top);
+                Ok((value, (value != req.value).then(|| "power cap above the maximum".into())))
+            }
+            // Charge voltages and switches could defeat the level limits.
+            _ => Err("register is locked by the hard limits".into()),
+        }
     }
 
     fn rate_check(&self, register: u16, min_interval_ms: u64, max_per_min: u32, bypass: bool) -> Result<(), String> {
@@ -775,10 +820,20 @@ pub trait Actuator: Send + Sync {
     /// the pre-write snapshot; the E2E path honours the same flag.
     fn apply(&self, watts: i32, reason: &str);
 
+    /// A reduction demanded by a safety limit: it must not be dropped by the
+    /// write rate limits.
+    fn apply_safety(&self, watts: i32, reason: &str) {
+        self.apply(watts, reason);
+    }
+
     /// What has actually been applied, for the engine's retry logic and for the
     /// web UI.
     fn status(&self) -> Applied;
 }
+
+/// Write source for safety-limit reductions (see `Actuator::apply_safety`):
+/// bypasses the write rate limits so a limit can never be queued behind them.
+pub const SAFETY_SOURCE: &str = "safety";
 
 /// [`Actuator::status`] in actuator-neutral terms.
 #[derive(Clone, Debug, Default)]
@@ -824,6 +879,15 @@ impl Actuator for RegisterActuator {
         // 0x0FDD only caps it. The policy setpoint therefore drives 0x0FD8.
         self.ctrl
             .request_system(crate::regs::hs_control::MAX_POWER, reg, "policy", reason);
+    }
+
+    fn apply_safety(&self, watts: i32, reason: &str) {
+        // Same register path as `apply`, but through the safety source so the
+        // rate limits cannot delay a demanded reduction.
+        let sys_max = 3 * crate::regs::hs_control::POWER_LIMIT_ABS_MAX;
+        let reg = watts.clamp(-sys_max, sys_max);
+        self.ctrl
+            .request_system(crate::regs::hs_control::MAX_POWER, reg, SAFETY_SOURCE, reason);
     }
 
     fn status(&self) -> Applied {

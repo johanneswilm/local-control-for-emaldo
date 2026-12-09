@@ -35,6 +35,14 @@ use std::time::Duration;
 pub trait PolicySource: Send + Sync {
     fn policy(&self) -> crate::config::PolicyConfig;
     fn control(&self) -> crate::config::ControlConfig;
+    /// The manual "charge now" timer. The bridge role has none.
+    fn boost(&self) -> Option<&crate::boost::BoostStore> {
+        None
+    }
+    /// The hard safety limits. The bridge role has none.
+    fn hard_limits(&self) -> Option<&crate::hardlimits::LimitStore> {
+        None
+    }
     /// Clear a one-shot override table whose 24 h deadline has passed.
     /// Returns true when a table was actually cleared. Sources without a
     /// writable override keep the default.
@@ -146,6 +154,11 @@ impl Engine {
         // Measured housekeeping bleed (W the battery loses at setpoint 0),
         // EMA over ~20 ticks. Fed to the optimizer for hold decisions.
         let mut bleed_ema: f64 = 0.0;
+        // Main fuse guard: last word on any positive setpoint (fuse.rs;
+        // ported from Hannes Westman's fork).
+        let mut fuse_guard = crate::fuse::FuseGuard::default();
+        // Recent fuse headroom the planner counts on (fuse.rs).
+        let mut charge_room = crate::fuse::ChargeRoom::default();
         // Replan cache: the plan is recomputed only when its inputs move
         // (slot boundary, new prices/forecast, SOC drift, config change),
         // not on every 5 s tick — the per-tick recompute used to rewrite a
@@ -154,16 +167,33 @@ impl Engine {
         // Last tick's balancing-window state, for the open/close events.
         let mut bal_prev = false;
         let mut pv_wake = PvWake::default();
+        // Latched so a recharge runs to its target instead of stopping as
+        // soon as the SoC is back above the minimum.
+        let mut recharging = false;
+        // Latched so the end of a manual charge writes a final 0 even when
+        // the normal path would not write at all (auto mode, policy off).
+        let mut boosting = false;
         loop {
             std::thread::sleep(Duration::from_secs(5));
             ticks_since_send = ticks_since_send.saturating_add(1);
-            let cfg = self.src.policy();
+            let mut cfg = self.src.policy();
             let control = self.src.control();
+            let limits = self.src.hard_limits();
+            if let Some(limits) = limits {
+                limits.current().apply_to_policy(&mut cfg);
+            }
             if !cfg.enabled {
                 continue;
             }
             let st = self.telem.current();
             let now = crate::telemetry::now_unix();
+            charge_room.note(now, crate::fuse::headroom_w(&cfg.fuse_guard, &st, now));
+            // A setpoint stays latched in the inverters, so this runs even
+            // when the policy is off, asleep or hands-off.
+            if limits.is_some_and(|l| l.current().breached(&st, now)) {
+                self.act.apply_safety(0, "hard limit: battery level limit reached");
+                last_sent = None;
+            }
 
             // One-shot schedule override: past its 24 h deadline every
             // slot has run exactly once — clear the table. schedule_slot
@@ -221,7 +251,7 @@ impl Engine {
 
             // Watchdog: stale telemetry with an active policy is unsafe.
             let stale = now.saturating_sub(st.updated_at) > control.watchdog_secs;
-            if stale && cfg.mode != "auto" {
+            if stale && (cfg.mode != "auto" || boosting) {
                 self.telem.add_event("error", "policy", format!(
                     "watchdog: telemetry stale {}s with mode={} — setpoint 0",
                     now.saturating_sub(st.updated_at), cfg.mode));
@@ -234,6 +264,22 @@ impl Engine {
                 plan_cache = None;
                 continue;
             }
+
+            // Manual "emergency charge" (its own file; see boost.rs).
+            let boost_until = self
+                .src
+                .boost()
+                .and_then(|b| b.active_until(now))
+                .filter(|_| cfg.enabled);
+            // The charge setpoint stays latched in the inverters, and the
+            // normal path may not write (auto mode, sleep, policy off).
+            if boosting && boost_until.is_none() {
+                self.act.apply_safety(0, "manual charge ended");
+                last_sent = None;
+            }
+            boosting = boost_until.is_some();
+            self.telem
+                .update(|s| s.policy.boost_until = boost_until.unwrap_or(0));
 
             // Bleed measurement. Two sampling windows, both skipped while
             // sleeping (a powered-down inverter loses nothing, and 0-samples
@@ -383,11 +429,22 @@ impl Engine {
             // Absolute-minimum defence, applied to whatever the mode/plan
             // produced. Mode "auto" is hands-off (no writes at all); the
             // watchdog above still wins with setpoint 0.
+            recharging = cfg.mode != "auto" && recharge_wanted(recharging, &cfg, &st);
             let (setpoint_w, reason) = if cfg.mode == "auto" {
                 (setpoint_w, reason)
+            } else if recharging {
+                emergency_recharge(&cfg, &st, bleed_ema, setpoint_w, reason)
             } else {
                 defend_absolute_min(&cfg, &st, bleed_ema, setpoint_w, reason)
             };
+            // A manual charge beats everything the mode, plan or schedule say.
+            let (setpoint_w, reason) = if boosting {
+                crate::boost::setpoint(&cfg, &st, &reason)
+            } else {
+                (setpoint_w, reason)
+            };
+            // Both kinds of forced charge need the inverters, so they beat sleep.
+            let want_sleep = want_sleep && !recharging && !boosting;
             // Sleeping replaces whatever the defence produced: a sleeping
             // battery loses nothing, so it needs no grid-paid hold — sleep
             // IS the absolute-min defence while it lasts.
@@ -395,6 +452,27 @@ impl Engine {
                 (0, "sleep: planned slot, inverters off".to_string())
             } else {
                 (setpoint_w, reason)
+            };
+            // Last word on the setpoint: the main fuses. Only ever lowers
+            // charging; non-charging setpoints pass through unchanged.
+            let wanted_w = setpoint_w;
+            let (setpoint_w, mut fuse) = fuse_guard.limit(&cfg.fuse_guard, &st, wanted_w, now);
+            fuse.planning_charge_w = charge_room.planning_w();
+            let reason = if setpoint_w < wanted_w {
+                format!("fuse guard: {wanted_w} W held to {setpoint_w} W; {reason}")
+            } else {
+                reason
+            };
+            // Hard limits, after everything that can ask for power.
+            let (setpoint_w, reason) = match limits {
+                Some(limits) => {
+                    let soc = crate::hardlimits::usable_soc(&st, now);
+                    match limits.gate(setpoint_w, soc) {
+                        (w, Some(why)) => (w, format!("hard limit ({why}): {setpoint_w} W held to {w} W; {reason}")),
+                        (w, None) => (w, reason),
+                    }
+                }
+                None => (setpoint_w, reason),
             };
             if let Some(sc) = &self.sleep {
                 sc.set_desired(want_sleep, &reason);
@@ -408,13 +486,15 @@ impl Engine {
                 s.policy.reason = reason.clone();
                 s.policy.summary = summary;
                 s.policy.self_consumption_w = bleed_ema;
+                s.policy.fuse = fuse;
                 s.control.writes_enabled = cs.writes_enabled;
                 s.control.write_count = cs.write_count;
                 s.control.last_result = cs.last_result.clone();
                 s.control.last_plain = cs.last_plain.clone();
                 s.control.snapshot_taken = cs.snapshot_taken;
             });
-            if cfg.mode == "auto"
+            if !boosting
+                && cfg.mode == "auto"
                 && cfg.override_slots.is_empty()
                 && cfg.override_default == 0x80
             {
@@ -513,7 +593,8 @@ impl PlanKey {
             prices_at: st.prices.updated_at,
             solar_at: st.solar.updated_at,
             soc_bucket: (st.battery.soc_percent / 2.0) as i32,
-            charge_limit_w: cfg.charge_limit_w,
+            // Replan when the room under the fuses changes, too.
+            charge_limit_w: planning_charge_limit_w(cfg, st),
             discharge_limit_w: cfg.discharge_limit_w,
             reserve_milli: (cfg.reserve_percent * 1000.0) as i32,
             sleep_min: if cfg.sleep.enabled { cfg.sleep.min_slots } else { 0 },
@@ -640,47 +721,78 @@ fn defend_absolute_min(
 ) -> (i32, String) {
     let floor = p.absolute_min_percent;
     let have_battery = st.battery.modules > 0 || st.battery.capacity_wh > 0.0;
-    if floor <= 0.0 || !have_battery || st.battery.soc_percent > floor {
+    if floor <= 0.0 || !have_battery || st.battery.soc_percent > floor || w > 0 {
         return (w, reason);
     }
-    // Emergency recharge (opt-in): below the absolute minimum, charge back up
-    // to it at any price instead of just holding — even when the planner has
-    // already produced a small charge (the plan is free to charge, but it must
-    // not be the only thing that happens at the floor). Capped by the charge
-    // limit and refused at/above the max SOC; repeats each tick until met.
-    if p.emergency_charge_enabled
-        && st.battery.capacity_wh > 0.0
-        && st.battery.soc_percent < p.optimizer.max_soc_percent
-    {
-        let target = (floor + p.emergency_charge_margin_percent.max(0.0)).min(p.optimizer.max_soc_percent);
-        let need_wh = ((target - st.battery.soc_percent).max(0.0)) / 100.0 * st.battery.capacity_wh;
-        let cap_w = if p.charge_limit_w > 0 { p.charge_limit_w } else { 3000 };
-        let slot_w = (need_wh * 4.0).ceil() as i32; // Wh over 0.25 h -> W
-        let w = slot_w.clamp(1, cap_w);
-        return (
-            w,
-            format!(
-                "absolute-min emergency recharge: soc={:.1}% < {floor:.0}%, charging +{w}W to {target:.1}% (was: {reason})",
-                st.battery.soc_percent
-            ),
-        );
-    }
-    // A planner/charge setpoint already above 0 is fine (it charges); only the
-    // non-charging cases need the hold.
-    if w > 0 {
-        return (w, reason);
-    }
-    let bleed = if p.optimizer.self_consumption_w > 0.0 {
-        p.optimizer.self_consumption_w
-    } else {
-        bleed_ema
-    };
-    let hold = (if bleed > 0.0 { bleed.ceil() as i32 } else { 200 }).max(50);
+    let hold = hold_power_w(p, bleed_ema);
     (
         hold,
         format!(
             "absolute-min defence: soc={:.1}% <= {floor:.0}%, hold +{hold}W (was: {reason})",
             st.battery.soc_percent
+        ),
+    )
+}
+
+/// Charge power that only offsets the housekeeping bleed.
+fn hold_power_w(p: &crate::config::PolicyConfig, bleed_ema: f64) -> i32 {
+    let bleed = if p.optimizer.self_consumption_w > 0.0 {
+        p.optimizer.self_consumption_w
+    } else {
+        bleed_ema
+    };
+    (if bleed > 0.0 { bleed.ceil() as i32 } else { 200 }).max(50)
+}
+
+/// SoC an emergency recharge runs up to.
+fn recharge_target_percent(p: &crate::config::PolicyConfig) -> f64 {
+    (p.absolute_min_percent + p.emergency_charge_margin_percent.max(0.0))
+        .min(p.optimizer.max_soc_percent)
+}
+
+/// Whether the opt-in emergency recharge runs on this tick: it starts at or
+/// below the absolute minimum and, once `active`, lasts until the target.
+/// (Fixes ported from Hannes Westman's fork: latch to the target, keep a
+/// larger planned charge, add the bleed to the step.)
+fn recharge_wanted(
+    active: bool,
+    p: &crate::config::PolicyConfig,
+    st: &crate::telemetry::State,
+) -> bool {
+    let floor = p.absolute_min_percent;
+    let soc = st.battery.soc_percent;
+    p.emergency_charge_enabled
+        && floor > 0.0
+        && st.battery.capacity_wh > 0.0
+        && soc < recharge_target_percent(p)
+        && (active || soc <= floor)
+}
+
+/// Charge towards the target at any price. A larger charge that the mode or
+/// plan already asks for is kept.
+fn emergency_recharge(
+    p: &crate::config::PolicyConfig,
+    st: &crate::telemetry::State,
+    bleed_ema: f64,
+    w: i32,
+    reason: String,
+) -> (i32, String) {
+    let soc = st.battery.soc_percent;
+    let target = recharge_target_percent(p);
+    let need_wh = (target - soc).max(0.0) / 100.0 * st.battery.capacity_wh;
+    let cap_w = if p.charge_limit_w > 0 { p.charge_limit_w } else { 3000 };
+    // Close the gap within one 0.25 h slot, on top of the bleed: without it
+    // the last steps would be smaller than the drain and never arrive.
+    let step_w = ((need_wh * 4.0).ceil() as i32)
+        .saturating_add(hold_power_w(p, bleed_ema))
+        .min(cap_w);
+    if w >= step_w {
+        return (w, reason);
+    }
+    (
+        step_w,
+        format!(
+            "absolute-min emergency recharge: soc={soc:.1}%, charging +{step_w}W to {target:.1}% (was: {reason})"
         ),
     )
 }
@@ -733,7 +845,18 @@ fn plain_summary(
         );
     }
     if reason.starts_with("absolute-min emergency recharge") {
-        return format!("Battery is below its protected minimum ({soc:.0}%) — charging at any price back up to the minimum.");
+        return format!(
+            "The battery fell to its protected minimum (now {soc:.0}%): charging at {}, whatever the price, up to {:.0}%.",
+            power(setpoint_w),
+            recharge_target_percent(cfg)
+        );
+    }
+    if reason.starts_with("manual charge") {
+        return if setpoint_w > 0 {
+            format!("Emergency charge: charging at {} until the time is up, then back to normal.", power(setpoint_w))
+        } else {
+            "Emergency charge: the battery is not taking more right now; it rests until the time is up.".into()
+        };
     }
     if reason.starts_with("absolute-min defence") {
         return format!(
@@ -1004,6 +1127,16 @@ pub fn preview_plan_with_inputs(
     Some(plan)
 }
 
+/// The charge power a plan may count on: the configured limit, or less when
+/// the main fuses have not been leaving that much room.
+fn planning_charge_limit_w(policy: &crate::config::PolicyConfig, st: &crate::telemetry::State) -> i32 {
+    let configured = if policy.charge_limit_w > 0 { policy.charge_limit_w } else { 3000 };
+    match st.policy.fuse.planning_charge_w {
+        Some(room) if policy.fuse_guard.enabled => configured.min(room),
+        _ => configured,
+    }
+}
+
 fn compute_plan(
     policy: &crate::config::PolicyConfig,
     st: &crate::telemetry::State,
@@ -1088,11 +1221,7 @@ fn compute_plan(
         .reserve_percent
         .max(policy.absolute_min_percent - o.reserve_margin_percent);
     let max_soc_percent = if balancing { 100.0 } else { o.max_soc_percent };
-    let charge_limit_w = if policy.charge_limit_w > 0 {
-        policy.charge_limit_w as f64
-    } else {
-        3000.0
-    };
+    let charge_limit_w = f64::from(planning_charge_limit_w(policy, st));
     let discharge_limit_w = if policy.discharge_limit_w > 0 {
         policy.discharge_limit_w as f64
     } else {
@@ -1238,11 +1367,7 @@ fn compute_plan(
             .max(policy.absolute_min_percent - o.reserve_margin_percent),
         reserve_margin_percent: o.reserve_margin_percent,
         max_soc_percent: if balancing { 100.0 } else { o.max_soc_percent },
-        charge_limit_w: if policy.charge_limit_w > 0 {
-            policy.charge_limit_w as f64
-        } else {
-            3000.0
-        },
+        charge_limit_w,
         discharge_limit_w: if policy.discharge_limit_w > 0 {
             policy.discharge_limit_w as f64
         } else {
@@ -1404,7 +1529,7 @@ fn local_hour_min() -> (u32, u32) {
 }
 
 /// Local hour (0..23) of a UNIX timestamp, for hourly grid tariffs.
-fn local_hour(ts: i64) -> usize {
+pub fn local_hour(ts: i64) -> usize {
     unsafe {
         let t = ts as libc::time_t;
         let mut tm: libc::tm = std::mem::zeroed();
@@ -1573,31 +1698,48 @@ mod tests {
         assert_eq!(defend_absolute_min(&c2, &state_with_battery(8.0), 170.0, 0, "idle".into()).0, 250);
     }
 
+    /// absolute_min 10, margin 1, charge cap 2000, 15 kWh.
+    fn recharge_cfg() -> PolicyConfig {
+        PolicyConfig { emergency_charge_enabled: true, ..cfg_with("idle") }
+    }
+
     #[test]
-    fn emergency_charge_refills_to_the_absolute_min() {
-        let mut c = cfg_with("idle"); // absolute_min 10, margin 1, charge cap 3000
-        // Off by default: below the floor it only holds.
-        let (w, _) = defend_absolute_min(&c, &state_with_battery(6.0), 170.0, 0, "idle".into());
-        assert_eq!(w, 170);
-        // Enabled: charges toward floor + margin (11 %) instead of holding.
-        c.emergency_charge_enabled = true;
-        let (w, r) = defend_absolute_min(&c, &state_with_battery(6.0), 170.0, 0, "idle".into());
-        assert!(w > 0 && w <= c.charge_limit_w, "w={w}");
-        assert!(r.contains("emergency recharge"), "{r}");
-        // (11-6)% of 15 kWh = 750 Wh over a 0.25 h slot = 3000 W, at the cap
-        // (the test config caps charging at 2000 W).
-        assert_eq!(w, c.charge_limit_w);
-        // At/above the floor nothing happens; a charging setpoint is left alone.
-        assert_eq!(defend_absolute_min(&c, &state_with_battery(11.0), 170.0, 0, "idle".into()).0, 0);
-        // A positive setpoint is kept once it is at least the emergency step
-        // (a smaller planner charge is topped up to it).
-        let (w, _) = defend_absolute_min(&c, &state_with_battery(6.0), 170.0, 3500, "charge".into());
-        assert!(w >= 2000, "w={w}");
-        // Below the floor, a small planned charge is replaced by the emergency
-        // step (which is what actually climbs back at any price).
-        c.emergency_charge_enabled = false;
-        let (w, r) = defend_absolute_min(&c, &state_with_battery(6.0), 170.0, 900, "charge".into());
-        assert_eq!((w, r.as_str()), (900, "charge"));
+    fn emergency_recharge_starts_at_the_floor_and_runs_to_the_target() {
+        let c = recharge_cfg();
+        assert!(!recharge_wanted(false, &c, &state_with_battery(10.5)));
+        assert!(!recharge_wanted(false, &c, &state_with_battery(11.0)));
+        assert!(recharge_wanted(false, &c, &state_with_battery(10.0)));
+        assert!(recharge_wanted(true, &c, &state_with_battery(10.5)));
+        assert!(!recharge_wanted(true, &c, &state_with_battery(11.0)));
+    }
+
+    #[test]
+    fn emergency_recharge_is_opt_in_and_needs_battery_data() {
+        let off = cfg_with("idle");
+        assert!(!recharge_wanted(true, &off, &state_with_battery(6.0)));
+        assert!(!recharge_wanted(false, &recharge_cfg(), &state_with_soc(0.0)));
+        let no_floor = PolicyConfig { absolute_min_percent: 0.0, ..recharge_cfg() };
+        assert!(!recharge_wanted(false, &no_floor, &state_with_battery(0.0)));
+    }
+
+    #[test]
+    fn emergency_recharge_raises_small_setpoints_and_keeps_larger_ones() {
+        let c = recharge_cfg();
+        let low = state_with_battery(6.0);
+        for wanted in [-1500, 0, 900] {
+            let (w, r) = emergency_recharge(&c, &low, 170.0, wanted, "plan".into());
+            assert_eq!(w, c.charge_limit_w);
+            assert!(r.starts_with("absolute-min emergency recharge"), "{r}");
+        }
+        let (w, r) = emergency_recharge(&c, &low, 170.0, 3500, "charge".into());
+        assert_eq!((w, r.as_str()), (3500, "charge"));
+    }
+
+    #[test]
+    fn emergency_recharge_step_always_exceeds_the_bleed() {
+        // 0.1 % of 15 kWh = 15 Wh = 60 W over a slot, plus the 170 W bleed.
+        let (w, _) = emergency_recharge(&recharge_cfg(), &state_with_battery(10.9), 170.0, 0, "idle".into());
+        assert!((230..=231).contains(&w), "w={w}");
     }
 
     #[test]

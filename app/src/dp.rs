@@ -10,6 +10,7 @@
 //   state  = pack energy after slot k, discretised to GRID_WH steps
 //   action = buy from grid / sell to grid / rest
 //   cost   = price * grid energy (signed) + wear * throughput
+//            + min_spread * energy charged (once per cycle)
 //
 // The house's net load (load minus PV) is charged to the grid whatever the
 // battery does, so it is a constant of the plan and does not influence the
@@ -46,7 +47,8 @@ pub struct Inputs<'a> {
     pub charge_limit_w: f64,
     pub discharge_limit_w: f64,
     pub round_trip_eff: f64,
-    /// Minimum profit (EUR/kWh) a cycle must clear on top of wear.
+    /// Minimum profit (EUR/kWh) a cycle must clear on top of wear and losses.
+    /// Charged once per cycle, on the energy going in.
     pub min_spread: f64,
     /// Wear cost EUR/kWh per unit of grid energy moved (applied per cycle).
     pub wear_eur_per_kwh: f64,
@@ -161,8 +163,12 @@ pub fn plan(inp: &Inputs) -> Option<Plan> {
 
     let start_idx = index_of(cap_wh * inp.soc / 100.0);
     let bleed_wh = inp.self_consumption_w.max(0.0) * slot_h;
-    // Extra cost per kWh of throughput so a cycle must beat wear + min_spread.
-    let margin = inp.wear_eur_per_kwh.max(0.0) + inp.min_spread.max(0.0);
+    // Wear is paid on every kWh moved, either way. The minimum spread is a
+    // hurdle for a whole cycle, so only charging pays it: on both legs it
+    // would count twice, and stored energy is already bought and past it.
+    // (Spread-once fix ported from Hannes Westman's fork.)
+    let wear = inp.wear_eur_per_kwh.max(0.0);
+    let min_spread = inp.min_spread.max(0.0);
 
     // Backwards value iteration: value_next[j] = min cost from slot k+1 to the
     // end at state j. arg[k][j] = (next_state, battery power W) for the chosen
@@ -232,7 +238,8 @@ pub fn plan(inp: &Inputs) -> Option<Plan> {
                     - to_house_wh / 1000.0 * imp
                     - to_grid_wh / 1000.0 * exp;
                 let throughput = grid_e.abs() / 1000.0;
-                let c = cost + throughput * margin + value_next[target_j];
+                let hurdle = in_wh / 1000.0 * min_spread;
+                let c = cost + throughput * wear + hurdle + value_next[target_j];
                 if c < best {
                     best = c;
                     best_to = target_j as u16;
@@ -708,9 +715,35 @@ mod tests {
         );
     }
 
+    /// Does the plan buy in the cheap half to use in the dear half, with no
+    /// losses or wear so that only the minimum spread is in the way?
+    fn cycles_for(difference: f64) -> bool {
+        let now = 1_000_000;
+        let prices: Vec<(i64, f64, f64)> = (0..8)
+            .map(|k| {
+                let p = if k < 4 { 0.10 } else { 0.10 + difference };
+                (now + k * 900, p, p)
+            })
+            .collect();
+        let mut i = inp(now, &prices, &[]);
+        i.soc = 10.0;
+        i.reserve_margin_percent = 0.0;
+        i.load_w = 3000.0;
+        i.round_trip_eff = 1.0;
+        i.min_spread = 0.03;
+        let p = plan(&i).expect("plan");
+        p.slots.iter().any(|s| s.intent == Intent::Charge)
+            && p.slots.iter().any(|s| s.intent == Intent::Discharge)
+    }
+
     #[test]
-    fn dpp_export_gated_by_sell_flag() {
-        // Cheap night, an expensive block with house load served from the pack,
+    fn dpp_min_spread_counts_once_per_cycle() {
+        assert!(cycles_for(0.04), "a difference above the spread must pay");
+        assert!(!cycles_for(0.02), "a difference below the spread must not");
+    }
+
+    #[test]
+    fn dpp_export_gated_by_sell_flag() {        // Cheap night, an expensive block with house load served from the pack,
         // and a huge pack so the discharge far exceeds the house demand. With
         // selling off, the plan must not discharge more than the house uses.
         let now = 1_000_000;

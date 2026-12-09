@@ -1,4 +1,7 @@
 <!doctype html>
+<!-- Large parts of this UI (plan graph, hardware/batteries tabs, accounts,
+     hard limits, update, emergency charge) are ported from Hannes Westman's
+     fork: github.com/klaparp/local-control-for-emaldo. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -89,6 +92,18 @@
   .legend i { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:6px; vertical-align:middle; }
   .soc-bar { height:10px; border-radius:6px; background:#ffffff14; overflow:hidden; margin-top:8px; }
   .soc-bar > span { display:block; height:100%; background:linear-gradient(90deg,var(--battery),var(--acc)); transition:width .6s; }
+  .cells { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); gap:4px; margin:8px 0; }
+  .cell { background:#061018; border:1px solid var(--line); border-radius:6px; padding:4px 2px; text-align:center; font-size:12px; }
+  .cell small { display:block; color:var(--mut); font-size:10px; }
+  .cell.high { border-color:var(--load); color:var(--load); }
+  .cell.low { border-color:var(--grid); color:var(--grid); }
+  @media (max-width:640px) { .cells { grid-template-columns:repeat(4,minmax(0,1fr)); } }
+  .hw-scroll { overflow-x:auto; }
+  .card .hw-scroll table { table-layout:auto; font-size:12px; }
+  .card .hw-scroll th, .card .hw-scroll td { max-width:340px; }
+  .hw-card > summary { cursor:pointer; font-size:13px; text-transform:uppercase; letter-spacing:.08em; color:var(--mut); }
+  .hw-card[open] > summary { margin-bottom:8px; }
+  .hw-card .kv b { text-align:right; }
 
   /* nav pills */
   .tabs { display:flex; gap:8px; flex-wrap:wrap; margin: 6px 0 12px; }
@@ -139,6 +154,9 @@ button.ghost { background:#ffffff12; color:var(--fg); font-weight:500; }
 button.link { background:none; color:var(--acc2); padding:0; }
 header { display:flex; align-items:center; gap:14px; flex-wrap:wrap; max-width:860px; margin:0 auto; padding:16px 16px 0; }
 footer { max-width:860px; margin:0 auto; padding:24px 16px 40px; text-align:center; line-height:1.5; }
+/* The script hides things with the `hidden` attribute, which any `display`
+   rule here would otherwise override (tabs and the user field when signed out). */
+[hidden] { display:none !important; }
 header nav { display:flex; gap:6px; flex-wrap:wrap; }
 header nav button { background:#ffffff0f; color:var(--fg); font-weight:500; }
 header nav button.on { background:var(--acc); color:#04140f; font-weight:700; }
@@ -148,6 +166,7 @@ header nav button.on { background:var(--acc); color:#04140f; font-weight:700; }
 
 /* Advanced mode: technical panes stay hidden until the operator opts in. */
 body:not(.adv) [data-adv] { display:none !important; }
+body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !important; }
 #adv-toggle.on { background:var(--acc); color:#04140f; font-weight:700; }
 
 /* Schedule grid: each slot shows its quarter-hour range above the select. */
@@ -164,13 +183,16 @@ body:not(.adv) [data-adv] { display:none !important; }
     <button data-tab="history" data-pane="history">History</button>
     <button data-tab="plan" data-pane="plan">Plan</button>
     <button data-tab="ev" data-pane="ev">EV charging</button>
+    <button data-tab="batteries" data-pane="batteries" data-adv>Batteries</button>
     <button data-tab="schedule" data-pane="schedule">Schedule</button>
     <button data-tab="settings" data-pane="settings">Settings</button>
+    <button data-tab="hardware" data-pane="hardware" data-adv>Hardware</button>
     <button data-tab="system" data-pane="system" data-adv>System</button>
     <button data-tab="logs" data-pane="logs" data-adv>Logs</button>
     <button id="adv-toggle" title="Show technical panes and options">Advanced</button>
   </nav>
   <div id="mode" class="badge">…</div>
+  <div id="whoami" class="badge" hidden></div>
 </header>
 
 <main>
@@ -183,6 +205,8 @@ body:not(.adv) [data-adv] { display:none !important; }
     <label>Password (min 10 chars) <input id="su_pw" type="password" autocomplete="new-password"></label>
     <label>Device name <input id="su_name" value="Power Core"></label>
     <label>MQTT broker (optional) <input id="su_url" placeholder="mqtt://192.168.1.10:1883"></label>
+    <label>MQTT username (optional) <input id="su_mqtt_user" autocomplete="off"></label>
+    <label>MQTT password (optional) <input id="su_mqtt_pass" type="password" autocomplete="new-password"></label>
     <p><button id="do-setup" class="primary">Finish setup</button> <span id="su-msg" class="muted small"></span></p>
   </div>
 </section>
@@ -190,7 +214,7 @@ body:not(.adv) [data-adv] { display:none !important; }
 <section id="login" hidden>
   <div class="card">
     <h2>Log in</h2>
-    <label id="cred-field">User <input id="li_user" autocomplete="username"></label>
+    <label id="cred-field">User <input id="li_user" autocomplete="username" autocapitalize="none" placeholder="admin"></label>
     <label>Password <input id="li_pw" type="password" autocomplete="current-password"></label>
     <p><button id="do-login" class="primary">Log in</button> <span id="li-msg" class="muted small"></span></p>
   </div>
@@ -198,7 +222,8 @@ body:not(.adv) [data-adv] { display:none !important; }
 
 <!-- ------------------------------------------------------------ overview -->
 <section id="overview" hidden>
-  <section class="card hero">
+  <!-- One diagram: the page moves it to the sign-in view and back. -->
+  <section class="card hero" id="hero">
     <h2 style="margin-bottom:0">Realtime power <span class="mut" style="float:right;text-transform:none" id="hdr_upd"></span></h2>
 <svg class="flow" viewBox="0 0 640 360" preserveAspectRatio="xMidYMid meet" aria-label="Energy flow">
         <!-- arcs (drawn first, behind nodes) -->
@@ -262,6 +287,19 @@ body:not(.adv) [data-adv] { display:none !important; }
     <div class="card"><h2>Power</h2><div id="power"></div></div>
     <div class="card"><h2>Today</h2><div id="today"></div></div>
     <div class="card"><h2>Connectivity</h2><div id="conn"></div></div>
+    <div class="card" data-pane="driver"><h2>Emergency charge</h2>
+      <label for="boost_minutes" data-admin>Charge now for</label>
+      <select id="boost_minutes" data-admin>
+        <option value="15">15 min</option><option value="30">30 min</option>
+        <option value="60" selected>1 h</option><option value="120">2 h</option>
+        <option value="180">3 h</option><option value="240">4 h</option><option value="300">5 h</option>
+      </select>
+      <p data-admin><button id="boost_start">Start charging</button> <button id="boost_stop" class="ghost" hidden>Stop</button></p>
+      <div class="small" id="boost_state">Not running.</div>
+      <div class="small muted" id="boost_msg"></div>
+      <p class="muted small">Charges at your max charge power, whatever the price. Mode and schedule are left as
+        they are and take over again afterwards. Main fuse protection still applies on top.</p>
+    </div>
     <div class="card" data-pane="bridge"><h2>Alarms / status</h2><div id="alarms" class="muted small">no data yet</div></div>
     <div class="card" data-pane="bridge"><h2>Temperatures</h2><div id="temps" class="muted small">no data yet</div></div>
     <div class="card" data-pane="bridge"><h2>Relay sessions</h2><div id="sessions" class="muted small">no data yet</div></div>
@@ -274,7 +312,20 @@ body:not(.adv) [data-adv] { display:none !important; }
     <h2>Battery registers</h2>
     <div id="d_sources" class="small"></div>
   </div>
-  <p data-pane="bridge"><button id="refresh" class="primary">Refresh from module</button> <span id="refresh-msg" class="muted small"></span></p>
+  <p data-pane="bridge" data-admin><button id="refresh" class="primary">Refresh from module</button> <span id="refresh-msg" class="muted small"></span></p>
+</section>
+
+<!-- ------------------------------------------------------------ batteries -->
+<section id="batteries" hidden>
+  <div class="card">
+    <h2>Balance</h2>
+    <div id="bal_summary"></div>
+    <p class="small" id="bal_full"></p>
+    <p class="muted small">Balancing between cells is done by each pack's own electronics; this program cannot command it.
+      What it can do is let the battery reach 100 % now and then. With this kind of cell, differences are hard to
+      see in the middle of the range and show clearly only near full or near empty.</p>
+  </div>
+  <div id="bal_packs"></div>
 </section>
 
 <!-- ------------------------------------------------------------ history -->
@@ -398,19 +449,27 @@ body:not(.adv) [data-adv] { display:none !important; }
     </details>
     <div id="planner_wrap">
       <div class="legend">
-        <span>48-hour cost plan</span>
+        <span>Cost plan</span>
         <span><i style="background:var(--solar)"></i>PV</span>
         <span><i style="background:var(--grid)"></i>Price</span>
         <span><i style="background:var(--battery)"></i>Charge (up)</span>
         <span><i style="background:var(--load)"></i>Discharge (down)</span>
         <span><i style="background:#5a6acf"></i>Sleep (inverters off)</span>
-        <span><i style="background:#eaf6f1"></i>Battery % (dashed)</span>
+        <span><i style="background:#eaf6f1"></i>Battery %</span>
       </div>
-      <svg id="planner" class="chart" viewBox="0 0 720 220" preserveAspectRatio="none" onclick="fsChart(this)"></svg>
+      <p id="plan_span">
+        <button class="ghost on" data-days="2">48 hours</button>
+        <button class="ghost" data-days="4">4 days</button>
+        <button class="ghost" data-days="7">7 days</button>
+        <button class="ghost" data-days="30">30 days</button>
+        <button class="ghost" id="plan_now" hidden>Back to now</button>
+      </p>
+      <svg id="planner" class="chart" viewBox="0 0 720 220" preserveAspectRatio="none"></svg>
+      <div class="small" id="plan_selected"></div>
       <div class="muted small" id="planner_note"></div>
       <div class="muted small">This is the current prediction: the plan is recalculated every 15 minutes —
         and immediately when new prices, a new PV forecast or fresh battery data arrive — so it keeps
-        adjusting to new information as the day unfolds.</div>
+        adjusting to new information as the day unfolds. Drag the graph to look back; click to read a time.</div>
     </div>
     <div class="row">
       <div><label>Mode</label>
@@ -434,7 +493,7 @@ body:not(.adv) [data-adv] { display:none !important; }
     </div>
     <label class="cb"><input id="p_sell_from_battery" type="checkbox"> Allow selling battery energy to the grid</label>
     <div class="muted small" style="margin:0 0 4px">Off by default; the battery only powers the home unless this is ticked.</div>
-    <p>
+    <p data-admin>
       <button id="apply-policy" class="primary">Apply policy</button>
       <button id="undo-change">Undo my last change</button>
       <span id="p-msg" class="muted small"></span>
@@ -455,7 +514,7 @@ body:not(.adv) [data-adv] { display:none !important; }
       asks each address in a fixed list (1–10 and 240–250) a harmless one-register question and records which
       ones answer. Use it after rewiring or when a device seems to be missing; it never writes anything.
       The result appears under Events (System tab).</p>
-    <button id="do-walk">Run slave walk</button> <span id="walk-msg" class="muted small"></span>
+    <button id="do-walk" data-admin>Run slave walk</button> <span id="walk-msg" class="muted small"></span>
     <p class="muted small" style="margin-top:10px">Raw register values as last read (hex) — for troubleshooting:</p>
     <table id="s_raw"><tr><th>block</th><th>value</th></tr></table>
   </div>
@@ -482,12 +541,12 @@ body:not(.adv) [data-adv] { display:none !important; }
       <label title="One-shot (unticked): valid 24 h from save, then cleared. Daily (ticked): repeats every day.">Repeat daily <input id="ov-repeat" type="checkbox"></label>
     </div>
     <p class="small" id="sched-days"></p>
-    <div class="row">
+    <div class="row" data-admin>
       <select id="bulk"></select>
       <button id="apply-bulk">Apply to all slots</button>
     </div>
     <div id="slots" class="slots"></div>
-    <p><button id="save-schedule" class="primary">Save schedule</button>
+    <p data-admin><button id="save-schedule" class="primary">Save schedule</button>
       <button id="reload-schedule">Re-read</button>
       <span id="sched-msg" class="muted small"></span></p>
   </div>
@@ -510,23 +569,23 @@ body:not(.adv) [data-adv] { display:none !important; }
       <label>Emergency (low) % <input id="rs-emergency" type="number" min="0" max="100"></label>
       <label>Sync weekday/weekend <input id="rs-sync" type="checkbox"></label>
     </div>
-    <p><button id="save-reserve" class="primary">Write work mode</button> <span id="rs-msg" class="muted small"></span></p>
+    <p data-admin><button id="save-reserve" class="primary">Write work mode</button> <span id="rs-msg" class="muted small"></span></p>
     <div class="row">
       <label><input id="sp-on" type="checkbox"> Selling protection</label>
       <label>Grid import threshold kWh <input id="sp-kwh" type="number" min="0" max="100" value="0"></label>
     </div>
-    <p><button id="save-sp">Write protection</button> <span id="sp-msg" class="muted small"></span></p>
+    <p data-admin><button id="save-sp">Write protection</button> <span id="sp-msg" class="muted small"></span></p>
     <div class="row">
       <label><input id="ms-on" type="checkbox"> Manual selling</label>
       <label>Target kWh <input id="ms-kwh" type="number" min="0" max="100" value="0"></label>
     </div>
-    <p><button id="save-ms">Write manual selling</button> <span id="ms-msg" class="muted small"></span></p>
+    <p data-admin><button id="save-ms">Write manual selling</button> <span id="ms-msg" class="muted small"></span></p>
     <div class="row">
       <label><input id="ec-on" type="checkbox"> Emergency charge</label>
       <label>Start <input id="ec-start" type="datetime-local"></label>
       <label>End <input id="ec-end" type="datetime-local"></label>
     </div>
-    <p><button id="save-ec">Write emergency charge</button> <span id="ec-msg" class="muted small"></span></p>
+    <p data-admin><button id="save-ec">Write emergency charge</button> <span id="ec-msg" class="muted small"></span></p>
   </div>
   <div class="card" data-pane="bridge" data-adv>
     <h2>Read-only in this protocol</h2>
@@ -540,11 +599,13 @@ body:not(.adv) [data-adv] { display:none !important; }
     <h3>MQTT / Home Assistant</h3>
     <div class="row">
       <label><input id="cfg_mqtt_on" type="checkbox"> Publish to MQTT</label>
-      <button id="discover-broker" class="ghost">Auto-detect broker</button>
+      <button id="discover-broker" class="ghost" data-admin>Auto-detect broker</button>
     </div>
     <div id="cfg_mqtt_box">
       <div class="row">
         <div><label>Broker URL</label><input id="cfg_mqtt_url" placeholder="mqtt://192.168.1.10:1883"></div>
+        <div><label>Username (optional)</label><input id="cfg_mqtt_user" autocomplete="off"></div>
+        <div><label>Password (optional)</label><input id="cfg_mqtt_pass" type="password" autocomplete="new-password"></div>
         <div><label>Topic prefix</label><input id="cfg_mqtt_prefix"></div>
         <div><label>HA discovery</label><select id="cfg_mqtt_disc"><option value="true">on</option><option value="false">off</option></select></div>
         <div><label>Discovery prefix</label><input id="cfg_mqtt_dprefix"></div>
@@ -556,6 +617,7 @@ body:not(.adv) [data-adv] { display:none !important; }
       <div><label>Enabled</label><select id="cfg_prices_enabled"><option value="true">on</option><option value="false">off</option></select></div>
       <div><label>Area</label><input id="cfg_prices_area" placeholder="SE4"></div>
       <div><label>Currency</label><input id="cfg_prices_currency" placeholder="EUR"></div>
+      <div><label>Show prices in</label><select id="cfg_prices_display"><option value="">Automatic (SEK in SE areas)</option><option value="SEK">SEK (kr)</option><option value="EUR">EUR</option></select></div>
       <div><label>TZ offset (s)</label><input id="cfg_prices_tz" type="number" value="3600"></div>
       <div><label>Refresh (s)</label><input id="cfg_prices_refresh" type="number" value="21600"></div>
     </div>
@@ -568,7 +630,7 @@ body:not(.adv) [data-adv] { display:none !important; }
     </div>
     <p class="muted small">One row per string (panels × Wp, tilt°, azimuth° 90=E/180=S/270=W, bifacial).</p>
     <table id="cfg_solar_strings"><tr><th>name</th><th>panels</th><th>Wp</th><th>tilt°</th><th>az°</th><th>bifacial</th><th></th></tr></table>
-    <button id="add-string" class="ghost">+ add panel string</button>
+    <button id="add-string" class="ghost" data-admin>+ add panel string</button>
     <div class="row">
       <div><label>Find address → set lat/long</label><input id="geo_addr" placeholder="Street, city"></div>
       <button id="geo-go" class="ghost">Look up</button>
@@ -590,7 +652,7 @@ body:not(.adv) [data-adv] { display:none !important; }
       <div><label>Export fee (EUR/kWh)</label><input id="cfg_tariff_export_fee" type="number" step="0.001"></div>
       <div><label>Export floor (EUR/kWh)</label><input id="cfg_tariff_export_floor" type="number" step="0.001"></div>
     </div>
-    <div class="row" id="eds_row" data-dk>
+    <div class="row" id="eds_row" data-dk data-admin>
       <div><label>DK netselskab (exact name)</label><input id="eds_owner" placeholder="TREFOR El-net Øst A/S"></div>
       <button id="eds-fetch" class="ghost">Fetch DK grid tariff</button>
     </div>
@@ -604,7 +666,7 @@ body:not(.adv) [data-adv] { display:none !important; }
       <div><label><input id="cfg_sell_from_battery" type="checkbox"> Allow battery→grid sale</label></div>
     </div>
     <div class="row" id="cfg_planner_settings" style="display:none"></div>
-    <button id="backtest-run" class="ghost">Run backtest (no battery vs greedy vs DP)</button>
+    <button id="backtest-run" class="ghost" data-admin>Run backtest (no battery vs greedy vs DP)</button>
     <p class="muted small" id="backtest_msg"></p>
     <h3>Battery / hardware</h3>
     <div class="row">
@@ -659,9 +721,68 @@ body:not(.adv) [data-adv] { display:none !important; }
       <div data-adv><label>Display brightness (%)</label><input id="cfg_brightness" type="number" min="0" max="100" step="1" value="50"></div>
       <div data-adv><label>Backlight off after (s, 0 = always on)</label><input id="cfg_bl_timeout" type="number" min="0" step="10" value="60"></div>
     </div>
+    <h3>Main fuse guard (battery charging)</h3>
+    <div class="row">
+      <div><label><input id="cfg_fuseguard_on" type="checkbox"> Limit charging to keep the main fuses</label>
+        <span class="muted small">— lowers the charge power so no grid phase exceeds the chosen share of the main fuse. Needs the grid meter.</span></div>
+      <div><label>Main fuse (A per phase)</label><input id="cfg_fuseguard_a" type="number" min="6" max="125" step="1" value="16"></div>
+      <div><label>Limit at (% of the fuse)</label><input id="cfg_fuseguard_pct" type="number" min="50" max="100" step="1" value="80"></div>
+    </div>
+    <p class="muted small" id="fuseguard_status">–</p>
+    <h3>External solar inverter</h3>
+    <div class="row">
+      <div><label><input id="cfg_extpv_on" type="checkbox"> Read an external inverter</label>
+        <span class="muted small">— shows the second PV system on the Overview. Read-only (Modbus TCP); off by default.</span></div>
+      <div><label>Make</label><select id="cfg_extpv_kind"><option value="growatt">Growatt</option><option value="sunspec">SunSpec (SolarEdge etc.)</option></select></div>
+      <div><label>Host / IP</label><input id="cfg_extpv_host" placeholder="192.168.1.50"></div>
+      <div><label>Port</label><input id="cfg_extpv_port" type="number" min="1" max="65535" step="1" value="502"></div>
+      <div><label>Unit id</label><input id="cfg_extpv_unit" type="number" min="1" max="247" step="1" value="1"></div>
+    </div>
+    <p class="muted small" id="extpv_status">–</p>
+    <h3>Hard safety limits</h3>
+    <div class="card" data-pane="driver" style="margin:8px 0">
+      <p class="muted small">Kept in their own file, <code>hardlimits.json</code>. Settings, schedules, remote commands
+        and updates cannot go past them. A change needs your password twice and a confirmation code.</p>
+      <p id="hl_fault" class="small" style="color:var(--load)" hidden></p>
+      <div class="row">
+        <div><label>Minimum battery level (%)</label><input id="hl_min" type="number" min="5" max="50" step="1"></div>
+        <div><label>Maximum battery level (%)</label><input id="hl_max" type="number" min="50" max="100" step="1"></div>
+        <div><label>Maximum load (% of main fuse)</label><input id="hl_load" type="number" min="50" max="100" step="1"></div>
+        <div><label>Largest main fuse (A per phase)</label><input id="hl_fuse" type="number" min="6" max="125" step="1"></div>
+        <div><label>Maximum power (W, whole bank)</label><input id="hl_power" type="number" min="0" max="10000" step="100"></div>
+      </div>
+      <label data-admin>Password <input id="hl_pw" type="password" autocomplete="off"></label>
+      <p data-admin><button id="hl_review">Review change</button> <span id="hl_msg" class="muted small"></span></p>
+      <div id="hl_confirm" hidden>
+        <p id="hl_changes" class="small"></p>
+        <p class="small">To confirm, type the code <b id="hl_code" class="mono"></b> and your password again.</p>
+        <div class="row">
+          <div><label>Confirmation code</label><input id="hl_code_in" inputmode="numeric" autocomplete="off"></div>
+          <div><label>Password again</label><input id="hl_pw2" type="password" autocomplete="off"></div>
+        </div>
+        <p><button id="hl_apply" class="primary">Confirm change</button> <button id="hl_cancel">Cancel</button></p>
+      </div>
+    </div>
+    <h3>Software update</h3>
+    <div class="card" data-pane="driver" style="margin:8px 0">
+      <p class="muted small">Updates come from this project's GitHub releases. Only the program is replaced: settings,
+        hard limits and recorded data are never touched. The previous version returns by itself if the new one does
+        not start properly.</p>
+      <div id="up_state"></div>
+      <p data-admin><button id="up_check">Check for update</button> <span id="up_msg" class="muted small"></span></p>
+      <label data-admin>Password (needed to install or to save the token) <input id="up_pw" type="password" autocomplete="off"></label>
+      <p data-admin><button id="up_install" class="primary" disabled>Update now</button></p>
+      <details data-admin><summary class="muted small">GitHub access token</summary>
+        <p class="muted small">A fine-grained GitHub token with read-only <i>Contents</i> access to the
+          <code>johanneswilm/local-control-for-emaldo</code> repository. It is stored on this device only and never
+          shown again. Save it empty to remove it.</p>
+        <label>Token <input id="up_token" type="password" autocomplete="off"></label>
+        <p><button id="up_save_token">Save token</button></p>
+      </details>
+    </div>
     <p class="muted small" data-adv>Ports, baud, slave ids and sysfs paths are fixed by the profile; only change the profile
       for a different model.</p>
-    <p><button id="save-settings" class="primary">Save settings</button>
+    <p data-admin><button id="save-settings" class="primary">Save settings</button>
       <button id="reload-config">Reload</button> <span id="cfg_msg" class="muted small"></span></p>
     <details data-adv><summary class="muted small">Raw configuration (read-only)</summary><pre id="s_cfg" class="mono small">–</pre></details>
   </div>
@@ -672,6 +793,30 @@ body:not(.adv) [data-adv] { display:none !important; }
     <label>New (min 10) <input id="pw-new" type="password" autocomplete="new-password"></label>
     <p><button id="save-pw">Change</button> <span id="pw-msg" class="muted small"></span></p>
   </div>
+  <div class="card" data-pane="driver" data-admin>
+    <h2>User accounts</h2>
+    <p class="muted small">An <b>admin</b> can change everything. A <b>viewer</b> can look at every page but cannot
+      change anything except their own password. The built-in <b>admin</b> account cannot be removed. Every change
+      here needs your own password.</p>
+    <p id="users_fault" class="small" style="color:var(--load)" hidden></p>
+    <table id="users"></table>
+    <label>Your password <input id="users_pw" type="password" autocomplete="off"></label>
+    <h3>Add a user</h3>
+    <div class="row">
+      <div><label>User name (a-z, 0-9, . _ -)</label><input id="user_name" autocomplete="off" autocapitalize="none" maxlength="32"></div>
+      <div><label>Password (min 10)</label><input id="user_password" type="password" autocomplete="new-password"></div>
+      <div><label>Access</label><select id="user_access"><option value="viewer">viewer</option><option value="admin">admin</option></select></div>
+    </div>
+    <p><button id="user_add">Add user</button> <span id="users_msg" class="muted small"></span></p>
+  </div>
+</section>
+
+<!-- ------------------------------------------------------------ hardware -->
+<section id="hardware" hidden>
+  <p class="muted small">What the unit reports about itself (read-only). Usage and traffic refresh every few
+    seconds while this tab is open. <span id="hw_msg"></span></p>
+  <div id="hw_live"></div>
+  <div id="hw_info"></div>
 </section>
 
 <!-- ------------------------------------------------------------ system -->
