@@ -73,10 +73,18 @@ pub struct WebConfig {
     /// (Ported from Hannes Westman's fork; default name is ours.)
     #[serde(default = "default_brand_name")]
     pub brand_name: String,
+    /// Overview power-flow diagram: "illustrated" (pictures, the default) or
+    /// "simple" (line icons). Served without a login, like `brand_name`.
+    #[serde(default = "default_flow_style")]
+    pub flow_style: String,
 }
 
 fn default_brand_name() -> String {
     "Local Control for Emaldo".into()
+}
+
+fn default_flow_style() -> String {
+    "illustrated".into()
 }
 
 fn default_lan_cidrs() -> Vec<String> {
@@ -1347,6 +1355,7 @@ impl Default for WebConfig {
             lan_only: true,
             lan_cidrs: default_lan_cidrs(),
             brand_name: default_brand_name(),
+            flow_style: default_flow_style(),
             tls_cert: String::new(),
             tls_key: String::new(),
         }
@@ -1928,6 +1937,14 @@ impl crate::policy::PolicySource for Store {
 #[cfg(test)]
 mod profile_tests {
     use super::*;
+
+    #[test]
+    fn a_config_saved_before_flow_style_gets_the_illustrated_diagram() {
+        let mut old = serde_json::to_value(WebConfig::default()).unwrap();
+        old.as_object_mut().unwrap().remove("flow_style");
+        let web: WebConfig = serde_json::from_value(old).unwrap();
+        assert_eq!(web.flow_style, "illustrated");
+    }
 
     #[test]
     fn powercore2_fills_fixed_values() {

@@ -246,6 +246,9 @@ impl Handler for Ui {
         if path == "/icon.svg" {
             return Resp::bytes("image/svg+xml", ICON_SVG);
         }
+        if let Some(img) = crate::web::flow_image(path) {
+            return Resp::bytes("image/webp", img);
+        }
 
         let Some((sid, session)) = self.cookie(req) else {
             return Resp::text(401, "not signed in");

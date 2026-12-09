@@ -6,4 +6,5 @@ fn main() {
     println!("cargo:rerun-if-changed=static/manifest.webmanifest");
     println!("cargo:rerun-if-changed=static/sw.js");
     println!("cargo:rerun-if-changed=static/icon.svg");
+    println!("cargo:rerun-if-changed=static/flow");
 }
