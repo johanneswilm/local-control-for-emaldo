@@ -63,6 +63,7 @@ mod planners;
 #[cfg(test)]
 mod ptytest;
 mod regs;
+mod reserve;
 mod rs485;
 mod serial;
 mod simple;

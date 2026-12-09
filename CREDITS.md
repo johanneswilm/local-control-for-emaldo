@@ -92,7 +92,10 @@ their designs, findings, or protocols, they are credited here.
   reports also drove the SSH watchdog (`net-helper.service`, after the vendor
   stack stopped the ssh service on two units), the idempotent takeover-guide
   steps, the MQTT credential fields in the web UI and the completed `scp`
-  instructions. Thank you.
+  instructions. The follow-up ports are his too: the reserve recharge
+  (hysteresis around the reserve — sink below it, then bring the pack back
+  in the cheapest quarter-hours instead of trickling) and the on-page
+  branding (logo on every page, editable name served without login). Thank you.
 
 ## Reverse-engineering & libraries
 

@@ -155,6 +155,8 @@ function show(which) {
   if (rs) rs.textContent = ROLE ? "running: " + ROLE + " role" : "";
   $("nav").hidden = which === "setup" || which === "login";
   $("mode").hidden = which === "setup" || which === "login";
+  // The big logo sits on those two cards, so the small header one would repeat it.
+  if ($("hdr-logo")) $("hdr-logo").hidden = which === "setup" || which === "login";
   if (which === "setup" || which === "login") $("whoami").hidden = true;
   // The footer (and its sign-out link) only belongs on the authenticated app,
   // not on the first-run setup or login cards.
@@ -399,6 +401,7 @@ async function boot() {
   // card is shown - otherwise the login card was rendered without a user
   // field and the submit fell back to a default name.
   ROLE = j.role || "";
+  setBrand(j.brand);
   applyRolePanes();
   await loadCreds();
   if (j.setup_required) { show("setup"); return; }
@@ -406,6 +409,17 @@ async function boot() {
   applyAccess(j);
   lockForViewer();
   startApp();
+}
+
+// The logo text; textContent keeps a typed name from being read as markup.
+// (Logo handling ported from Hannes Westman's fork.)
+const DEFAULT_BRAND = "Local Control for Emaldo";
+function setBrand(name) {
+  const t = (name || "").trim() || DEFAULT_BRAND;
+  document.querySelectorAll(".logo span").forEach((e) => { e.textContent = t; });
+  const big = document.querySelector(".logo-lg");
+  if (big) big.setAttribute("aria-label", t);
+  document.title = t;
 }
 
 async function doSetup() {
@@ -2262,6 +2276,14 @@ function fillSettingsFields(CFG) {
   $("cfg_absmin").value = po.absolute_min_percent ?? 10;
   if ($("cfg_emerg")) $("cfg_emerg").checked = !!po.emergency_charge_enabled;
   if ($("cfg_emerg_margin")) $("cfg_emerg_margin").value = po.emergency_charge_margin_percent ?? 1;
+  if ($("cfg_rr_on")) {
+    const rr = po.reserve_recharge || {};
+    $("cfg_rr_on").checked = rr.enabled !== false;
+    $("cfg_rr_start").value = rr.start_percent ?? 1;
+    $("cfg_rr_band").value = rr.band_percent ?? 2;
+    $("cfg_rr_power").value = rr.power_w ?? 500;
+    $("cfg_rr_window").value = rr.window_minutes ?? 120;
+  }
   const op = po.optimizer || {};
   $("cfg_opt_margin").value = op.reserve_margin_percent ?? 0;
   $("cfg_sleep").checked = !(po.sleep && po.sleep.enabled === false);
@@ -2335,6 +2357,7 @@ function fillSettingsFields(CFG) {
   $("cfg_meter").value = String(!!hw.meter_enabled);
   $("cfg_poll").value = hw.poll_interval_secs ?? 5;
   $("cfg_device_name").value = dv.name || "Power Core";
+  if ($("cfg_brand")) $("cfg_brand").value = (CFG.web && CFG.web.brand_name) || DEFAULT_BRAND;
   $("cfg_display").value = String(hw.display_enabled !== false);
   $("cfg_ups").checked = !!hw.display_ups_installed;
   $("cfg_brightness").value = hw.display_brightness ?? 50;
@@ -2497,9 +2520,23 @@ async function saveSettings() {
   if ($("cfg_ev_phases")) c.hardware.ev_phases = Math.max(1, n("cfg_ev_phases", 1));
   if ($("cfg_ev_present")) c.hardware.ev_enabled = $("cfg_ev_present").checked;
   c.device = Object.assign(c.device || {}, { name: $("cfg_device_name").value });
+  if ($("cfg_brand") && ROLE !== "bridge") {
+    c.web = Object.assign(c.web || {}, { brand_name: $("cfg_brand").value.trim() || DEFAULT_BRAND });
+    setBrand(c.web.brand_name);
+  }
   if ($("cfg_emerg")) {
     c.policy.emergency_charge_enabled = $("cfg_emerg").checked;
     c.policy.emergency_charge_margin_percent = Math.max(0, n("cfg_emerg_margin", 1));
+  }
+  if ($("cfg_rr_on")) {
+    const start = Math.max(0, n("cfg_rr_start", 1));
+    pol.reserve_recharge = {
+      enabled: $("cfg_rr_on").checked,
+      start_percent: start,
+      band_percent: Math.max(start, n("cfg_rr_band", 2)),
+      power_w: Math.max(0, Math.round(n("cfg_rr_power", 500))),
+      window_minutes: Math.max(15, Math.round(n("cfg_rr_window", 120))),
+    };
   }
   if ($("cfg_hist_raw")) {
     c.history = { raw_days: Math.max(1, n("cfg_hist_raw", 30)), rollup_days: Math.max(0, n("cfg_hist_rollup", 0)) };

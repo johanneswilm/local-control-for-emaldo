@@ -68,6 +68,15 @@ pub struct WebConfig {
     pub lan_only: bool,
     #[serde(default = "default_lan_cidrs")]
     pub lan_cidrs: Vec<String>,
+    /// Name shown as the logo on every page. Served without a login (the
+    /// sign-in page needs it), so it must not hold anything private.
+    /// (Ported from Hannes Westman's fork; default name is ours.)
+    #[serde(default = "default_brand_name")]
+    pub brand_name: String,
+}
+
+fn default_brand_name() -> String {
+    "Local Control for Emaldo".into()
 }
 
 fn default_lan_cidrs() -> Vec<String> {
@@ -331,6 +340,29 @@ pub struct AdminConfig {
     pub password_salt: String,
 }
 
+/// Reserve recharge: let the battery sink a little below the reserve, then
+/// bring it back at a higher power instead of holding it with a trickle (see
+/// `reserve.rs`). (Ported from Hannes Westman's fork.)
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReserveRechargeConfig {
+    pub enabled: bool,
+    /// Below reserve - this: look for the cheapest quarter-hours in the window.
+    pub start_percent: f64,
+    /// Below reserve - this: charge at once.
+    pub band_percent: f64,
+    /// Charge power, W in total.
+    pub power_w: i32,
+    /// How long the cheapest quarter-hour may be waited for.
+    pub window_minutes: u32,
+}
+
+impl Default for ReserveRechargeConfig {
+    fn default() -> Self {
+        Self { enabled: true, start_percent: 1.0, band_percent: 2.0, power_w: 500, window_minutes: 120 }
+    }
+}
+
 /// Phase-2 policy engine. Owns the app-level state the vendor kept in
 /// leveldb (mode, reserve, limits, override slots) and translates it to
 /// hardware setpoints. Everything here is computed and journaled even
@@ -366,6 +398,8 @@ pub struct PolicyConfig {
     /// turned into an expensive import.
     #[serde(default)]
     pub emergency_charge_enabled: bool,
+    #[serde(default)]
+    pub reserve_recharge: ReserveRechargeConfig,
     /// Headroom above `absolute_min_percent` to recharge to, in percent
     /// (default 1 %), so the cycle does not sit exactly on the line.
     #[serde(default = "default_emergency_charge_margin")]
@@ -860,6 +894,7 @@ impl Default for PolicyConfig {
     fn default() -> Self {
         PolicyConfig {
             emergency_charge_enabled: false,
+            reserve_recharge: ReserveRechargeConfig::default(),
             emergency_charge_margin_percent: 1.0,
             enabled: true,
             mode: default_mode(),
@@ -1299,6 +1334,7 @@ impl Default for WebConfig {
             http_listen_addr: String::new(),
             lan_only: true,
             lan_cidrs: default_lan_cidrs(),
+            brand_name: default_brand_name(),
             tls_cert: String::new(),
             tls_key: String::new(),
         }

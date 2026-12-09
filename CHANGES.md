@@ -1,3 +1,20 @@
+## Unreleased
+
+- **Reserve recharge** (ported from Hannes Westman's fork): instead of
+  holding the battery exactly at its reserve with a trickle that the
+  inverters' fixed losses mostly eat, the pack may sink below the reserve
+  and is brought back in one go — in the cheapest quarter-hours within a
+  wait window, or at once past a deeper band, without prices, or when the
+  window ends. Configurable under `policy.reserve_recharge` (on by
+  default, 500 W, 1 %/2 % bands, 120 min window); the fuse guard and hard
+  limits still apply and sleep is off while a cycle runs.
+- **Branding** (ported from Hannes Westman's fork): the project logo and
+  name now show on every page — large on the sign-in and first-run setup
+  cards, small in the header elsewhere — and the name is editable in
+  Settings (`web.brand_name`, served without login on `/api/v1/role` so
+  the sign-in page can render it). Default: "Local Control for Emaldo"
+  with the project icon; the name is rendered as text, never as markup.
+
 ## v0.19.1 — 2026-12-09
 
 - **Startup setpoint zero-verify** (issue #23): `0x0FD8` stays latched in

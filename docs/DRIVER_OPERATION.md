@@ -612,6 +612,26 @@ incremental image over whatever the chip already holds.
   `emaldo/powercore/cmd/#` accepts the command set in
   `app/src/commands.rs`.
 
+## Reserve recharge (hysteresis around the reserve)
+
+Holding the battery exactly at its reserve costs a trickle: on the reference
+battery the standby drain plus fixed inverter losses are about 130 W, so a
+setpoint below roughly 150 W puts almost nothing into the pack (measured: 48 W
+no effect, 97 W net -12 W, 145 W net 0 W, 200 W net +68 W, 297 W net +168 W).
+
+With `policy.reserve_recharge` (default on) the battery may sink below the
+reserve and is then brought back in one go:
+
+- below `reserve - start_percent` (1 %): charge in the cheapest quarter-hours
+  within `window_minutes` (120), as many as the missing energy needs;
+- below `reserve - band_percent` (2 %), with no prices, or when the window ends:
+  charge at once;
+- charge power `power_w` (500 W in total), capped by the charge limit; the
+  cycle runs until the reserve is reached. Sleep is switched off while it runs.
+
+The fuse guard and the hard limits still apply. The web UI shows the power in
+watts (whole bank).
+
 ## Known faults
 
 - **Battery silently stops charging after a pack power cycle** — the BAK
