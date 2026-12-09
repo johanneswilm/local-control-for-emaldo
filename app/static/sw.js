@@ -20,12 +20,15 @@ self.addEventListener('fetch', (e) => {
   if (url.pathname.startsWith('/api/')) return; // never cache live data
   if (e.request.method !== 'GET') return;
   // Network-first so a driver update is picked up immediately; fall back to
-  // the cached shell only when offline.
+  // the cached shell only when offline. A tab URL (/plan/ ...) is the same
+  // shell, so an offline navigation falls back to the cached root page.
   e.respondWith(
     fetch(e.request).then((r) => {
       const copy = r.clone();
       caches.open(CACHE).then((c) => c.put(e.request, copy)).catch(() => {});
       return r;
-    }).catch(() => caches.match(e.request))
+    }).catch(() => e.request.mode === 'navigate'
+      ? caches.match('/')
+      : caches.match(e.request))
   );
 });

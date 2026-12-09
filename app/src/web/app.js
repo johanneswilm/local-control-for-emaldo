@@ -442,8 +442,8 @@ async function doLogout() {
 }
 
 async function startApp() {
-  show("overview");
-  document.querySelectorAll("nav button").forEach((x) => { if (x.id !== "adv-toggle") x.classList.toggle("on", x.dataset.tab === "overview"); });
+  // Deep link: /plan/ (etc.) opens that tab; a fresh visit opens Overview.
+  openTab(tabOfPath(location.pathname));
   await loadStatus();
   startStream();
   wireHistoryChart();
@@ -2897,22 +2897,49 @@ function stopHardware() {
 
 // ---------------------------------------------------------------- wiring
 
+// ---------------------------------------------------------------- url routes
+// One URL per tab, so a tab can be bookmarked, linked and opened directly.
+// The server serves the same app shell for these paths; the client reads the
+// path here. Login keeps the URL, so /plan/ lands on the Plan tab once
+// signed in.
+
+const APP_TABS = ["overview", "history", "plan", "ev", "batteries", "schedule", "settings", "hardware", "system", "logs"];
+
+function tabOfPath(path) {
+  const name = ((path || "/").match(/\/([a-z]+)\/?$/) || [])[1] || "overview";
+  return APP_TABS.includes(name) ? name : "overview";
+}
+
+/// Open a tab: show it, mark the nav button and run the tab's loaders.
+/// `pushUrl` updates the address bar (user navigation); back/forward and
+/// the initial deep link only read it.
+function openTab(tab, pushUrl) {
+  // A tab this role does not have (hidden nav button) falls back to Overview.
+  const btn = document.querySelector(`nav button[data-tab="${tab}"]`);
+  if (btn && btn.hidden) tab = "overview";
+  if (pushUrl) { try { history.pushState({ tab }, "", "/" + tab + "/"); } catch (e) {} }
+  show(tab);
+  document.querySelectorAll("nav button").forEach((x) => { if (x.id !== "adv-toggle") x.classList.toggle("on", x.dataset.tab === tab); });
+  if (tab === "schedule") loadSchedule();
+  if (tab === "settings") { if (ROLE === "bridge") { loadSchema(); fillSettingsForm(snap && snap.telemetry); } else loadConfig(); }
+  if (tab === "settings" && ROLE === "driver" && ACCESS === "admin") loadUsers();
+  if (tab === "settings" && ROLE === "driver") { loadHardLimits(); loadUpdate(); }
+  if (tab === "system") { if (ROLE === "bridge") loadSystem(); }
+  if (tab === "logs") loadLogs();
+  if (tab === "hardware") startHardware();
+  else stopHardware();
+  if (tab === "plan") loadStatus();
+  if (tab === "ev") { loadStatus(); loadEvConfig(); }
+  if (tab === "batteries") openBatteries();
+}
+
 document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => {
   if (b.id === "adv-toggle") { setAdv(!advOn()); return; }
-  document.querySelectorAll("nav button").forEach((x) => { if (x.id !== "adv-toggle") x.classList.toggle("on", x === b); });
-  show(b.dataset.tab);
-  if (b.dataset.tab === "schedule") loadSchedule();
-  if (b.dataset.tab === "settings") { if (ROLE === "bridge") { loadSchema(); fillSettingsForm(snap && snap.telemetry); } else loadConfig(); }
-  if (b.dataset.tab === "settings" && ROLE === "driver" && ACCESS === "admin") loadUsers();
-  if (b.dataset.tab === "settings" && ROLE === "driver") { loadHardLimits(); loadUpdate(); }
-  if (b.dataset.tab === "system") { if (ROLE === "bridge") loadSystem(); }
-  if (b.dataset.tab === "logs") loadLogs();
-  if (b.dataset.tab === "hardware") startHardware();
-  else stopHardware();
-  if (b.dataset.tab === "plan") loadStatus();
-  if (b.dataset.tab === "ev") { loadStatus(); loadEvConfig(); }
-  if (b.dataset.tab === "batteries") openBatteries();
+  openTab(b.dataset.tab, true);
 }));
+
+// Back/forward move between tabs, like the clicks that pushed the entries.
+window.addEventListener("popstate", () => openTab(tabOfPath(location.pathname)));
 
 $("do-setup").addEventListener("click", doSetup);
 $("do-login").addEventListener("click", doLogin);

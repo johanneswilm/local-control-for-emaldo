@@ -388,6 +388,12 @@ impl Handler for Ui {
                     &sid2,
                 )
             }
+            ("GET", path) if !path.starts_with("/api/") && !path.contains('.') => {
+                // SPA tab routes (/plan/, /settings/, ...): one page, the
+                // client reads the path. (Dotted paths fell through above:
+                // unknown files still 404.)
+                Resp::bytes("text/html; charset=utf-8", INDEX)
+            }
             _ => Resp::text(404, "not found"),
         }
     }

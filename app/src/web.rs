@@ -1162,6 +1162,11 @@ impl WebServer {
                     self.users_api(stream, &user, "GET", &body);
                 }
             }
+            ("GET", path) if !path.starts_with("/api/") => {
+                // SPA tab routes (/plan/, /settings/, ...): the app shell is
+                // the same page for every path; the client reads the path.
+                let _ = respond(stream, 200, "text/html; charset=utf-8", INDEX_HTML);
+            }
             _ => {
                 let _ = respond(stream, 404, "application/json", br#"{"error":"not found"}"#);
             }
