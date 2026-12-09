@@ -9,6 +9,17 @@
   update. The web TLS server now issues session tickets so a returning
   browser skips the costliest part of the handshake on the 1-core CPU.
 
+## Unreleased
+
+- **Dead-man no longer cuts a steady setpoint** (found live on the battery):
+  the policy re-sends an unchanged setpoint only every `keepalive_secs`
+  (300 s default) while the setpoint dead-man fires after `deadman_secs`
+  (120 s default) — so any constant-power phase (reserve recharge,
+  emergency recharge, manual boost) was zeroed every ~2 minutes and then
+  re-commanded, pulse-charging the pack. The dead-man now watches
+  *decisions*, not writes: the policy pokes the liveness heart every tick,
+  and only a genuinely silent caller is zeroed.
+
 ## v0.20.0 — 2026-12-09
 
 - **`doh.emaldo.com` is now pinned with the other vendor names** (user
