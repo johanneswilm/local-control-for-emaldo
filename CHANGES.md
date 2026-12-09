@@ -1,4 +1,4 @@
-## Unreleased
+## v0.18.0 — 2026-12-09
 
 - **EV current slider no longer starts charging.** Moving the "Charging
   current" slider when nothing is charging now only records the current to use
@@ -8,8 +8,6 @@
 - **EV session label shows plain text.** The status row wrapped the session in
   `<b>…</b>` that the `kv()` helper escaped, so it rendered as literal markup;
   removed the wrapper (`kv` already bolds the value).
-
-## Unreleased
 
 - **"EV charger present" is an explicit setting (default on), not
   auto-detected.** The gun cannot be seen over RS485 until the inverter rail
@@ -23,8 +21,6 @@
   previous state ("no car on the charger; reverting button start"); a press
   while already charging is ignored instead of resetting the current.
 
-## Unreleased
-
 - **IoT button starts EV charging (optional).** The front-panel IoT button
   is GPIO `gpiochip0` line 27 (active-high, idle low) — the vendor `monitor`
   read the same line via libgpiod and used a long press for a factory reset.
@@ -34,10 +30,8 @@
   session (manual, same path as the web Start), shorter taps ignored. Off by
   default; enable it on the EV charging tab (`hardware.ev_iot_button =
   "charge"`).
-- **EV tab hidden when there is no charger.** The EV telemetry now carries
-  `enabled` / `probed` / `present`; the web UI hides the EV tab (and moves
-  away from it) when EV is disabled, or once a poll shows no gun answered
-  its identity query.
+- **EV tab visibility follows the "EV charger present" setting** (see above);
+  the EV telemetry also carries `present` (gun identity seen) for status.
 
 - **MCU sysfs: read the static nodes once, not every tick.** `temperature`
   (the firmware's `-999.00` sentinel on this unit), `mcu_version`,
@@ -46,8 +40,6 @@
   carried forward; the per-tick path (`read_mcu(path, false)`) only reads the
   live signals (inverter switch states, `mcu_status`, `con_power`) that the
   sleep/switch logic needs.
-
-## Unreleased
 
 - **Fixed: all-zero grid/PV/load display (live 2026-12-09).** With
   `mcu_protocol` on, the MCU snapshot always produced a `Powers` value — even
@@ -561,7 +553,6 @@ external integrations.
   PV model.
 
 ## v0.6.0 — 2026-12-04
-
 
 **Renamed: "emaldo-local" is now "Local control for Emaldo".** The old name
 led with a registered trademark (EUTM 018807363, Dinsafer Innovation Co.,
