@@ -1163,8 +1163,9 @@ impl WebServer {
                 }
             }
             ("GET", path) if !path.starts_with("/api/") => {
-                // SPA tab routes (/plan/, /settings/, ...): the app shell is
-                // the same page for every path; the client reads the path.
+                // The SPA shell: any URL that is not an API route (the static
+                // files above matched first) serves the app; the client reads
+                // the path itself.
                 let _ = respond(stream, 200, "text/html; charset=utf-8", INDEX_HTML);
             }
             _ => {
