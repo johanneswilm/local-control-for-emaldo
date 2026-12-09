@@ -1,4 +1,8 @@
-## Unreleased
+## v0.19.0 — 2026-12-09
+
+Ports the additions from Hannes Westman's fork
+(github.com/klaparp/local-control-for-emaldo — see CREDITS.md), plus web UI
+fixes and this project's move to the local-control-for-emaldo organization.
 
 - **Main fuse guard for battery charging** (ported from the
   `klaparp/local-control-for-emaldo` fork). A new `policy.fuse_guard` section
