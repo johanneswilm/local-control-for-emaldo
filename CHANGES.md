@@ -8,9 +8,18 @@
   also no longer clones the whole state for a caller that only applies an
   update. The web TLS server now issues session tickets so a returning
   browser skips the costliest part of the handshake on the 1-core CPU.
-
-## Unreleased
-
+- **Daylight gate: one PV thermostat for the inverter switches.** The two
+  mirrored halves — waking a planned sleep onto strong PV (`PvWake`) and the
+  new dynamic PV-underrun doze — are now a single `DaylightGate`: above
+  `wake_pv_w` (300 W) the PV is worth running the inverters for, below
+  `doze_pv_w` (150 W, under their ~170 W overhead) an idle unit only pays
+  the toll for nothing, and in between the gate keeps its state so clouds
+  and dawn/dusk do not flap the contactors. While the inverters are off the
+  MPPTs cannot measure, so the gate samples hourly probes (`probe_secs`,
+  storing any surplus it finds); any plan activity, a schedule override, the
+  pre-wake window of the next non-sleep slot, or `daylight = "awake"`
+  keeps/puts the unit awake. Doze arming needs `doze_delay_secs` (5 min) of
+  continuous underrun.
 - **Dead-man no longer cuts a steady setpoint** (found live on the battery):
   the policy re-sends an unchanged setpoint only every `keepalive_secs`
   (300 s default) while the setpoint dead-man fires after `deadman_secs`

@@ -646,6 +646,16 @@ pub struct SleepConfig {
     pub daylight: String,
     pub wake_pv_w: f64,
     pub probe_secs: u64,
+    /// Dynamic PV-underrun doze (see `policy::DaylightGate`): by day, when
+    /// the plan is idle and PV has stayed below `doze_pv_w` — under the
+    /// inverters' own ~170 W overhead — for `doze_delay_secs`, the
+    /// inverters switch off even outside planned sleep slots: staying
+    /// awake then costs (overhead − PV) for nothing. While dozed off, an
+    /// hourly probe wakes them for `probe_secs` to re-measure; PV at
+    /// `wake_pv_w` or above ends the doze, as does any plan activity or
+    /// the pre-wake window of the next non-sleep slot.
+    pub doze_pv_w: f64,
+    pub doze_delay_secs: u64,
 }
 
 impl Default for SleepConfig {
@@ -659,6 +669,8 @@ impl Default for SleepConfig {
             daylight: "probe".into(),
             wake_pv_w: 300.0,
             probe_secs: 120,
+            doze_pv_w: 150.0,
+            doze_delay_secs: 300,
         }
     }
 }

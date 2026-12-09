@@ -166,7 +166,10 @@ impl Engine {
         let mut plan_cache: Option<(PlanKey, crate::optimizer::Plan)> = None;
         // Last tick's balancing-window state, for the open/close events.
         let mut bal_prev = false;
-        let mut pv_wake = PvWake::default();
+        // Daylight gate: the single PV-vs-overhead thermostat for the
+        // inverter switches (wakes a planned sleep onto strong PV, dozes an
+        // idle unit when PV sinks under the inverters' own overhead).
+        let mut pv_gate = DaylightGate::default();
         // Latched so a recharge runs to its target instead of stopping as
         // soon as the SoC is back above the minimum.
         let mut recharging = false;
@@ -322,6 +325,16 @@ impl Engine {
             let mut opt_now: Option<(crate::optimizer::Intent, f64)> = None;
             // Sleep mode: the plan's sleep slots switch the inverters off.
             let mut want_sleep = false;
+            // Reason shown while a sleep (planned or doze) replaces the
+            // setpoint; the doze overrides it when it fires.
+            let mut sleep_why = "planned slot, inverters off".to_string();
+            // Sun-up at the site's location, computed in the optimize branch.
+            let mut sun_up = false;
+            // A non-sleep slot starts within the pre-wake window (the
+            // inverters need ~25 s to boot before their slot).
+            let mut wake_soon = false;
+            // A schedule override is a hard constraint and keeps the unit awake.
+            let mut override_active = false;
             if cfg.mode == "optimize" {
                 // Don't act until we have a real SOC (CAN/battery present);
                 // otherwise the optimizer sees 0% and only wants to charge.
@@ -371,7 +384,7 @@ impl Engine {
                     .or(Some((plan.now_intent, 0.0)));
                 // A schedule override is a hard constraint: the active
                 // slot's action beats the optimizer's plan.
-                let override_active = schedule_slot(&cfg, now as i64).is_some();
+                override_active = schedule_slot(&cfg, now as i64).is_some();
                 let (w, r) = match schedule_slot(&cfg, now as i64)
                     .and_then(|s| override_setpoint(&cfg, &st, s))
                 {
@@ -408,18 +421,18 @@ impl Engine {
                         && have_battery
                         && !prewake;
                 }
-                let sun_up = self
+                sun_up = self
                     .src
                     .site()
                     .map(|s| crate::solar::sun_position(now as i64, s.latitude, s.longitude).0 < 85.0)
                     .unwrap_or(false);
-                let (w, r) = match pv_wake.decide(&cfg.sleep, want_sleep, sun_up, now, st.pv.power_w) {
-                    Some(why) => {
-                        want_sleep = false;
-                        (wake_setpoint(&cfg, &st), why)
-                    }
-                    None => (w, r),
-                };
+                // The daylight gate needs the same boot lead time before a
+                // non-sleep slot as a planned sleep does.
+                wake_soon = plan.slots.iter().any(|s| {
+                    s.intent != crate::optimizer::Intent::Sleep
+                        && s.start >= now_i
+                        && s.start - now_i <= cfg.sleep.prewake_secs as i64
+                });
                 setpoint_w = w;
                 reason = r;
                 self.telem.update(|s| s.policy.plan = plan);
@@ -467,18 +480,51 @@ impl Engine {
                 _ => (setpoint_w, reason),
             };
             // A manual charge beats everything the mode, plan or schedule say.
-            let (setpoint_w, reason) = if boosting {
+            let (mut setpoint_w, mut reason) = if boosting {
                 crate::boost::setpoint(&cfg, &st, &reason)
             } else {
                 (setpoint_w, reason)
             };
             // Both kinds of forced charge need the inverters, so they beat sleep.
-            let want_sleep = want_sleep && !recharging && !boosting && !reserving;
+            let mut want_sleep = want_sleep && !recharging && !boosting && !reserving;
+            // Daylight gate: the single PV-vs-overhead thermostat for the
+            // inverter switches. Run beats a planned sleep onto harvestable
+            // PV (the measured surplus is stored); Doze switches an idle unit
+            // off when PV sits under the inverters' own overhead; Abstain
+            // leaves the decision to the plan.
+            let idle_now = setpoint_w == 0
+                && !recharging
+                && !boosting
+                && !reserving
+                && !override_active
+                && cfg.mode == "optimize";
+            match pv_gate.decide(
+                &cfg.sleep,
+                &GateCtx {
+                    sun_up,
+                    planned_sleep: want_sleep,
+                    wake_soon,
+                    idle: idle_now,
+                },
+                st.pv.power_w,
+                now,
+            ) {
+                Gate::Run(why) => {
+                    want_sleep = false;
+                    setpoint_w = wake_setpoint(&cfg, &st);
+                    reason = why;
+                }
+                Gate::Doze(why) => {
+                    want_sleep = true;
+                    sleep_why = why;
+                }
+                Gate::Abstain => {}
+            }
             // Sleeping replaces whatever the defence produced: a sleeping
             // battery loses nothing, so it needs no grid-paid hold — sleep
             // IS the absolute-min defence while it lasts.
             let (setpoint_w, reason) = if want_sleep {
-                (0, "sleep: planned slot, inverters off".to_string())
+                (0, format!("sleep: {sleep_why}"))
             } else {
                 (setpoint_w, reason)
             };
@@ -1059,59 +1105,161 @@ fn follow_house(
     }
 }
 
-/// Daylight wake-up from a planned sleep (`policy.sleep.daylight`). Asleep,
-/// the PV cannot be measured, so "probe" wakes the inverters for
-/// `probe_secs` at the start of each hour while the sun is up; PV of at
-/// least `wake_pv_w` keeps them awake until it falls below half of that.
-#[derive(Debug, Default)]
-struct PvWake {
-    probe_hour: u64,
-    probe_until: u64,
-    on_pv: bool,
+/// What a tick knows about the world, for the daylight gate.
+#[derive(Debug, Clone, Copy)]
+struct GateCtx {
+    /// Sun above ~5° at the site's location (else the gate abstains).
+    sun_up: bool,
+    /// The plan (plus overrides) wants the inverters off right now.
+    planned_sleep: bool,
+    /// A non-sleep slot starts within the pre-wake window.
+    wake_soon: bool,
+    /// Nothing else to do: no plan activity, no forced charge, no override.
+    idle: bool,
 }
 
-impl PvWake {
-    /// `Some(reason)` when the inverters should stay awake through a
-    /// planned sleep.
+/// The gate's verdict.
+#[derive(Debug)]
+enum Gate {
+    /// The inverters must run; the caller keeps the unit awake and stores
+    /// the measured surplus (`wake_setpoint`).
+    Run(String),
+    /// The inverters should be off for this tick (PV-underrun doze).
+    Doze(String),
+    /// The gate has no opinion; the plan's decision stands.
+    Abstain,
+}
+
+/// One thermostat for the inverter switches. Above `wake_pv_w` the PV is
+/// worth running the inverters for; below `doze_pv_w` an idle unit only pays
+/// the inverters' own ~170 W overhead for nothing. In between the gate keeps
+/// its current state (hysteresis), so clouds and the dawn/dusk edges do not
+/// flap the contactors. PV can only be measured while the inverters are on
+/// (the MPPTs live in them), so while they are off the gate samples hourly
+/// probes; a probe at `wake_pv_w` or above latches awake ("storing the
+/// surplus"), and the latch releases below `doze_pv_w`.
+///
+/// This replaces the two mirrored halves this used to be: waking a planned
+/// sleep onto strong PV, and dozing an idle unit when PV sinks under the
+/// overhead, are the same decision seen from the two states.
+#[derive(Debug, Default)]
+struct DaylightGate {
+    /// Inverters off by this gate (a planned sleep it let pass, or a doze).
+    off: bool,
+    /// Awake-on-PV latch (set at >= wake_pv_w, released below doze_pv_w).
+    on_pv: bool,
+    /// First tick the doze conditions all held (idle, PV under doze_pv_w).
+    armed_since: Option<u64>,
+    /// Awake probing until this instant, re-measuring PV.
+    probe_until: u64,
+    /// Wall-clock (UTC) hour of the last probe.
+    probe_hour: u64,
+}
+
+impl DaylightGate {
     fn decide(
         &mut self,
-        cfg: &crate::config::SleepConfig,
-        planned_sleep: bool,
-        sun_up: bool,
-        now: u64,
+        sc: &crate::config::SleepConfig,
+        ctx: &GateCtx,
         pv_w: f64,
-    ) -> Option<String> {
-        if !planned_sleep || !sun_up || cfg.daylight == "sleep" {
-            self.on_pv = false;
-            return None;
+        now: u64,
+    ) -> Gate {
+        if !sc.enabled || !ctx.sun_up {
+            *self = Self::default();
+            return Gate::Abstain;
         }
-        if cfg.daylight == "awake" {
-            return Some("wake: sun up, sleep only after dark".into());
+        if self.off {
+            // Inverters off: only a probe can find new PV. Work to do (or a
+            // slot about to start) boots them and hands back to the plan.
+            if !ctx.idle || ctx.wake_soon {
+                *self = Self::default();
+                return Gate::Abstain;
+            }
+            if now < self.probe_until {
+                return Gate::Run("probe: measuring PV".into());
+            }
+            if self.probe_until > 0 {
+                // Probe over: the PV reading is from the probe window (the
+                // switches go off again with this decision).
+                self.probe_until = 0;
+                if pv_w >= sc.wake_pv_w {
+                    self.off = false;
+                    self.on_pv = true;
+                    return Gate::Run(format!("wake: PV {pv_w:.0} W, storing the surplus"));
+                }
+                return self.quiet(ctx, pv_w);
+            }
+            if now / 3600 != self.probe_hour {
+                self.probe_hour = now / 3600;
+                self.probe_until = now + sc.probe_secs;
+                return Gate::Run("probe: measuring PV".into());
+            }
+            return self.quiet(ctx, pv_w);
+        }
+        // Inverters on.
+        if !ctx.idle || ctx.wake_soon {
+            // Work to do: the plan owns the setpoint.
+            self.on_pv = false;
+            self.armed_since = None;
+            return Gate::Abstain;
         }
         if self.on_pv {
-            if pv_w >= cfg.wake_pv_w / 2.0 {
-                return Some(format!("wake: PV {pv_w:.0} W, storing the surplus"));
+            if pv_w >= sc.doze_pv_w {
+                return Gate::Run(format!("wake: PV {pv_w:.0} W, storing the surplus"));
             }
+            // Released below the band: sleep on until the next probe finds PV.
             self.on_pv = false;
-            return None;
+            self.probe_until = 0;
         }
-        if now / 3600 != self.probe_hour {
-            self.probe_hour = now / 3600;
-            self.probe_until = now + cfg.probe_secs;
-        }
-        if now < self.probe_until {
-            if pv_w >= cfg.wake_pv_w {
-                self.on_pv = true;
-                return Some(format!("wake: PV {pv_w:.0} W, storing the surplus"));
+        if ctx.planned_sleep {
+            // The plan wants sleep while the sun is up: probe hourly for
+            // harvestable PV, unless the daylight mode has already decided.
+            match sc.daylight.as_str() {
+                "awake" => return Gate::Run("wake: sun up, sleep only after dark".into()),
+                "sleep" => return Gate::Abstain,
+                _ => {}
             }
-            return Some("wake: hourly PV probe".into());
+            if now / 3600 != self.probe_hour {
+                self.probe_hour = now / 3600;
+                self.probe_until = now + sc.probe_secs;
+            }
+            if now < self.probe_until {
+                if pv_w >= sc.wake_pv_w {
+                    self.on_pv = true;
+                    return Gate::Run(format!("wake: PV {pv_w:.0} W, storing the surplus"));
+                }
+                return Gate::Run("probe: measuring PV".into());
+            }
+            return Gate::Abstain;
         }
-        None
+        // Normal awake operation: doze an idle unit whose PV stays under
+        // the inverters' overhead. `daylight = "awake"` forbids that.
+        if sc.daylight == "awake" {
+            return Gate::Run("wake: sun up, sleep only after dark".into());
+        }
+        if pv_w < sc.doze_pv_w {
+            let since = *self.armed_since.get_or_insert(now);
+            if now >= since + sc.doze_delay_secs {
+                self.off = true;
+                self.probe_hour = now / 3600;
+                return Gate::Doze(format!("doze: PV {pv_w:.0} W under the inverters' overhead"));
+            }
+            return Gate::Abstain;
+        }
+        self.armed_since = None;
+        Gate::Abstain
+    }
+
+    /// Off-state, no probe running: stay dozing if the gate put the unit
+    /// down, otherwise let the planned sleep proceed silently.
+    fn quiet(&self, ctx: &GateCtx, pv_w: f64) -> Gate {
+        if ctx.planned_sleep {
+            Gate::Abstain
+        } else {
+            Gate::Doze(format!("doze: PV {pv_w:.0} W under the inverters' overhead"))
+        }
     }
 }
-
-/// Awake through a planned sleep: store the measured PV surplus, up to the
-/// charge limit and below `max_soc_percent`; never discharge.
 fn wake_setpoint(policy: &crate::config::PolicyConfig, st: &crate::telemetry::State) -> i32 {
     if st.battery.soc_percent >= policy.optimizer.max_soc_percent {
         return 0;
@@ -1932,39 +2080,151 @@ mod tests {
         assert_eq!(follow_house(Intent::Discharge, -1200, &sell, &s), -1200);
     }
 
-    #[test]
-    fn pv_wake_probes_hourly_in_daylight_and_stays_on_pv() {
-        let cfg = crate::config::SleepConfig::default(); // probe, 300 W, 120 s
-        let mut wk = PvWake::default();
-        let t = 1_780_000_000 - 1_780_000_000 % 3600; // top of an hour
-        // Night, or no planned sleep: never.
-        assert!(wk.decide(&cfg, true, false, t, 0.0).is_none());
-        assert!(wk.decide(&cfg, false, true, t, 0.0).is_none());
-        // Daylight sleep: the hour's probe wakes for probe_secs, then sleeps.
-        assert!(wk.decide(&cfg, true, true, t, 0.0).unwrap().contains("probe"));
-        assert!(wk.decide(&cfg, true, true, t + 60, 100.0).is_some());
-        assert!(wk.decide(&cfg, true, true, t + 125, 0.0).is_none());
-        assert!(wk.decide(&cfg, true, true, t + 1800, 0.0).is_none());
-        // Next hour: PV found during the probe keeps it awake past the probe.
-        let t2 = t + 3600;
-        assert!(wk.decide(&cfg, true, true, t2, 0.0).is_some());
-        assert!(wk.decide(&cfg, true, true, t2 + 30, 800.0).unwrap().contains("PV 800 W"));
-        assert!(wk.decide(&cfg, true, true, t2 + 900, 200.0).is_some());
-        // Below half the threshold: back to sleep until the next hour.
-        assert!(wk.decide(&cfg, true, true, t2 + 1200, 100.0).is_none());
-        assert!(wk.decide(&cfg, true, true, t2 + 1300, 0.0).is_none());
+    // Daylight gate: one thermostat for the inverter switches. The contexts
+    // below cover both halves it replaced — waking a planned sleep onto
+    // strong PV, and dozing an idle unit when PV sinks under the overhead.
+    const T0: u64 = 1_780_000_000 - 1_780_000_000 % 3600; // top of an hour
+
+    fn asleep_ctx() -> GateCtx {
+        GateCtx { sun_up: true, planned_sleep: true, wake_soon: false, idle: true }
     }
 
     #[test]
-    fn pv_wake_modes_awake_and_sleep() {
+    fn gate_probes_hourly_in_a_planned_sleep_and_stays_on_pv() {
+        let cfg = crate::config::SleepConfig::default(); // probe, 300 W, 120 s
+        let mut g = DaylightGate::default();
+        let t = T0;
+        let ctx = asleep_ctx();
+        // Night: no gate opinion.
+        let night = GateCtx { sun_up: false, ..asleep_ctx() };
+        assert!(matches!(g.decide(&cfg, &night, 0.0, t), Gate::Abstain), "night");
+        // Daylight sleep: the hour's probe wakes for probe_secs, then sleeps.
+        assert!(matches!(g.decide(&cfg, &ctx, 0.0, t), Gate::Run(_)), "probe starts");
+        assert!(matches!(g.decide(&cfg, &ctx, 100.0, t + 60), Gate::Run(_)), "probing");
+        assert!(matches!(g.decide(&cfg, &ctx, 0.0, t + 125), Gate::Abstain), "probe over");
+        assert!(matches!(g.decide(&cfg, &ctx, 0.0, t + 1800), Gate::Abstain));
+        // Next hour: PV found during the probe keeps it awake past the probe.
+        let t2 = t + 3600;
+        assert!(matches!(g.decide(&cfg, &ctx, 0.0, t2), Gate::Run(_)), "next probe");
+        match g.decide(&cfg, &ctx, 800.0, t2 + 30) {
+            Gate::Run(why) => assert!(why.contains("PV 800 W"), "{why}"),
+            other => panic!("expected Run, got {other:?}"),
+        }
+        // Still above the release threshold (150 W): stays awake.
+        assert!(matches!(g.decide(&cfg, &ctx, 200.0, t2 + 900), Gate::Run(_)), "latched");
+        // Below the release threshold: back to sleep until the next probe.
+        assert!(matches!(g.decide(&cfg, &ctx, 100.0, t2 + 1200), Gate::Abstain), "released");
+        assert!(matches!(g.decide(&cfg, &ctx, 0.0, t2 + 1300), Gate::Abstain));
+    }
+
+    #[test]
+    fn gate_daylight_modes() {
         let mut cfg = crate::config::SleepConfig::default();
-        let mut wk = PvWake::default();
-        let t = 1_780_000_000;
+        let mut g = DaylightGate::default();
+        let ctx = asleep_ctx();
         cfg.daylight = "awake".into();
-        assert!(wk.decide(&cfg, true, true, t + 1800, 0.0).is_some());
-        assert!(wk.decide(&cfg, true, false, t + 1800, 0.0).is_none());
+        match g.decide(&cfg, &ctx, 0.0, T0 + 1800) {
+            Gate::Run(why) => assert!(why.contains("sun up"), "{why}"),
+            other => panic!("expected Run, got {other:?}"),
+        }
+        assert!(matches!(g.decide(&cfg, &ctx, 0.0, T0 + 1900), Gate::Run(_)));
         cfg.daylight = "sleep".into();
-        assert!(wk.decide(&cfg, true, true, t, 5000.0).is_none());
+        assert!(matches!(g.decide(&cfg, &ctx, 5000.0, T0), Gate::Abstain), "daylight sleep");
+        // "awake" also forbids the doze on the idle side.
+        let mut g2 = DaylightGate::default();
+        let idle = GateCtx { planned_sleep: false, ..asleep_ctx() };
+        cfg.daylight = "awake".into();
+        assert!(matches!(g2.decide(&cfg, &idle, 0.0, T0), Gate::Run(_)), "no doze when awake mode");
+    }
+
+    #[test]
+    fn gate_doze_only_when_idle_and_sun_up() {
+        let cfg = crate::config::SleepConfig::default(); // 150 W doze, 300 s
+        let t = T0;
+        // Night, upcoming slot, or work to do: no doze. (A fresh gate on a
+        // planned sleep probes once — that path has its own test.)
+        for ctx in [
+            GateCtx { sun_up: false, ..asleep_ctx() },
+            GateCtx { wake_soon: true, ..asleep_ctx() },
+            GateCtx { idle: false, ..asleep_ctx() },
+        ] {
+            let mut g = DaylightGate::default();
+            assert!(matches!(g.decide(&cfg, &ctx, 0.0, t + 3730), Gate::Abstain), "{ctx:?}");
+        }
+        let mut g = DaylightGate::default();
+        let idle = GateCtx { planned_sleep: false, ..asleep_ctx() };
+        // PV above the doze threshold: no arming.
+        assert!(matches!(g.decide(&cfg, &idle, 200.0, t), Gate::Abstain));
+        // Below the threshold but not for long enough: still awake.
+        assert!(matches!(g.decide(&cfg, &idle, 100.0, t), Gate::Abstain));
+        assert!(matches!(g.decide(&cfg, &idle, 100.0, t + 299), Gate::Abstain));
+        // Five minutes of underrun: doze.
+        match g.decide(&cfg, &idle, 100.0, t + 300) {
+            Gate::Doze(why) => assert!(why.contains("doze"), "{why}"),
+            other => panic!("expected Doze, got {other:?}"),
+        }
+        assert!(matches!(g.decide(&cfg, &idle, 0.0, t + 360), Gate::Doze(_)), "keeps dozing");
+        // A job appears: wake and disarm; arming then restarts from scratch.
+        let busy = GateCtx { idle: false, ..asleep_ctx() };
+        assert!(matches!(g.decide(&cfg, &busy, 0.0, t + 400), Gate::Abstain));
+        assert!(matches!(g.decide(&cfg, &idle, 0.0, t + 401), Gate::Abstain));
+    }
+
+    #[test]
+    fn gate_probes_hourly_in_a_doze_and_wakes_on_recovery() {
+        let cfg = crate::config::SleepConfig::default(); // probe 120 s
+        let mut g = DaylightGate::default();
+        let idle = GateCtx { planned_sleep: false, ..asleep_ctx() };
+        let t = T0;
+        assert!(matches!(g.decide(&cfg, &idle, 100.0, t), Gate::Abstain));
+        assert!(matches!(g.decide(&cfg, &idle, 100.0, t + 300), Gate::Doze(_)));
+        // Steady doze until the next hour's probe.
+        assert!(matches!(g.decide(&cfg, &idle, 0.0, t + 900), Gate::Doze(_)));
+        // Next hour: wake for the probe window.
+        let t2 = t + 3600;
+        assert!(matches!(g.decide(&cfg, &idle, 0.0, t2), Gate::Run(_)), "probe wake");
+        assert!(matches!(g.decide(&cfg, &idle, 400.0, t2 + 60), Gate::Run(_)), "measuring");
+        // Probe ends with PV at/above the wake threshold: stay awake on the latch.
+        match g.decide(&cfg, &idle, 400.0, t2 + 125) {
+            Gate::Run(why) => assert!(why.contains("PV 400 W"), "{why}"),
+            other => panic!("expected Run, got {other:?}"),
+        }
+        assert!(matches!(g.decide(&cfg, &idle, 400.0, t2 + 200), Gate::Run(_)), "harvesting");
+        // Re-arm a doze: probe ends still dark: back to sleep.
+        let mut g2 = DaylightGate::default();
+        assert!(matches!(g2.decide(&cfg, &idle, 50.0, t2), Gate::Abstain));
+        assert!(matches!(g2.decide(&cfg, &idle, 50.0, t2 + 300), Gate::Doze(_)));
+        let t3 = t2 + 3600;
+        assert!(matches!(g2.decide(&cfg, &idle, 0.0, t3), Gate::Run(_)), "probe wake");
+        match g2.decide(&cfg, &idle, 180.0, t3 + 125) {
+            Gate::Doze(why) => assert!(why.contains("doze"), "{why}"),
+            other => panic!("expected Doze, got {other:?}"),
+        }
+        assert!(matches!(g2.decide(&cfg, &idle, 0.0, t3 + 200), Gate::Doze(_)));
+    }
+
+    #[test]
+    fn gate_doze_disabled_by_master_switch() {
+        let cfg = crate::config::SleepConfig { enabled: false, ..Default::default() };
+        let mut g = DaylightGate::default();
+        let idle = GateCtx { planned_sleep: false, ..asleep_ctx() };
+        assert!(matches!(g.decide(&cfg, &idle, 0.0, T0), Gate::Abstain));
+        assert!(matches!(g.decide(&cfg, &idle, 0.0, T0 + 3600), Gate::Abstain));
+    }
+
+    #[test]
+    fn gate_hands_back_to_the_plan_at_a_planned_sleep_boundary() {
+        let cfg = crate::config::SleepConfig::default();
+        let mut g = DaylightGate::default();
+        let idle = GateCtx { planned_sleep: false, ..asleep_ctx() };
+        let t = T0;
+        // Doze by day...
+        assert!(matches!(g.decide(&cfg, &idle, 50.0, t), Gate::Abstain), "arming");
+        assert!(matches!(g.decide(&cfg, &idle, 50.0, t + 300), Gate::Doze(_)));
+        // ...the night's planned sleep takes over seamlessly (no state flip).
+        let asleep = asleep_ctx();
+        assert!(matches!(g.decide(&cfg, &asleep, 0.0, t + 3600), Gate::Run(_)), "probe continues");
+        assert!(matches!(g.decide(&cfg, &asleep, 0.0, t + 3800), Gate::Abstain), "planned sleep owns it");
     }
 
     #[test]
