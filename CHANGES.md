@@ -1,3 +1,14 @@
+## Unreleased
+
+- **Lower CPU load** (ported from Hannes Westman's fork): MQTT state topics
+  are now deduplicated per topic — an unchanged value is resent only after
+  60 s (so late subscribers still get it) — and the publish loop coalesces
+  the several-updates-a-second telemetry to one publish a second of the
+  newest state (his measurement: 2550 → 161 publishes/minute). Telemetry
+  also no longer clones the whole state for a caller that only applies an
+  update. The web TLS server now issues session tickets so a returning
+  browser skips the costliest part of the handshake on the 1-core CPU.
+
 ## v0.20.0 — 2026-12-09
 
 - **`doh.emaldo.com` is now pinned with the other vendor names** (user

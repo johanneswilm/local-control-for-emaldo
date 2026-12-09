@@ -94,8 +94,10 @@ their designs, findings, or protocols, they are credited here.
   steps, the MQTT credential fields in the web UI and the completed `scp`
   instructions. The follow-up ports are his too: the reserve recharge
   (hysteresis around the reserve — sink below it, then bring the pack back
-  in the cheapest quarter-hours instead of trickling) and the on-page
-  branding (logo on every page, editable name served without login). Thank you.
+  in the cheapest quarter-hours instead of trickling), the on-page
+  branding (logo on every page, editable name served without login) and the
+  CPU-load reductions (changed-values-only MQTT publishes once a second,
+  no more whole-state clones per update, TLS session tickets). Thank you.
 
 ## Reverse-engineering & libraries
 

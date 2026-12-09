@@ -1507,7 +1507,10 @@ fn main() {
     };
     start_mqtt();
 
-    // Republish state changes to MQTT.
+    // Republish state changes to MQTT. (The 1 s coalescing is ported from
+    // Hannes Westman's fork: updates arrive several times a second, and once
+    // a second is plenty for MQTT.)
+    const MQTT_STATE_MIN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
     {
         let mqtt_client = mqtt_client.clone();
         let store = store.clone();
@@ -1516,7 +1519,14 @@ fn main() {
             .name("mqtt-pub".into())
             .spawn(move || loop {
                 match rx.recv() {
-                    Ok(st) => {
+                    Ok(mut st) => {
+                        // Updates come several times a second from many
+                        // threads; once a second is plenty for MQTT. Wait,
+                        // then take the newest state that arrived meanwhile.
+                        std::thread::sleep(MQTT_STATE_MIN_INTERVAL);
+                        while let Ok(newer) = rx.try_recv() {
+                            st = newer;
+                        }
                         let cfg = store.get();
                         if cfg.mqtt.broker_url.is_empty() {
                             continue;
