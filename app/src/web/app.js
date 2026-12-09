@@ -98,7 +98,13 @@ function setArc(id, active, rev) {
 /// v_pv / v_grid / v_bat / v_load / v_soc, bat_fill, soc_bar, s_meta.
 function renderHero(pv, grid, bat, load, soc, meta) {
   if (!$("v_pv")) return;
-  const f = (w) => (w === undefined || w === null ? "–" : fmtkW(w));
+  // Below 1 kW the kW reading ("0.63 kW") hides what matters in a quiet
+  // house; watts are the natural unit there. Keep fmtkW's minus sign.
+  const f = (w) => {
+    if (w === undefined || w === null) return "–";
+    if (Math.abs(w) < 1000) return (w < 0 ? "−" : "") + Math.round(Math.abs(w)) + " W";
+    return fmtkW(w);
+  };
   $("v_pv").textContent = f(pv);
   $("v_grid").textContent = f(grid);
   $("v_bat").textContent = f(bat);
