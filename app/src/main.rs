@@ -30,6 +30,7 @@ mod dns;
 mod dp;
 mod derate;
 mod eds;
+mod iot_button;
 mod ev;
 mod ev_ctrl;
 mod ev_schedule;
@@ -1590,6 +1591,9 @@ fn main() {
             cfg0.hardware.ev_poll_interval_secs,
             cfg0.hardware.ev_charge_mode
         );
+        // Front-panel IoT button (gpiochip0 line 27) can start charging; it
+        // re-checks the option per press, so it can be enabled live from the UI.
+        iot_button::start(store.clone(), telem.clone(), ev_hub.clone());
         ev_ctrl::start(store.clone(), telem.clone(), state_dir.clone(), Some(bus.clone()), ev_rx);
     }
     if cfg0.solar.enabled {

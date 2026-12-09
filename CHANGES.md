@@ -1,5 +1,19 @@
 ## Unreleased
 
+- **IoT button starts EV charging (optional).** The front-panel IoT button
+  is GPIO `gpiochip0` line 27 (active-high, idle low) — the vendor `monitor`
+  read the same line via libgpiod and used a long press for a factory reset.
+  That reset has been removed from driver installs (see DRIVER_OPERATION.md),
+  and the driver now listens on the line (`app/src/iot_button.rs`, sysfs +
+  poll(2)): a press held `hardware.ev_iot_hold_s` (default 1 s) starts an EV
+  session (manual, same path as the web Start), shorter taps ignored. Off by
+  default; enable it on the EV charging tab (`hardware.ev_iot_button =
+  "charge"`).
+- **EV tab hidden when there is no charger.** The EV telemetry now carries
+  `enabled` / `probed` / `present`; the web UI hides the EV tab (and moves
+  away from it) when EV is disabled, or once a poll shows no gun answered
+  its identity query.
+
 - **MCU sysfs: read the static nodes once, not every tick.** `temperature`
   (the firmware's `-999.00` sentinel on this unit), `mcu_version`,
   `hardware_version`, `inverter_factory` and `mcu_mode` never change while

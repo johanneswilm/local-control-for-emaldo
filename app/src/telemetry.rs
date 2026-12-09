@@ -298,6 +298,15 @@ pub struct EvState {
     /// Charge mode: manual | pv_excess | cheapest.
     pub mode: String,
     pub session_started_at: u64,
+    /// `hardware.ev_enabled`: whether the driver polls an EV gun at all.
+    /// Lets the UI hide the EV tab when no charger is configured.
+    pub enabled: bool,
+    /// At least one gun poll has completed (its result is in `available` /
+    /// `last_error`). Distinguishes "not polled yet" from "polled, absent".
+    pub probed: bool,
+    /// The gun answered its identity query, i.e. a charger is physically
+    /// present on the RS485 link. Drives hiding the EV tab when there is none.
+    pub present: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]

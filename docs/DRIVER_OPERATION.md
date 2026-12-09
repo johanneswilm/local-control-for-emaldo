@@ -78,13 +78,52 @@ but is a port conflict.
 ## Boot behaviour
 
 Enabled at boot: `emaldo-access`, `lce-driver`. The vendor
-stack (`lce`, `monitor`, `monitor-dog`) is disabled; a reboot
-keeps the driver in control. Flipping the default is `emaldo-mode
-driver|vendor` on the box (rationale in `DECISIONS.md` D4/D6). The
-driver comes up active from cold and re-asserts `write max_power=0 …
-verified on 3 inverter(s)` on start. Recovery if the driver ever wedges
-at boot: the box stays reachable via the bootp path regardless of which
-stack owns the hardware.
+stack (`lce`, `monitor`, `monitor-dog`) is disabled; a reboot keeps the
+driver in control. The driver comes up active from cold and re-asserts
+`write max_power=0 … verified on 3 inverter(s)` on start. Flipping the
+default is `emaldo-mode driver|vendor` on the box (rationale in
+`DECISIONS.md` D4/D6). Recovery if the driver ever wedges at boot: the
+box stays reachable via the bootp path regardless of which stack owns the
+hardware. (The vendor-reset binaries are also renamed — see below — so
+`emaldo-mode vendor` needs them restored first.)
+
+## The IoT button: factory reset removed, reused for EV charging
+
+The front-panel **IoT button** is a plain GPIO: **`gpiochip0` line 27**
+(gpiochip0 base 0, so sysfs GPIO 27), active-high, idle low, pressed
+high. It is *not* a Linux input device (the only `event0` key is
+`KEY_POWER`) and it is *not* the Din IO-status the kernel driver consumes
+— the vendor `monitor` read it with `github.com/warthog618/go-gpiocdev`
+(libgpiod) on the same line. `gpioget gpiochip0 27` reads it fine
+(verified live 2026-12-09), so it is reachable from userspace exactly
+like that.
+
+The vendor **`/root/bin/monitor`** ("IoT Monitor Service", `btnservice`)
+turned a **long press into a factory reset** that deletes state and the
+hardware-control paths. On a box we have installed that is a foot-gun,
+so the reset path was removed (reversibly):
+
+    # units moved out of /etc (systemd can no longer start them)
+    /root/emaldo-local/backups/vendor-disabled/monitor.service
+    /root/emaldo-local/backups/vendor-disabled/monitor-dog.service
+    # binaries renamed
+    /root/bin/monitor.disabled
+    /root/bin/monitor-dog.disabled
+
+`systemctl status monitor` now says "unit not found". Our driver holds
+its own `/dev/mcu1` gate fd, so nothing we need relied on `monitor`.
+The `Conflicts=`/`Before=monitor.service` lines in our units are harmless
+with the unit absent. To restore the vendor stack, move the two unit
+files back into `/etc/systemd/system/`, rename the binaries back to
+`monitor`/`monitor-dog`, `systemctl daemon-reload`, then `emaldo-mode
+vendor`.
+
+**Reuse for the EV charger.** Because line 27 is free and readable, the
+driver now listens on it (`app/src/iot_button.rs`, sysfs + `poll(2)`):
+holding the button for `hardware.ev_iot_hold_s` (default 1 s) starts an
+EV charging session (manual), the same as pressing Start in the web UI;
+shorter taps are ignored. Off by default (`hardware.ev_iot_button =
+"off"`); set it to `"charge"` on the **EV charging** tab of the web UI.
 
 ## Configuration the driver needs
 
@@ -94,7 +133,7 @@ stack owns the hardware.
 exists, but on this unit the object exists, so the values must be nested:
 
     "driver": {
-      "hardware": { "can_poll": true, "can_listen": true, "mcu_protocol": true, ... },
+      "hardware": { "can_poll": true, "can_listen": true, "mcu_protocol": false, ... },
       "mqtt":     { "broker_url": "mqtt://<broker>:1883", ... }
     }
 

@@ -364,6 +364,18 @@ impl Ctx {
         self.telem.update(|st| {
             let id = reading.identity.clone().unwrap_or_default();
             let status = reading.status.clone().unwrap_or_default();
+            // Presence: the gun controller answers its identity query. The
+            // gun is powered from the inverter rail, so during sleep (rail off)
+            // a timeout is expected, not "no charger": keep the last known
+            // presence while asleep instead of flipping it to absent nightly.
+            let identity_present = reading.identity.is_some();
+            let present = if identity_present {
+                true
+            } else if st.sleep.sleeping {
+                st.ev.present
+            } else {
+                false
+            };
             st.ev = telemetry::EvState {
                 available: true,
                 updated_at: reading.at,
@@ -383,6 +395,11 @@ impl Ctx {
                 auto: view.auto,
                 mode: view.mode.clone(),
                 session_started_at: view.session_started_at,
+                enabled: hw.ev_enabled,
+                // "probed & absent" is only meaningful while awake; during
+                // sleep an unanswered gun does not mean there is no charger.
+                probed: present || !st.sleep.sleeping,
+                present,
             };
             // The gun measures the car's draw directly. While EV is enabled it
             // is the source of the vehicle sink, so the load/display/planner

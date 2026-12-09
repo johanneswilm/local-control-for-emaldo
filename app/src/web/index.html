@@ -331,6 +331,19 @@ body:not(.adv) [data-adv] { display:none !important; }
       </div>
     </div>
     <p class="small" style="margin:12px 0 6px">PV excess and Cheapest hours start by themselves when their condition is met; Manual only charges after you press Start. The charger can only see the car while the inverters are on, so a plugged-in car is picked up once they are powered.</p>
+    <div class="row" style="margin-top:8px">
+      <div>
+        <label class="small">IoT button (front panel)</label>
+        <select id="ev_iot_button">
+          <option value="off">Off — ignore the button</option>
+          <option value="charge">Start charging on a long press</option>
+        </select>
+      </div>
+      <div>
+        <label class="small">Press time to trigger (s)</label>
+        <input id="ev_iot_hold" type="number" min="0.3" max="10" step="0.1" value="1.0" style="width:80px" title="Hold the IoT button at least this long to start charging; a shorter tap is ignored.">
+      </div>
+    </div>
     <p style="margin:14px 0 0"><button id="ev_save_settings" class="primary">Save</button>
       <span id="ev_settings_msg" class="small muted"></span></p>
   </div>

@@ -203,6 +203,17 @@ pub struct HardwareConfig {
     /// versus waiting for the operator to press Start in the web UI.
     #[serde(default = "default_true")]
     pub ev_auto_start: bool,
+    /// Front-panel **IoT button** action. "off" ignores it; "charge" starts an
+    /// EV charging session (manual) when the button is held for
+    /// `ev_iot_hold_s`. The button is GPIO `gpiochip0` line 27 (libgpiod), the
+    /// same line the vendor `monitor` used for its factory reset — which has
+    /// been removed, so pressing it now does nothing unless this is enabled.
+    #[serde(default = "default_ev_iot_button")]
+    pub ev_iot_button: String,
+    /// Minimum press time (s) on the IoT button to trigger `ev_iot_button`'s
+    /// action; shorter taps are ignored so an accidental brush does nothing.
+    #[serde(default = "default_ev_iot_hold")]
+    pub ev_iot_hold_s: f64,
     /// `cheapest` mode: be ready (target delivered) by this local time,
     /// `HH:MM`. Empty = no deadline (charge the cheapest hours greedily).
     #[serde(default)]
@@ -1012,6 +1023,12 @@ pub struct Config {
 fn default_true() -> bool {
     true
 }
+fn default_ev_iot_button() -> String {
+    "off".into()
+}
+fn default_ev_iot_hold() -> f64 {
+    1.0
+}
 fn default_topic_prefix() -> String {
     "emaldo/powercore".into()
 }
@@ -1297,6 +1314,8 @@ impl Default for HardwareConfig {
             ev_require_inverters: default_ev_require_inverters(),
             ev_charge_mode: default_ev_charge_mode(),
             ev_auto_start: true,
+            ev_iot_button: default_ev_iot_button(),
+            ev_iot_hold_s: default_ev_iot_hold(),
             ev_ready_by: String::new(),
             ev_target_kwh: 0.0,
             ev_max_current_a: 0,

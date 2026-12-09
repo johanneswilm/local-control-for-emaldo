@@ -587,9 +587,21 @@ function renderDriverState(st) {
 // ---------------------------------------------------------------- EV card
 function renderEv(ev) {
   const body = $("ev_body"), ctrl = $("ev_ctrl"), pill = $("ev_pill");
+  const tab = document.querySelector('nav button[data-tab="ev"]');
   if (!body) return;
-  if (!ev || !ev.available) {
-    body.innerHTML = '<span class="muted">No EV charger detected. Enable it in Settings (hardware.ev_enabled), with the vendor app stopped.</span>';
+  // "No charger" = EV is disabled, or it was polled and no gun answered its
+  // identity query (nothing physically on the RS485 link). Until the first
+  // poll completes we keep the tab visible so it is not hidden on start-up.
+  const harnessAbsent = !ev || ev.enabled === false || (ev.probed && ev.present === false);
+  if (tab && ROLE === "driver") {
+    tab.hidden = harnessAbsent;
+    // If the EV tab is the one currently shown, move away before hiding it.
+    if (harnessAbsent && tab.classList.contains("on")) show("overview");
+  }
+  if (!ev || harnessAbsent) {
+    body.innerHTML = ev && ev.enabled
+      ? '<span class="muted">No EV charger detected on the RS485 link.</span>'
+      : '<span class="muted">No EV charger configured. Enable it in Settings (hardware.ev_enabled), with the vendor app stopped.</span>';
     if (ctrl) ctrl.hidden = true;
     if ($("ev_manual")) $("ev_manual").hidden = true;
     if (pill) { pill.textContent = "absent"; pill.className = "pill"; }
@@ -634,6 +646,8 @@ async function loadEvConfig() {
   if ($("ev_ready_by")) $("ev_ready_by").value = hw.ev_ready_by || "07:00";
   if ($("ev_target_kwh")) $("ev_target_kwh").value = hw.ev_target_kwh || 0;
   if ($("ev_max_a")) $("ev_max_a").value = hw.ev_max_current_a || 0;
+  if ($("ev_iot_button")) $("ev_iot_button").value = hw.ev_iot_button || "off";
+  if ($("ev_iot_hold")) $("ev_iot_hold").value = (hw.ev_iot_hold_s ?? 1.0);
   applyEvUi(mode);
 }
 
@@ -655,6 +669,8 @@ async function evSaveConfig() {
     ev_ready_by: $("ev_ready_by").value || "",
     ev_target_kwh: +$("ev_target_kwh").value || 0,
     ev_max_current_a: +$("ev_max_a").value || 0,
+    ev_iot_button: $("ev_iot_button") ? $("ev_iot_button").value : "off",
+    ev_iot_hold_s: $("ev_iot_hold") ? (+$("ev_iot_hold").value || 1.0) : 1.0,
   });
   const r = await call("/api/v1/config", { config: c });
   const j = r.j || {};
