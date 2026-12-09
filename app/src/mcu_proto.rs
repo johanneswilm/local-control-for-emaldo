@@ -760,6 +760,13 @@ pub struct Snapshot {
 
 impl Snapshot {
     fn compute_powers(&mut self) {
+        // Only publish powers when at least one power source actually
+        // answered. Otherwise a snapshot taken while 0x1001/0x1002 were both
+        // timing out would yield an all-zero Powers that the poller then
+        // reports as authoritative, blanking the live meter reading.
+        if self.input_power.is_none() && self.output_power.is_none() && self.battery.is_none() {
+            return;
+        }
         let mut p = Powers::default();
         if let Some(i) = &self.input_power {
             p.pv_w = i.mppt_100w() * 100;
@@ -1121,6 +1128,30 @@ mod tests {
         let out = OutputPower::parse(&o).unwrap();
         assert_eq!(out.lout_100w(), 9);
         assert_eq!(out.lin_100w(), 10);
+    }
+
+    #[test]
+    fn empty_snapshot_does_not_publish_zero_powers() {
+        // 0x1001/0x1002 both timed out: no power source answered. The
+        // snapshot must not claim an all-zero Powers (which the poller would
+        // treat as authoritative and blank the live meter reading).
+        let mut snap = Snapshot::default();
+        snap.compute_powers();
+        assert!(snap.powers.is_none());
+    }
+
+    #[test]
+    fn compute_powers_marks_grid_invalid_without_lin() {
+        // Input/output answered but the lin (CT) registers are all zero: the
+        // MCU cannot see the meter, so grid must not be treated as valid.
+        let mut snap = Snapshot {
+            input_power: Some(InputPower::default()),
+            output_power: Some(OutputPower::default()),
+            ..Default::default()
+        };
+        snap.compute_powers();
+        let p = snap.powers.unwrap();
+        assert!(!p.grid_valid, "zero lin must be flagged grid-invalid");
     }
 
     #[test]

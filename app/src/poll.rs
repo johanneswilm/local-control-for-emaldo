@@ -356,7 +356,14 @@ impl Poller {
             self.mcu_gate.lock().unwrap().take();
         }
         let mut m = mcu::read_mcu(&cfg.hardware.mcu_sysfs);
-        if cfg.hardware.inverter_switches && m.present {
+        // Sleep mode owns the inverter switches: it turns them off (and
+        // re-asserts off). Re-asserting them ON here every poll would fight
+        // the sleep controller, toggling the inverters on/off continuously —
+        // their UART then never settles (read cycles time out), the standby
+        // saving is lost, and the battery power telemetry flaps. Yield to
+        // sleep while it holds the inverters off.
+        let sleeping = self.telem.current().sleep.sleeping;
+        if cfg.hardware.inverter_switches && m.present && !sleeping {
             // Keep the three inverter outputs switched on (vendor app does
             // the same). Re-asserted every poll; only writes when a node is
             // not already "1".
@@ -488,18 +495,28 @@ impl Poller {
             if let Some(p) = &snap.powers {
                 s.battery.power_w = p.battery_w as f64;
                 s.pv.power_w = p.pv_w as f64;
-                s.grid.net_w = p.grid_w as f64;
-                s.grid.import_w = p.grid_w.max(0) as f64;
-                s.grid.export_w = (-p.grid_w).max(0) as f64;
-                s.grid.source = "mcu".into();
-                s.grid.updated_at = crate::telemetry::now_unix();
-                s.load.net_w = p.load_w as f64;
-                s.load.derived = false; // direct inverter reading
                 s.mcu.extra.insert("ev_power_w".into(), p.ev_w.to_string());
                 s.mcu.extra.insert(
                     "grid_ct_valid".into(),
                     if p.grid_valid { "1" } else { "0" }.into(),
                 );
+                // The grid reading is the meter's authority. The MCU only
+                // answers it (its CT/lin registers) when it actually sees the
+                // meter; when grid_valid is false the MCU's grid_w is a
+                // meaningless zero. Writing it here would pin the grid view
+                // at 0 AND refresh its source/timestamp, so the meter could
+                // never reclaim it (live 2026-12-09: all-zero grid/pv/load
+                // through a night's EV charge). Claim grid only when valid;
+                // otherwise let the B-sensor meter keep publishing it.
+                if p.grid_valid {
+                    s.grid.net_w = p.grid_w as f64;
+                    s.grid.import_w = p.grid_w.max(0) as f64;
+                    s.grid.export_w = (-p.grid_w).max(0) as f64;
+                    s.grid.source = "mcu".into();
+                    s.grid.updated_at = crate::telemetry::now_unix();
+                    s.load.net_w = p.load_w as f64;
+                    s.load.derived = false; // direct inverter reading
+                }
             }
             if let Some(b) = &snap.battery {
                 s.battery.soc_percent = b.soc_percent as f64;

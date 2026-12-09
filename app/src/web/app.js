@@ -634,17 +634,14 @@ async function loadEvConfig() {
   if ($("ev_ready_by")) $("ev_ready_by").value = hw.ev_ready_by || "07:00";
   if ($("ev_target_kwh")) $("ev_target_kwh").value = hw.ev_target_kwh || 0;
   if ($("ev_max_a")) $("ev_max_a").value = hw.ev_max_current_a || 0;
-  const autoStart = hw.ev_auto_start !== false;
-  if ($("ev_autostart_on")) $("ev_autostart_on").checked = autoStart;
-  if ($("ev_autostart_off")) $("ev_autostart_off").checked = !autoStart;
-  applyEvUi(mode, autoStart);
+  applyEvUi(mode);
 }
 
-function applyEvUi(mode, autoStart) {
+function applyEvUi(mode) {
   if ($("ev_target_box")) $("ev_target_box").style.display = (mode === "cheapest") ? "" : "none";
-  // The Start button is only needed when the user must start it by hand.
-  const needStart = mode === "manual" || autoStart === false;
-  if ($("ev_start_box")) $("ev_start_box").hidden = !needStart;
+  // Manual is the only mode you start by hand; the auto modes start
+  // themselves when their condition is met.
+  if ($("ev_start_box")) $("ev_start_box").hidden = mode !== "manual";
 }
 
 async function evSaveConfig() {
@@ -653,7 +650,8 @@ async function evSaveConfig() {
   const c = (r0.j || {});
   c.hardware = Object.assign(c.hardware || {}, {
     ev_charge_mode: $("ev_mode").value,
-    ev_auto_start: $("ev_autostart_on").checked,
+    // Auto modes start by themselves; Manual is started with the button.
+    ev_auto_start: true,
     ev_ready_by: $("ev_ready_by").value || "",
     ev_target_kwh: +$("ev_target_kwh").value || 0,
     ev_max_current_a: +$("ev_max_a").value || 0,
@@ -661,7 +659,7 @@ async function evSaveConfig() {
   const r = await call("/api/v1/config", { config: c });
   const j = r.j || {};
   msg("ev_settings_msg", r.ok ? "saved" : ("failed: " + (j.error || r.status)), r.ok ? "" : "warn");
-  if (r.ok) applyEvUi($("ev_mode").value, $("ev_autostart_on").checked);
+  if (r.ok) applyEvUi($("ev_mode").value);
 }
 
 async function evCmd(body, okText) {
@@ -681,9 +679,7 @@ function wireEv() {
     $("ev_amps").addEventListener("change", () => evCmd({ cmd: "current", amps: +$("ev_amps").value || 0 }, "current set to " + $("ev_amps").value + " A"));
   }
   if ($("ev_save_settings")) $("ev_save_settings").addEventListener("click", evSaveConfig);
-  if ($("ev_mode")) $("ev_mode").addEventListener("change", () => applyEvUi($("ev_mode").value, $("ev_autostart_on").checked));
-  if ($("ev_autostart_on")) $("ev_autostart_on").addEventListener("change", () => applyEvUi($("ev_mode").value, $("ev_autostart_on").checked));
-  if ($("ev_autostart_off")) $("ev_autostart_off").addEventListener("change", () => applyEvUi($("ev_mode").value, $("ev_autostart_on").checked));
+  if ($("ev_mode")) $("ev_mode").addEventListener("change", () => applyEvUi($("ev_mode").value));
 }
 
 // ---------------------------------------------------------------- plan

@@ -1,3 +1,25 @@
+## Unreleased
+
+- **Fixed: all-zero grid/PV/load display (live 2026-12-09).** With
+  `mcu_protocol` on, the MCU snapshot always produced a `Powers` value — even
+  when the MCU reported no valid CT (`grid_valid: false`), which yielded an
+  all-zero grid that then refreshed its own "fresh" timestamp, so the working
+  B-sensor meter could never take over (grid pinned at 0 through a night's EV
+  charge). Now `compute_powers` returns nothing when no power source answered,
+  and `publish_snapshot` only lets the MCU claim the grid when `grid_valid`
+  is true — otherwise the meter keeps publishing it.
+- **Fixed: sleep mode fought the inverter-switch re-assert.** `poll_mcu`
+  asserted the three inverter outputs ON every tick regardless of sleep, so
+  it toggled them back on right after the sleep controller switched them off
+  — their UART never settled (endless `inverter 0: timeout`), the standby
+  saving was lost and battery power flapped. The re-assert now yields while
+  sleep holds the inverters off.
+- **EV page: removed the misleading "Start automatically / Wait for me to
+  press Start" toggle.** The charger can only see the car while the inverters
+  are powered, so there is no separate plug-in detection; PV-excess and
+  Cheapest-hours already start by themselves when their condition is met, and
+  Manual is started with the button. The page now says so instead.
+
 ## v0.17.0 — 2026-12-09
 
 - **Fixed: power setpoints were written 10x too small (issue #20).** A
