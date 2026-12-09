@@ -2,10 +2,12 @@
 Description=lce driver (local-control-for-emaldo) (direct hardware control, no vendor app)
 After=network-online.target
 Wants=network-online.target
-# Mutually exclusive with the bridge and with the vendor supervisor: the
-# driver role owns the Modbus/CAN/MCU buses the vendor app uses.
-Conflicts=lce.service monitor.service
-Before=lce.service
+# Mutually exclusive with the bridge and the whole vendor stack: the driver
+# role owns the Modbus/CAN/MCU buses the vendor app uses. Conflict with BOTH
+# vendor units — `monitor-dog` has Restart=always and would otherwise
+# resurrect the vendor app within ~10 s.
+Conflicts=lce.service monitor.service monitor-dog.service
+Before=lce.service monitor.service monitor-dog.service
 
 [Service]
 Type=simple

@@ -149,13 +149,27 @@ if [ -n "$DRIVER_UNIT_SRC" ] && [ -f "$DRIVER_UNIT_SRC" ]; then
 fi
 systemctl daemon-reload
 
-# Exactly one role is enabled + started: the units Conflict= with each
-# other, and enabling both would race at boot.
+# In the driver role the vendor app must not own the hardware. Conflicts= in
+# the unit stops it at start, but if the vendor units are still *enabled* they
+# also try to come up at every boot and race — and `monitor-dog` has
+# Restart=always, so it resurrects the app within ~10 s. Disable them
+# explicitly (stop first, dog before app) so the driver owns the box across
+# reboots. Reversible: `emaldo-mode vendor` / the reversal steps in
+# docs/takeover/INSTALL.md re-enable them.
+disable_vendor() {
+    systemctl disable --now monitor-dog.service >/dev/null 2>&1 || true
+    systemctl disable --now monitor.service     >/dev/null 2>&1 || true
+    pkill -x app >/dev/null 2>&1 || true
+}
+
+# Exactly one role is enabled + started, and in the driver role the vendor
+# stack is disabled so nothing races it at boot.
 if [ "$ROLE" = bridge ]; then
     systemctl disable lce-driver.service >/dev/null 2>&1 || true
     systemctl enable lce.service >/dev/null 2>&1
     systemctl start lce.service
 else
+    disable_vendor
     systemctl disable lce.service >/dev/null 2>&1 || true
     systemctl enable lce-driver.service >/dev/null 2>&1
     systemctl start lce-driver.service
@@ -167,7 +181,7 @@ printf 'bridge:   %s\n' "$(systemctl is-active lce.service)"
 printf 'driver:   %s\n' "$(systemctl is-active lce-driver.service)"
 printf 'listening:'
 ss -lntu 2>/dev/null | awk '$5 ~ /:(443|1050|1051|4443)$/ {printf " %s", $5} END {print ""}'
-printf 'app:      %s\n' "$(systemctl is-active monitor.service 2>/dev/null)"
+printf 'vendor:   monitor=%s monitor-dog=%s\n' "$(systemctl is-active monitor.service 2>/dev/null || echo n/a)" "$(systemctl is-active monitor-dog.service 2>/dev/null || echo n/a)"
 
 cat <<EOF
 

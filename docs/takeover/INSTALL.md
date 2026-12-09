@@ -5,14 +5,18 @@ You have reached this page from **both** methods ([USB.md](USB.md) and
 page turns that access into the end state:
 
 - your own SSH key is installed so access survives reboots, and
-- **our driver (`lce`) is installed and running in place of the vendor app**.
+- **our driver (`lce`) is installed, enabled at boot, and running in place of
+  the vendor app, with the vendor units stopped *and disabled*.**
 
-> **One owner at a time.** The vendor app (`monitor` + `monitor-dog`, binary
-> `/root/bin/app`) and our driver both drive the same hardware (the MCU, the CAN
-> bus, the display). They must never run together. The driver's service is set
-> up so that starting it stops the vendor app — but the vendor supervisor
-> `monitor-dog` has `Restart=always` and will resurrect the app within ~10 s, so
-> **you must stop the supervisor first**. The order below is the safe one.
+> **One owner at a time, and it must hold across reboots.** The vendor app
+> (`monitor` + `monitor-dog`, binary `/root/bin/app`) and our driver both drive
+> the same hardware (the MCU, the CAN bus, the display). They must never run
+> together. `lce-driver.service` `Conflicts=` with both vendor units, but a
+> conflict only stops what is *running* — if the vendor units stay **enabled**
+> they come back at every boot and race the driver. So the takeover
+> **stops *and disables*** them (Steps 2 and 6); the installer does this
+> automatically in the driver role. `monitor-dog` has `Restart=always`, so stop
+> it before the app.
 
 ## Prerequisites
 
@@ -75,22 +79,39 @@ ssh emaldo-battery uname -a
 
 Keep this working session open until you are finished with the whole page.
 
-## Step 2 — Stop the vendor app, in the right order
+## Step 2 — Stop **and disable** the vendor app, in the right order
+
+Stopping is not enough: the vendor units are normally `enabled`, so at the next
+boot they start alongside our driver and fight over the Modbus/CAN/MCU buses —
+and `monitor-dog` has `Restart=always`, so it resurrects the app within ~10 s.
+**Disable them** so the driver owns the box across reboots.
 
 On the unit:
 
 ```sh
-systemctl stop  monitor-dog      # FIRST: it is Restart=always and would resurrect the app
-systemctl stop  monitor          # stops the vendor app /root/bin/app
-pkill -x app                     # kill any orphan the supervisor left behind
+systemctl disable --now monitor-dog      # FIRST + disable: Restart=always, and enabled at boot
+systemctl disable --now monitor          # stop + disable the vendor app /root/bin/app
+pkill -x app                             # kill any orphan the supervisor left behind
 ```
 
-Verify nothing of the vendor stack is left running:
+Verify nothing of the vendor stack is left running **or enabled**:
 
 ```sh
-systemctl is-active monitor monitor-dog     # both should say "inactive"
+systemctl is-active  monitor monitor-dog    # both -> "inactive"
+systemctl is-enabled monitor monitor-dog    # both -> "disabled"
 pgrep -x app                                # no output
 ```
+
+> `deploy.sh --install` / `install.sh` in the **driver** role does this for you
+> (`disable --now` both vendor units before enabling `lce-driver`), so if you used
+> the installer you can skip the commands above. Do it by hand only on a manual
+> install or to fix a box where the vendor units were re-enabled.
+
+> On units where the vendor stack was **removed** (units moved out of `/etc`,
+> binaries renamed to `*.disabled` — see
+> [DRIVER_OPERATION.md](../DRIVER_OPERATION.md#the-iot-button-factory-reset--removed)),
+> `systemctl is-enabled monitor` reports "No such file"; that is fine — there is
+> nothing left to disable or race.
 
 ## Step 2a — Optional: two more vendor paths to close
 
@@ -165,6 +186,9 @@ If the installer reported `role: bridge`, or you want to be explicit, flip it to
 the driver:
 
 ```sh
+systemctl disable --now monitor-dog     # stop + disable the vendor stack (Step 2)
+systemctl disable --now monitor
+pkill -x app || true
 systemctl disable --now lce.service     # the bridge must not hold 4443
 systemctl enable  --now lce-driver.service
 ```
@@ -204,13 +228,32 @@ app and no vendor cloud, and you have durable SSH access.
 
 ## Step 6 — Make sure it survives a reboot
 
-`lce-driver.service` is **enabled**, so a reboot keeps the driver in control (the
-vendor units stay stopped). Confirm once with a deliberate reboot:
+Three things must hold for the driver to own the box after a reboot, and the
+installer sets all three in the **driver** role:
+
+1. **`lce-driver.service` is enabled** — it comes up at boot.
+2. **The vendor units are disabled** — `monitor.service` and
+   `monitor-dog.service` are `disabled`, so they do not start at boot and cannot
+   race (or resurrect `/root/bin/app`). See Step 2.
+3. **The bridge unit is not enabled** — `lce.service` would otherwise grab port
+   4443.
+
+Confirm the enabled/active state before rebooting:
+
+```sh
+systemctl is-enabled lce-driver             # -> enabled
+systemctl is-enabled monitor monitor-dog    # -> disabled, disabled (or "No such file" if removed)
+systemctl is-enabled lce                    # -> disabled
+```
+
+Then reboot once and verify:
 
 ```sh
 reboot
 # wait ~30 s, then from your computer:
-ssh emaldo-battery systemctl is-active lce-driver     # -> active
+ssh emaldo-battery systemctl is-active lce-driver      # -> active
+ssh emaldo-battery systemctl is-active monitor monitor-dog  # -> inactive (or "could not be found")
+ssh emaldo-battery pgrep -x app                         # -> nothing
 ```
 
 **Power-cycle twice before trusting the change.** A single good boot is not
