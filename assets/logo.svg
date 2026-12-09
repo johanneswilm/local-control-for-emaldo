@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Local Control for Emaldo — organization logo.
+       Original artwork; deliberately contains no Emaldo name or imagery
+       (Emaldo is a registered trademark of Dinsafer Innovation Co., Ltd.). -->
+  <rect width="512" height="512" rx="104" fill="#0b2233"/>
+  <!-- house: local, at home -->
+  <path d="M148 252 L256 158 L364 252 V370 a18 18 0 0 1 -18 18 H166 a18 18 0 0 1 -18 -18 Z"
+        fill="none" stroke="#7cf6b0" stroke-width="26" stroke-linejoin="round" stroke-linecap="round"/>
+  <!-- bolt: energy under your own control -->
+  <path d="M278 234 L220 312 H256 L238 362 L302 284 H264 Z" fill="#ffd84d"/>
+</svg>
