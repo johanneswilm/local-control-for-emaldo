@@ -493,7 +493,7 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
         <select id="p_mode">
           <option value="auto">Auto</option>
           <option value="optimize:greedy">Quick</option>
-          <option value="optimize:dp">Optimal (recommended)</option>
+          <option value="optimize:dp">Optimal</option>
         </select>
       </div>
       <div><label>Max charge (W)</label><input id="p_charge" type="number" min="0" max="10800" step="100" value="0" placeholder="no limit" title="Whole-bank charge power; the bank is three 3.6 kW inverters, so 10800 W is the physical maximum. 0 means no cap."></div>
@@ -503,9 +503,9 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
     </div>
     <div class="muted small" id="p_mode_explain">
       <p><b>Auto</b> — the battery follows its own built-in behaviour; this software does not plan around prices. Your limits, reserve and schedule still apply.</p>
-      <p><b>Quick</b> — the Cost optimizer charges in clearly cheap quarter-hours and discharges in clearly expensive ones. Fast and easy to follow; captures most of the savings.</p>
-      <p><b>Optimal</b> (recommended) — the Cost optimizer plans the whole 48 hours at once for the lowest total bill, taking the buy/sell prices, solar and your usage into account. A little more work for the battery, usually saves a bit more.</p>
-      <p><b>Simple</b> — charges whenever the price is low (the cheapest hours needed to fill the battery, never more than the cheapest 30&nbsp;% of a day) and uses the battery only when the price is above that low price by the losses, wear and your minimum spread. Otherwise the charge is kept, for backup power. Raise <b>Reserve</b> to keep more at all times.</p>
+      <p><b>Quick</b><span class="rec" data-planner="greedy"></span> — the Cost optimizer charges in clearly cheap quarter-hours and discharges in clearly expensive ones. Fast and easy to follow; captures most of the savings.</p>
+      <p><b>Optimal</b><span class="rec" data-planner="dp"></span> — the Cost optimizer plans the whole 48 hours at once for the lowest total bill, taking the buy/sell prices, solar and your usage into account. A little more work for the battery, usually saves a bit more.</p>
+      <p><b>Simple</b><span class="rec" data-planner="simple"></span> — charges whenever the price is low (the cheapest hours needed to fill the battery, never more than the cheapest 30&nbsp;% of a day) and uses the battery only when the price is above that low price by the losses, wear and your minimum spread. Otherwise the charge is kept, for backup power. Raise <b>Reserve</b> to keep more at all times.</p>
       <div id="p_mode_plugins"></div>
       <p><b>Max charge</b> and <b>Max discharge</b> cap the battery's power (for a weak grid connection or a quieter battery). <b>0 means no limit</b> — leave them at 0 unless you need a cap.</p>
       <p><b>Reserve</b> is the SOC the battery never discharges below; <b>absolute min</b> is a hard floor: at or below it the battery is held and the house is bought from the grid, so the reserve above it can be planned with. The planner's own floor is the reserve, or the absolute min minus the margin set in Settings (advanced).</p>

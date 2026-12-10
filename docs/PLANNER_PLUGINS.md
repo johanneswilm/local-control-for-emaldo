@@ -269,6 +269,16 @@ planner = "http://127.0.0.1:8099"   # your sidecar, or "greedy" / "dp"
 python3 examples/planner-sidecar/sidecar.py   # reference server on :8099
 ```
 
+The Plan tab marks one planner "(recommended)": `web.recommended_planner`
+(default `"dp"`). A planner cannot set this itself; whoever builds or runs the
+unit does, e.g. a build that includes a plugin:
+
+```json
+"web": { "recommended_planner": "emaldo-planner" }
+```
+
+An empty value, or an id that is not registered, marks none.
+
 ---
 
 ## 7. Questions for discussion with Martin
