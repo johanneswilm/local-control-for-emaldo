@@ -142,8 +142,10 @@ let HERO_LAST = null;                               // last renderHero figures
 const FI = {};                                      // element refs once built
 
 const FI_HUB = { x: 500, y: 350 };
-const FI_AT = { solar: { x: 500, y: 190 }, grid: { x: 828, y: 274 }, battery: { x: 254, y: 290 },
-  ev: { x: 220, y: 550 }, load: { x: 780, y: 550 } };
+// Grid and house sit as far from the right edge as the battery from the left;
+// the EV lines up with the battery's left edge and the house's lower edge.
+const FI_AT = { solar: { x: 500, y: 190 }, grid: { x: 776, y: 274 }, battery: { x: 254, y: 290 },
+  ev: { x: 272, y: 516 }, load: { x: 728, y: 550 } };
 // [id, from, to, bend, colour]
 const FI_PATHS = [
   ["sol_in", "solar", "hub", 0, "#FACC15"],
@@ -245,14 +247,14 @@ function buildIllustrated(svg) {
       font-weight="800" fill="rgba(255,255,255,0.84)" filter="url(#fi-text-shadow)">SoC</text>
   </g>
   ${img("fi_img_solar", "solar", 360, 10, 280, 235)}
-  ${img("fi_img_grid", "grid", 780, 66, 260, 276)}
-  ${img("fi_img_ev", "ev_charger", -15, 440, 280, 229)}
-  ${img("fi_img_load", "house", 745, 415, 270, 228)}
-  ${val("fi_v_bat", 290, 330, 900)}${val("fi_v_grid", 740, 335, 800)}${val("fi_v_pv", 545, 235, 800)}
-  ${val("fi_v_ev", 310, 580, 900)}${val("fi_v_load", 690, 580, 900)}
-  <rect id="fi_pill" x="389" y="430" width="222" height="42" rx="21" stroke-opacity="0.45"/>
-  <text id="fi_state" x="500" y="457" text-anchor="middle" font-size="17" font-weight="800" letter-spacing="1.8"></text>
-  <text id="fi_copy" x="500" y="500" text-anchor="middle" font-size="19" fill="rgba(255,255,255,0.8)"
+  ${img("fi_img_grid", "grid", 728, 66, 260, 276)}
+  ${img("fi_img_ev", "ev_charger", 37, 406, 280, 229)}
+  ${img("fi_img_load", "house", 693, 415, 270, 228)}
+  ${val("fi_v_bat", 290, 330, 900)}${val("fi_v_grid", 688, 335, 800)}${val("fi_v_pv", 545, 235, 800)}
+  ${val("fi_v_ev", 362, 580, 900)}${val("fi_v_load", 638, 580, 900)}
+  <rect id="fi_pill" x="415" y="455" width="170" height="40" rx="20" stroke-opacity="0.45"/>
+  <text id="fi_state" x="500" y="481" text-anchor="middle" font-size="17" font-weight="800" letter-spacing="1.8"></text>
+  <text id="fi_copy" x="500" y="524" text-anchor="middle" font-size="19" fill="rgba(255,255,255,0.8)"
     filter="url(#fi-text-shadow)"></text>`;
   svg.querySelectorAll("[id]").forEach((e) => { FI[e.id] = e; });
 }
