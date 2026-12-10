@@ -335,6 +335,7 @@ impl WebServer {
                     "role": "driver",
                     "brand": self.cfg.get().web.brand_name,
                     "flow_style": self.cfg.get().web.flow_style,
+                    "flow_unit": self.cfg.get().web.flow_unit,
                     "setup_required": self.cfg.get().admin.password_hash.is_empty(),
                     "authed": user.is_some(),
                     "user": user.as_ref().map(|u| &u.name),

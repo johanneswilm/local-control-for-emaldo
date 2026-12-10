@@ -68,6 +68,13 @@ pub struct WebConfig {
     pub lan_only: bool,
     #[serde(default = "default_lan_cidrs")]
     pub lan_cidrs: Vec<String>,
+    /// Whether `/api/v1/live` answers without a session, which is what puts
+    /// the power-flow diagram on the sign-in page. Off: the figures — the
+    /// house load and the car as much as the solar — appear only behind the
+    /// login. `/live` is already closed to non-LAN peers and before a
+    /// password exists; this switch closes it for the LAN too.
+    #[serde(default = "default_true")]
+    pub live_without_login: bool,
     /// Name shown as the logo on every page. Served without a login (the
     /// sign-in page needs it), so it must not hold anything private.
     /// (Ported from Hannes Westman's fork; default name is ours.)
@@ -77,6 +84,11 @@ pub struct WebConfig {
     /// "simple" (line icons). Served without a login, like `brand_name`.
     #[serde(default = "default_flow_style")]
     pub flow_style: String,
+    /// The flow diagram's numbers: "watt" (the default), "ampere" (at 230 V)
+    /// or "cost" (what the flow costs per hour at the current price, in the
+    /// shown currency). Served without a login, like `flow_style`.
+    #[serde(default = "default_flow_unit")]
+    pub flow_unit: String,
     /// Planner id the Plan tab marks "(recommended)", e.g. "dp" (default) or
     /// a plugin's id. Chosen by whoever builds or runs the unit, not by the
     /// planner itself. Empty, or an id that is not registered: no mark.
@@ -90,6 +102,10 @@ fn default_brand_name() -> String {
 
 fn default_flow_style() -> String {
     "illustrated".into()
+}
+
+fn default_flow_unit() -> String {
+    "watt".into()
 }
 
 fn default_recommended_planner() -> String {
@@ -1363,8 +1379,10 @@ impl Default for WebConfig {
             http_listen_addr: String::new(),
             lan_only: true,
             lan_cidrs: default_lan_cidrs(),
+            live_without_login: true,
             brand_name: default_brand_name(),
             flow_style: default_flow_style(),
+            flow_unit: default_flow_unit(),
             recommended_planner: default_recommended_planner(),
             tls_cert: String::new(),
             tls_key: String::new(),
@@ -1954,6 +1972,22 @@ mod profile_tests {
         old.as_object_mut().unwrap().remove("flow_style");
         let web: WebConfig = serde_json::from_value(old).unwrap();
         assert_eq!(web.flow_style, "illustrated");
+    }
+
+    #[test]
+    fn a_config_saved_before_flow_unit_keeps_watts() {
+        let mut old = serde_json::to_value(WebConfig::default()).unwrap();
+        old.as_object_mut().unwrap().remove("flow_unit");
+        let web: WebConfig = serde_json::from_value(old).unwrap();
+        assert_eq!(web.flow_unit, "watt");
+    }
+
+    #[test]
+    fn a_config_saved_before_live_without_login_still_shows_the_signin_figures() {
+        let mut old = serde_json::to_value(WebConfig::default()).unwrap();
+        old.as_object_mut().unwrap().remove("live_without_login");
+        let web: WebConfig = serde_json::from_value(old).unwrap();
+        assert!(web.live_without_login);
     }
 
     #[test]

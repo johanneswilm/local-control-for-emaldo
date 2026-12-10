@@ -623,6 +623,12 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
         <div><label>Power flow picture</label><select id="cfg_flow_style">
             <option value="illustrated">Illustrated</option><option value="simple">Simple</option></select>
           <span class="muted small">— the diagram on the Overview and sign-in pages</span></div>
+        <div><label>Power flow numbers</label><select id="cfg_flow_unit">
+            <option value="watt">Watts</option><option value="ampere">Amperes (at 230 V)</option><option value="cost">Cost per hour</option></select>
+          <span class="muted small">— amps at 230 V; cost uses the current price and its currency (€/h, kr/h)</span></div>
+        <div><label>Power figures before login</label>
+          <label><input id="cfg_live_open" type="checkbox"> Show the diagram on the sign-in page</label>
+          <span class="muted small">— unticked: the figures, and the API behind them, wait behind the login</span></div>
       </div>
     </div>
     <h3>MQTT / Home Assistant</h3>

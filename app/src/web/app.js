@@ -102,13 +102,8 @@ function setArc(id, active, rev) {
 function renderHero(pv, grid, bat, load, soc, meta) {
   if (!$("v_pv")) return;
   HERO_LAST = [pv, grid, bat, load, soc, meta];
-  // Below 1 kW the kW reading ("0.63 kW") hides what matters in a quiet
-  // house; watts are the natural unit there. Keep fmtkW's minus sign.
-  const f = (w) => {
-    if (w === undefined || w === null) return "–";
-    if (Math.abs(w) < 1000) return (w < 0 ? "−" : "") + Math.round(Math.abs(w)) + " W";
-    return fmtkW(w);
-  };
+  // The configured unit — watts, amps or cost per hour — with the sign kept.
+  const f = (w) => fiVal(w, true);
   $("v_pv").textContent = f(pv);
   $("v_grid").textContent = f(grid);
   $("v_bat").textContent = f(bat);
@@ -140,6 +135,8 @@ function renderHero(pv, grid, bat, load, soc, meta) {
 // flow, faster for more power. Built once, then only updated.
 
 let FLOW_STYLE = "illustrated";
+let FLOW_UNIT = "watt";                           // "watt" (default), "ampere" or "cost"
+let HERO_PRICE = null;                            // current slot: { eur_kwh, currency }, market currency
 let HERO_EV = { on: false, w: 0, inLoad: false }; // set by the role renderers
 let HERO_LAST = null;                               // last renderHero figures
 const FI = {};                                      // element refs once built
@@ -267,6 +264,55 @@ function fiKw(w) {
   return a < 1000 ? Math.round(a) + " W" : (a / 1000).toFixed(1).replace(/\.0$/, "") + " kW";
 }
 
+// Watts -> amps at the mains voltage; below 10 A two decimals keep the
+// small flows readable that whole amps would flatten.
+const FLOW_VOLTAGE = 230;
+function fiAmp(w) {
+  const a = Math.abs(w) / FLOW_VOLTAGE;
+  return (a >= 10 ? Math.round(a) : +a.toFixed(2)) + " A";
+}
+
+// The diagram's current price, in the shown currency; converted once the
+// exchange rate is known, in the market currency until then, as the rest
+// of the page. null when there are no prices at all.
+function flowPrice() {
+  if (!HERO_PRICE || HERO_PRICE.eur_kwh === null || HERO_PRICE.eur_kwh === undefined) return null;
+  if (!converting()) return { value: HERO_PRICE.eur_kwh, currency: HERO_PRICE.currency || "EUR" };
+  return { value: HERO_PRICE.eur_kwh * FX.rate, currency: FX.currency };
+}
+function costUnit(currency) {
+  if (currency === "EUR") return "€/h";
+  if (currency === "SEK" || currency === "DKK" || currency === "NOK") return "kr/h";
+  return currency + "/h";
+}
+// What the flow costs (or earns, at a negative price) per hour; null with
+// no price known, so the caller falls back to watts.
+function fiCost(w, signed) {
+  const p = flowPrice();
+  if (!p) return null;
+  let c = (Math.abs(w) / 1000) * p.value;
+  if (signed && w < 0) c = -c;
+  const mag = Math.abs(c);
+  return (c < 0 ? "−" : "") + (mag >= 100 ? Math.round(mag) : +mag.toFixed(2)) + costUnit(p.currency);
+}
+
+/// The figure for a power in the configured unit: watts, amps at 230 V, or
+/// cost per hour at the current price. `signed` keeps renderHero's minus
+/// signs; the illustrated scene tells direction by colour instead. A cost
+/// unit without prices falls back to watts.
+function fiVal(w, signed) {
+  if (w === undefined || w === null) return "–";
+  if (FLOW_UNIT === "ampere") return (signed && w < 0 ? "−" : "") + fiAmp(w);
+  if (FLOW_UNIT === "cost") {
+    const c = fiCost(w, signed);
+    if (c !== null) return c;
+  }
+  // Below 1 kW the kW reading ("0.63 kW") hides what matters in a quiet
+  // house; watts are the natural unit there. Keep fmtkW's minus sign.
+  if (signed) return Math.abs(w) < 1000 ? (w < 0 ? "−" : "") + Math.round(Math.abs(w)) + " W" : fmtkW(w);
+  return fiKw(w);
+}
+
 /// Split the figures into flows. Solar covers the house first, then the
 /// car, then the battery, then export; the battery covers the house, then
 /// the car; the grid fills the rest. bat > 0 = charging, as renderHero.
@@ -312,11 +358,11 @@ function renderIllustrated(pv, grid, bat, load, soc) {
   FI.fi_pill.setAttribute("stroke", hub);
   FI.fi_state.setAttribute("fill", hub);
   FI.fi_state.textContent = !known ? "" : charging ? "CHARGING" : discharging ? "DISCHARGING" : "IDLE";
-  FI.fi_copy.textContent = !known ? "" : charging ? "Charging at " + fiKw(b) + "."
-    : discharging ? "Discharging " + fiKw(b) + "." : "Battery is holding steady.";
+  FI.fi_copy.textContent = !known ? "" : charging ? "Charging at " + fiVal(b, false) + "."
+    : discharging ? "Discharging " + fiVal(b, false) + "." : "Battery is holding steady.";
 
   const dim = "rgba(255,255,255,0.35)";
-  const setVal = (id, w, colour) => { FI[id].textContent = fiKw(w); FI[id].setAttribute("fill", colour); };
+  const setVal = (id, w, colour) => { FI[id].textContent = fiVal(w, false); FI[id].setAttribute("fill", colour); };
   setVal("fi_v_bat", known ? b : null, charging ? "#38BDF8" : discharging ? "#10B981" : dim);
   setVal("fi_v_grid", known ? grid : null, grid > 20 ? "#F59E0B" : grid < -20 ? "#FB7185" : dim);
   setVal("fi_v_pv", known ? pv : null, pv > 20 ? "#FACC15" : dim);
@@ -352,6 +398,12 @@ function setFlowStyle(style) {
   if ($("flow_legend")) $("flow_legend").hidden = ill;
   if ($("soc_bar")) $("soc_bar").parentElement.hidden = ill;
   if ($("flow_ill")) $("flow_ill").toggleAttribute("hidden", !ill);
+  if (HERO_LAST) renderHero(...HERO_LAST);
+}
+
+/// "watt" (default), "ampere" or "cost"; anything else counts as watt.
+function setFlowUnit(unit) {
+  FLOW_UNIT = unit === "ampere" || unit === "cost" ? unit : "watt";
   if (HERO_LAST) renderHero(...HERO_LAST);
 }
 
@@ -643,6 +695,7 @@ async function boot() {
   ROLE = j.role || "";
   setBrand(j.brand);
   setFlowStyle(j.flow_style);
+  setFlowUnit(j.flow_unit);
   applyRolePanes();
   await loadCreds();
   if (j.setup_required) { show("setup"); return; }
@@ -739,7 +792,12 @@ async function refreshLive() {
   const live = r.ok && r.j;
   $("hero").hidden = !live;
   if (!live) return;
-  HERO_EV = { on: false, w: 0, inLoad: false };
+  // The car is one of the figures like any other; the sign-in view shows it
+  // when the live figures say there is one (see web.live_without_login for
+  // whether there are any figures at all before login).
+  HERO_EV = { on: !!live.ev_enabled, w: live.ev_w || 0, inLoad: true };
+  HERO_PRICE = live.price_eur_kwh === undefined || live.price_eur_kwh === null
+    ? null : { eur_kwh: live.price_eur_kwh, currency: live.price_currency || "EUR" };
   renderHero(live.pv_w, live.grid_w, live.battery_w, live.load_w, live.soc_percent,
     "updated " + new Date(live.updated_at * 1000).toLocaleTimeString());
 }
@@ -945,7 +1003,9 @@ function renderBridge(s) {
     ["API hits", Object.values(s.hits || {}).reduce((a, n) => a + n, 0)],
   ]);
 
-  // Hero: the vendor module's own numbers.
+  // Hero: the vendor module's own numbers. The cloud reports no prices,
+  // so a cost unit falls back to watts here.
+  HERO_PRICE = null;
   const ev = pf ? (pf.ev_w || 0) : 0;
   // The cloud has no "charger fitted" flag: show the car while it draws.
   // Its load figures leave the car out.
@@ -1024,6 +1084,9 @@ function renderDriverState(st) {
   if (!st || !st.battery) return;
   snap = st;
   window.LASTSTATE = st;
+  // "price now" for the cost unit: the first of the next slots is the current one.
+  const slot0 = st.prices && st.prices.next_slots && st.prices.next_slots[0];
+  HERO_PRICE = slot0 ? { eur_kwh: slot0.eur_kwh, currency: st.prices.currency || "EUR" } : null;
   const pv   = (st.pv && st.pv.power_w) || 0;
   const grid = (st.grid && st.grid.net_w) || 0;
   const bat  = st.battery.power_w || 0;
@@ -1087,7 +1150,7 @@ function renderDriverState(st) {
   const veh = st.vehicle_w || 0;
   const nEv = $("n_ev");
   if (nEv) nEv.toggleAttribute("hidden", !evOn);
-  if ($("v_ev")) $("v_ev").textContent = fmtkW(veh);
+  if ($("v_ev")) $("v_ev").textContent = fiVal(veh, false);
   setArc("a_ev", evOn && Math.abs(veh) > 20);
   // load counts the car too (see fuse_headroom_amps).
   HERO_EV = { on: evOn, w: veh, inLoad: true };
@@ -2667,6 +2730,8 @@ function fillSettingsFields(CFG) {
   $("cfg_device_name").value = dv.name || "Power Core";
   if ($("cfg_brand")) $("cfg_brand").value = (CFG.web && CFG.web.brand_name) || DEFAULT_BRAND;
   if ($("cfg_flow_style")) $("cfg_flow_style").value = (CFG.web && CFG.web.flow_style) === "simple" ? "simple" : "illustrated";
+  if ($("cfg_flow_unit")) $("cfg_flow_unit").value = ["ampere", "cost"].includes(CFG.web && CFG.web.flow_unit) ? CFG.web.flow_unit : "watt";
+  if ($("cfg_live_open")) $("cfg_live_open").checked = !CFG.web || CFG.web.live_without_login !== false;
   $("cfg_display").value = String(hw.display_enabled !== false);
   $("cfg_ups").checked = !!hw.display_ups_installed;
   $("cfg_brightness").value = hw.display_brightness ?? 50;
@@ -2836,6 +2901,13 @@ async function saveSettings() {
   if ($("cfg_flow_style") && ROLE !== "bridge") {
     c.web = Object.assign(c.web || {}, { flow_style: $("cfg_flow_style").value });
     setFlowStyle(c.web.flow_style);
+  }
+  if ($("cfg_flow_unit") && ROLE !== "bridge") {
+    c.web = Object.assign(c.web || {}, { flow_unit: $("cfg_flow_unit").value });
+    setFlowUnit(c.web.flow_unit);
+  }
+  if ($("cfg_live_open") && ROLE !== "bridge") {
+    c.web = Object.assign(c.web || {}, { live_without_login: $("cfg_live_open").checked });
   }
   if ($("cfg_emerg")) {
     c.policy.emergency_charge_enabled = $("cfg_emerg").checked;
