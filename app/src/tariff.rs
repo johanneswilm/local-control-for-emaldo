@@ -72,6 +72,10 @@ pub struct TariffConfig {
     /// transmission tariffs, elafgift, the retailer's margin). Without the
     /// hourly overlay the flat `import_markup_eur_kwh` already covers them.
     pub hourly_extra_eur_kwh: f64,
+    /// The grid company (netselskab, elnätsföretag, verkkoyhtiö) as the user
+    /// named it: picked from a list or typed. For Denmark it is the owner
+    /// whose hourly tariff was fetched; elsewhere it is for the overview.
+    pub grid_company: String,
 }
 
 impl Default for TariffConfig {
@@ -89,6 +93,7 @@ impl Default for TariffConfig {
             vat_on_export: false,
             hourly_grid_eur: Vec::new(),
             hourly_extra_eur_kwh: 0.0,
+            grid_company: String::new(),
         }
     }
 }
@@ -166,6 +171,7 @@ impl TariffConfig {
                 vat_on_export: false,
                 hourly_grid_eur: Vec::new(),
                 hourly_extra_eur_kwh: 0.0165,
+                grid_company: String::new(),
             },
             // Sweden: energy tax + grid tariff; 25 % VAT.
             "se" => Self {
@@ -184,6 +190,7 @@ impl TariffConfig {
                 vat_on_export: false,
                 hourly_grid_eur: Vec::new(),
                 hourly_extra_eur_kwh: 0.0,
+                grid_company: String::new(),
             },
             // Finland: energy tax + grid tariff; 25.5 % VAT.
             "fi" => Self {
@@ -199,6 +206,7 @@ impl TariffConfig {
                 vat_on_export: false,
                 hourly_grid_eur: Vec::new(),
                 hourly_extra_eur_kwh: 0.0,
+                grid_company: String::new(),
             },
             _ => Self::default(),
         }
