@@ -41,6 +41,10 @@ mod ev_ctrl;
 mod ev_schedule;
 mod font;
 mod fuse;
+mod ocpp;
+mod ocpp_server;
+mod ev_control;
+mod ev_driver;
 mod geo;
 mod hardware;
 mod mcu;
@@ -1690,7 +1694,11 @@ fn main() {
             std::process::exit(1);
         }
     };
+    // External car charger over OCPP: listener and control loop, read by the
+    // web UI. Nothing listens while policy.ocpp_charger.enabled is off.
+    let ocpp_hub = ev_driver::EvHub::start(store.clone(), telem.clone());
     let server = web::WebServer::new(store.clone(), telem.clone(), tls_cfg);
+    server.set_ocpp(ocpp_hub);
     server.set_on_config_change(Arc::new({
         let telem = telem.clone();
         let start_mqtt = start_mqtt.clone();

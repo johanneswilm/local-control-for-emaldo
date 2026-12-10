@@ -749,10 +749,58 @@ async function doLogout() {
   show("login");
 }
 
+// ------------------------------------------------ external car charger (OCPP)
+// Status, pause/resume and the settings of the external OCPP charge point
+// (Settings → External car charger). Admin-only endpoint; viewers get 403
+// and the card stays hidden. See docs/EV_CHARGER.md.
+let OCPP = null;
+
+async function loadOcpp() {
+  const r = await call("/api/v1/ocpp").catch(() => null);
+  OCPP = r && r.ok ? r.j : null;
+  renderOcpp();
+}
+
+function renderOcpp() {
+  const card = $("ocpp-card");
+  if (card) card.hidden = !(OCPP && OCPP.enabled);
+  const st = $("ocpp_status");
+  if (st) {
+    st.textContent = !OCPP ? "not available"
+      : !OCPP.enabled ? "off — no OCPP port is open"
+      : OCPP.restart_needed ? "port changed — restart the driver to open it"
+      : "listening on port " + OCPP.listening_port
+        + (OCPP.connected ? " — charge point connected" : " — no charge point connected");
+  }
+  if (!OCPP || !OCPP.enabled) return;
+  const cp = OCPP.charge_point || {}, v = OCPP.vehicle || {}, s = OCPP.status || {};
+  if ($("ocpp_hdr")) $("ocpp_hdr").textContent = [cp.vendor, cp.model].filter(Boolean).join(" ");
+  if ($("ocpp_body")) $("ocpp_body").innerHTML = kv([
+    ["charge point", OCPP.connected ? "connected" : "not connected"],
+    ["connector", cp.connector_status || "–"],
+    ["charging", cp.charging ? "yes" : "no"],
+    ["power", v.power_w != null ? fmtkW(v.power_w) : "–"],
+    ["meter register", v.energy_kwh != null ? v.energy_kwh.toFixed(1) + " kWh" : "–"],
+    ["limit sent", (s.sent_current_a || 0) + " A"],
+    ["decision", (s.reason || "–") + (OCPP.paused ? " — paused" : "")],
+  ]);
+  if ($("ocpp-toggle")) $("ocpp-toggle").textContent = OCPP.paused ? "Resume charging" : "Pause charging";
+}
+
+async function ocppToggle() {
+  if (!OCPP) return;
+  const r = await call("/api/v1/ocpp", { action: OCPP.paused ? "resume" : "pause" });
+  if (r.ok) OCPP = r.j;
+  msg("ocpp_msg", r.ok ? "" : "failed: " + ((r.j || {}).error || r.status), r.ok ? "" : "warn");
+  renderOcpp();
+}
+
 async function startApp() {
   // Deep link: /plan/ (etc.) opens that tab; a fresh visit opens Overview.
   openTab(tabOfPath(location.pathname));
   await loadStatus();
+  loadOcpp();
+  if (!app.ocppTimer) app.ocppTimer = setInterval(loadOcpp, 5000);
   startStream();
   wireHistoryChart();
   resetHistDates();
@@ -1088,9 +1136,14 @@ function renderDriverState(st) {
   const slot0 = st.prices && st.prices.next_slots && st.prices.next_slots[0];
   HERO_PRICE = slot0 ? { eur_kwh: slot0.eur_kwh, currency: st.prices.currency || "EUR" } : null;
   const pv   = (st.pv && st.pv.power_w) || 0;
-  const grid = (st.grid && st.grid.net_w) || 0;
+  // A charger the grid meter cannot see (Settings → External car charger,
+  // "draw passes the grid meter" unchecked) adds its own power to what the
+  // meter reports for the grid and for the house.
+  const ocppW = OCPP && OCPP.enabled && OCPP.in_grid_meter === false
+    ? ((OCPP.vehicle && OCPP.vehicle.power_w) || 0) : 0;
+  const grid = ((st.grid && st.grid.net_w) || 0) + ocppW;
   const bat  = st.battery.power_w || 0;
-  const load = (st.load && st.load.net_w) || 0;
+  const load = ((st.load && st.load.net_w) || 0) + ocppW;
   const soc  = st.battery.soc_percent ?? 0;
   const pol = st.policy || {};
 
@@ -1114,6 +1167,10 @@ function renderDriverState(st) {
     ["solar", fmtkW(pv)], ["grid", fmtkW(grid) + (grid > 0 ? " import" : grid < 0 ? " export" : "")],
     ["battery", fmtkW(bat)], ["load", fmtkW(load)],
     ["EV", (st.ev && st.ev.enabled) ? fmtkW(st.vehicle_w || 0) : undefined],
+    ["external charger", OCPP && OCPP.enabled
+      ? fmtkW((OCPP.vehicle && OCPP.vehicle.power_w) || 0)
+        + (OCPP.connected ? (OCPP.in_grid_meter === false ? " — not on the grid meter" : "") : " — no charge point")
+      : undefined],
     ["ext. PV", (st.external_pv && st.external_pv.enabled)
       ? (st.external_pv.connected ? fmtkW(st.external_pv.ac_power_w) + " — " + esc(st.external_pv.status)
         : "not connected" + (st.external_pv.error ? " (" + esc(st.external_pv.error) + ")" : "")) : undefined],
@@ -1158,6 +1215,7 @@ function renderDriverState(st) {
     "updated " + new Date((st.updated_at || 0) * 1000).toLocaleTimeString() +
     " · MCU " + (st.mcu && st.mcu.present ? "present" : "absent") +
     (evOn ? " · EV " + fmtkW(veh) : "") +
+    (OCPP && OCPP.enabled ? " · charger " + fmtkW((OCPP.vehicle && OCPP.vehicle.power_w) || 0) : "") +
     (st.faults && st.faults.length ? " · FAULTS: " + st.faults.join(", ") : ""));
 
   // Device tree, the same grouping the original page had.
@@ -2723,6 +2781,18 @@ function fillSettingsFields(CFG) {
   if ($("cfg_extpv_host")) $("cfg_extpv_host").value = xp.host || "";
   if ($("cfg_extpv_port")) $("cfg_extpv_port").value = xp.port ?? 502;
   if ($("cfg_extpv_unit")) $("cfg_extpv_unit").value = xp.unit_id ?? 1;
+  const oc = OCPP || {};
+  if ($("cfg_ocpp_on")) {
+    $("cfg_ocpp_on").checked = !!oc.enabled;
+    $("cfg_ocpp_port").value = oc.ocpp_port ?? 8887;
+    $("cfg_ocpp_pw").value = "";
+    $("cfg_ocpp_pw").placeholder = oc.password_set ? "set (empty keeps it)" : "empty: any device on the LAN";
+    $("cfg_ocpp_a").value = oc.max_current_a ?? 16;
+    $("cfg_ocpp_phases").value = String(oc.phases === 1 ? 1 : 3);
+    $("cfg_ocpp_prio").value = oc.priority === "ev" ? "ev" : "battery";
+    $("cfg_ocpp_batdis").checked = !!oc.charge_from_battery_discharge;
+    $("cfg_ocpp_metered").checked = oc.in_grid_meter !== false;
+  }
   $("cfg_can").value = String(!!hw.can_listen);
   $("cfg_can_poll").value = String(!!hw.can_poll);
   $("cfg_meter").value = String(!!hw.meter_enabled);
@@ -2946,6 +3016,25 @@ async function saveSettings() {
   const j = r.j || {};
   msg("cfg_msg", r.ok ? "saved" : ("failed: " + (j.error || r.status)), r.ok ? "" : "warn");
   if (r.ok) { CFG = j; $("s_cfg").textContent = JSON.stringify(j, null, 2); }
+  if ($("cfg_ocpp_on")) {
+    const body = { settings: {
+      enabled: $("cfg_ocpp_on").checked,
+      ocpp_port: Math.max(1024, Math.min(65535, Math.round(n("cfg_ocpp_port", 8887)))),
+      max_current_a: Math.max(6, Math.min(32, Math.round(n("cfg_ocpp_a", 16)))),
+      phases: parseInt($("cfg_ocpp_phases").value, 10) === 1 ? 1 : 3,
+      priority: $("cfg_ocpp_prio").value === "ev" ? "ev" : "battery",
+      charge_from_battery_discharge: $("cfg_ocpp_batdis").checked,
+      in_grid_meter: $("cfg_ocpp_metered").checked,
+    } };
+    const pw = $("cfg_ocpp_pw").value;
+    if (pw) body.settings.ocpp_password = pw;   // empty keeps the stored one
+    const ro = await call("/api/v1/ocpp", body);
+    if (ro.ok) OCPP = ro.j;
+    if (ro.status !== 403) msg("ocpp_msg",
+      ro.ok ? "car charger saved" : "car charger: " + ((ro.j || {}).error || ro.status),
+      ro.ok ? "" : "warn");
+    renderOcpp();
+  }
 }
 
 // Country presets, mirroring TariffConfig::preset_values() in tariff.rs.
@@ -3065,6 +3154,7 @@ function wireDriverSettings() {
   });
   $("add-string").addEventListener("click", () => renderSolarStrings([...readSolarStrings(), { name: "", panels: 0, panel_wp: 0, tilt_deg: 30, azimuth_deg: 180, bifacial: false }]));
   $("save-settings").addEventListener("click", saveSettings);
+  if ($("ocpp-toggle")) $("ocpp-toggle").addEventListener("click", ocppToggle);
   $("cfg_planner").addEventListener("change", () => { readPlannerSettings(); renderPlannerSettings(); });
   $("reload-config").addEventListener("click", loadConfig);
   if ($("cfg_prices_area")) $("cfg_prices_area").addEventListener("input", updateDkRow);

@@ -505,6 +505,11 @@ pub struct PolicyConfig {
     /// (see fuse.rs).
     #[serde(default)]
     pub fuse_guard: FuseGuardConfig,
+    /// External car charger over OCPP 1.6J (see ocpp.rs): a wall box such as
+    /// a Zaptec Go/Pro that connects to this driver on the LAN. Off by
+    /// default; while off, no OCPP port is opened at all.
+    #[serde(default)]
+    pub ocpp_charger: OcppChargerConfig,
 }
 
 pub const MAIN_FUSE_A_RANGE: std::ops::RangeInclusive<u32> = 6..=125;
@@ -550,6 +555,70 @@ impl FuseGuardConfig {
         self.limit_percent = self
             .limit_percent
             .clamp(*FUSE_LIMIT_PERCENT_RANGE.start(), *FUSE_LIMIT_PERCENT_RANGE.end());
+    }
+}
+
+/// External car charger over OCPP 1.6J (see `ocpp.rs`): charge limits and
+/// priorities for one charge point that connects to the driver's OCPP server
+/// on the LAN. This is for an external wall box (Zaptec Go / Pro and other
+/// OCPP 1.6J chargers) — not the Emaldo's own EV gun.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct OcppChargerConfig {
+    /// The charger is used at all. Off by default: nothing listens until on.
+    pub enabled: bool,
+    /// Charging is paused by the user; resumes only when set back to false.
+    pub paused: bool,
+    /// TCP port the central system listens on (ws://, LAN). Change needs a restart.
+    pub ocpp_port: u16,
+    /// HTTP Basic password the charge point must send. Empty: no check (LAN only).
+    pub ocpp_password: String,
+    /// Highest current the car may draw ("charge speed"), A per phase.
+    pub max_current_a: u32,
+    /// Phases the car charges on: 1 or 3.
+    pub phases: u32,
+    /// Which charging gets the grid room first: "battery" or "ev".
+    pub priority: crate::ev_control::Priority,
+    /// Allow the car to charge while the battery is discharging. Off by default.
+    pub charge_from_battery_discharge: bool,
+    /// True when the charger's draw is visible to the grid meter the driver
+    /// reads (the usual wiring: the box sits behind the same meter). False
+    /// for a charger on a separate metering point or circuit the meter does
+    /// not see: its own reported current is then added to the fuse watch,
+    /// and its power added to the shown grid and load figures.
+    pub in_grid_meter: bool,
+}
+
+pub const OCPP_PORT_RANGE: std::ops::RangeInclusive<u16> = 1024..=65535;
+
+impl Default for OcppChargerConfig {
+    fn default() -> Self {
+        OcppChargerConfig {
+            enabled: false,
+            paused: false,
+            ocpp_port: 8887,
+            ocpp_password: String::new(),
+            max_current_a: 16,
+            phases: 3,
+            priority: crate::ev_control::Priority::Battery,
+            charge_from_battery_discharge: false,
+            in_grid_meter: true,
+        }
+    }
+}
+
+impl OcppChargerConfig {
+    /// Keep the numbers the charger can take; a value outside is pulled in, not rejected.
+    fn clamp(&mut self) {
+        self.max_current_a = self
+            .max_current_a
+            .clamp(crate::ev_control::MIN_CURRENT_A, crate::ev_control::MAX_CURRENT_A);
+        if self.phases != 1 {
+            self.phases = 3;
+        }
+        if !OCPP_PORT_RANGE.contains(&self.ocpp_port) {
+            self.ocpp_port = OcppChargerConfig::default().ocpp_port;
+        }
     }
 }
 
@@ -961,6 +1030,7 @@ impl Default for PolicyConfig {
             sleep: SleepConfig::default(),
             derate: DerateConfig::default(),
             fuse_guard: FuseGuardConfig::default(),
+            ocpp_charger: OcppChargerConfig::default(),
         }
     }
 }
@@ -989,6 +1059,7 @@ impl PolicyConfig {
         self.charge_limit_w = self.charge_limit_w.clamp(0, MAX_BATTERY_POWER_W);
         self.discharge_limit_w = self.discharge_limit_w.clamp(0, MAX_BATTERY_POWER_W);
         self.fuse_guard.clamp();
+        self.ocpp_charger.clamp();
     }
 
     pub fn power_limits_valid(&self) -> bool {
@@ -2184,6 +2255,9 @@ impl Store {
         if !m.mqtt.password.is_empty() {
             m.mqtt.password = "********".into();
         }
+        if !m.policy.ocpp_charger.ocpp_password.is_empty() {
+            m.policy.ocpp_charger.ocpp_password = "********".into();
+        }
         m.admin.password_hash = String::new();
         m.admin.password_salt = String::new();
         m
@@ -2194,6 +2268,9 @@ impl Store {
         let cur = self.inner.read().unwrap();
         if cfg.mqtt.password == "********" {
             cfg.mqtt.password = cur.mqtt.password.clone();
+        }
+        if cfg.policy.ocpp_charger.ocpp_password == "********" {
+            cfg.policy.ocpp_charger.ocpp_password = cur.policy.ocpp_charger.ocpp_password.clone();
         }
         cfg.admin = cur.admin.clone(); // never via API
     }

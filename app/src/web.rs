@@ -14,6 +14,7 @@ mod auth;
 mod price_api;
 mod live_api;
 mod accounts_api;
+mod ocpp_api;
 mod safety_api;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -56,6 +57,8 @@ pub struct WebServer {
     started: Instant,
     on_config_change: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     on_cmd: Mutex<Option<CmdHandler>>,
+    /// External car charger control, set once the driver has started it.
+    ocpp: std::sync::OnceLock<Arc<crate::ev_driver::EvHub>>,
     tls: Option<Arc<rustls::ServerConfig>>,
     /// Last external-call time per rate-limit bucket (key = route/host), so the
     /// keyless upstreams (EDS, Nominatim, MET Norway, Open-Meteo) are not
@@ -92,6 +95,7 @@ impl WebServer {
             started: Instant::now(),
             on_config_change: Mutex::new(None),
             on_cmd: Mutex::new(None),
+            ocpp: std::sync::OnceLock::new(),
             tls,
             ext_calls: Mutex::new(HashMap::new()),
         })
@@ -478,6 +482,18 @@ impl WebServer {
                         );
                     }
                 }
+            }
+            ("GET", "/api/v1/ocpp") => {
+                if !self.check_auth(stream, &headers) {
+                    return;
+                }
+                self.ocpp_api(stream, "GET", &[]);
+            }
+            ("POST", "/api/v1/ocpp") => {
+                if !self.check_auth(stream, &headers) {
+                    return;
+                }
+                self.ocpp_api(stream, "POST", &body);
             }
             ("GET", "/api/v1/ev") => {
                 if !self.check_auth(stream, &headers) {

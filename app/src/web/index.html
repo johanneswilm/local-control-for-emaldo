@@ -299,6 +299,12 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
     <p id="hero_why" class="why" hidden></p>
     <p class="mut small" id="s_meta" style="text-align:center;margin:8px 0 0"></p>
   </section>
+  <section class="card" id="ocpp-card" data-pane="driver" hidden>
+    <h2>External car charger <span class="mut small" id="ocpp_hdr"></span></h2>
+    <div id="ocpp_body"></div>
+    <p data-admin><button id="ocpp-toggle" class="ghost">Pause charging</button>
+      <span class="muted small" id="ocpp_msg"></span></p>
+  </section>
   <div class="grid">
     <div class="card"><h2>Battery</h2><div class="big" id="soc">–</div><div id="soc-sub" class="muted small"></div></div>
     <div class="card"><h2>Power</h2><div id="power"></div></div>
@@ -769,6 +775,31 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
       <div><label>Limit at (% of the fuse)</label><input id="cfg_fuseguard_pct" type="number" min="50" max="100" step="1" value="80"></div>
     </div>
     <p class="muted small" id="fuseguard_status">–</p>
+    <h3>External car charger (OCPP)</h3>
+    <div class="row">
+      <div><label><input id="cfg_ocpp_on" type="checkbox"> Control an external car charger</label>
+        <span class="muted small">— for an external wallbox such as a Zaptec Go/Pro that speaks OCPP 1.6J:
+          this driver becomes the charger's server on the LAN, so charging follows the grid meter, the main
+          fuse and the battery. Off by default, and while off no OCPP port is opened. This is for a charger
+          wired on the house side; it is not the Emaldo's own EV charging gun.</span></div>
+      <div><label>OCPP port (ws://, restart to change)</label><input id="cfg_ocpp_port" type="number" min="1024" max="65535" step="1" value="8887"></div>
+      <div><label>Charge-point password</label><input id="cfg_ocpp_pw" type="password" autocomplete="off" placeholder="empty: any device on the LAN"></div>
+      <div><label>Charge speed (A per phase)</label><input id="cfg_ocpp_a" type="number" min="6" max="32" step="1" value="16"></div>
+      <div><label>Car phases</label><select id="cfg_ocpp_phases"><option value="1">1-phase</option><option value="3">3-phase</option></select></div>
+      <div><label>Who gets fuse room first</label><select id="cfg_ocpp_prio"><option value="battery">Battery charges first</option><option value="ev">Car charges first</option></select></div>
+      <div><label><input id="cfg_ocpp_batdis" type="checkbox"> Let the car charge while the battery feeds the house</label>
+        <span class="muted small">— unchecked: the car waits while the battery is discharging</span></div>
+      <div><label><input id="cfg_ocpp_metered" type="checkbox" checked> The charger's draw passes the grid meter the battery reads</label>
+        <span class="muted small">— unchecked if the box sits on a metering point or circuit this meter does
+          not see: the charger's own reported currents are then added to the fuse watch, and its power to
+          the shown grid and house figures</span></div>
+    </div>
+    <p class="muted small" id="ocpp_status">–</p>
+    <p class="muted small">Point the charger's OCPP server at <code>ws://this-box:8887/ocpp</code>,
+      sub-protocol <code>ocpp1.6</code>; Zaptec appends the serial number itself, so do not put it in the
+      URL. The password goes in as HTTP Basic (security profile 1). Zaptec Go needs OCPP-capable firmware
+      and "Allow OCPP 1.6J" in the Zaptec Portal user group; Pro needs box firmware 7.5.4.0 or later.
+      See docs/EV_CHARGER.md.</p>
     <h3>External solar inverter</h3>
     <div class="row">
       <div><label><input id="cfg_extpv_on" type="checkbox"> Read an external inverter</label>
