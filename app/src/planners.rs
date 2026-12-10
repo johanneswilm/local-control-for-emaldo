@@ -173,6 +173,7 @@ impl api::Planner for DpPlanner {
             now: input.now,
             slot_secs: input.slot_secs,
             sleep_min_slots: input.sleep_min_slots,
+            idle_cost_w: input.idle_cost_w,
         };
         match crate::dp::plan(&inp) {
             Some(p) => Ok(to_api_plan(p)),
@@ -403,6 +404,7 @@ mod tests {
             now: 1_000_000,
             slot_secs: 900,
             sleep_min_slots: 0,
+            idle_cost_w: 0.0,
             history: vec![],
             estimated_from: None,
             pv_raw: vec![],

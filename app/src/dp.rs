@@ -70,6 +70,13 @@ pub struct Inputs<'a> {
     /// as Sleep (inverters off). 0 disables sleep — same condition the greedy
     /// planner uses.
     pub sleep_min_slots: u32,
+    /// The inverters' standby draw (W) while they run: a slot that cannot be
+    /// slept burns this for nothing, valued at the slot's import price. What
+    /// makes micro-arbitrage below the awake cost, and pointless 0-action
+    /// slots, lose to Sleep on the DP's own account. The caller passes the
+    /// doze threshold (`sleep.doze_pv_w`), which is exactly the PV level at
+    /// which running the inverters stops paying for itself.
+    pub idle_cost_w: f64,
 }
 
 /// Value of the sample covering `t`: the latest one starting at or before `t`
@@ -143,6 +150,40 @@ pub fn plan(inp: &Inputs) -> Option<Plan> {
         .collect();
     let forced: Vec<bool> = starts.iter().map(|s| inp.forced_idle.contains(s)).collect();
     let ev: Vec<bool> = starts.iter().map(|s| inp.ev_slots.contains(s)).collect();
+    // Slots that end up with the inverters off: the sleep pass below
+    // re-labels every run of at least `sleep_min_slots` idle-eligible
+    // (PV-free, unforced) slots as Sleep, so an idle slot inside such a run
+    // costs nothing to keep. Everything else is awake and burns the
+    // standby draw.
+    let can_sleep: Vec<bool> = {
+        let mut v = vec![false; n];
+        if inp.sleep_min_slots > 0 {
+            let eligible = |k: usize| !forced[k] && pv[k] < 50.0;
+            let mut k = 0;
+            while k < n {
+                if !eligible(k) {
+                    k += 1;
+                    continue;
+                }
+                let mut e = k;
+                while e < n && eligible(e) {
+                    e += 1;
+                }
+                if e - k >= inp.sleep_min_slots as usize {
+                    for s in v.iter_mut().take(e).skip(k) {
+                        *s = true;
+                    }
+                }
+                k = e;
+            }
+        }
+        v
+    };
+    // Awake cost of slot k: the inverters' own draw, bought at the import
+    // price of the hour. Charged for every action slot and for idle slots
+    // outside sleep runs, so no plan slips past it by idling at a token
+    // wattage.
+    let awake_eur = |k: usize| -> f64 { inp.idle_cost_w.max(0.0) / 1000.0 * slot_h * import[k] };
 
     // Pack-energy state bands: index j in [0, S] is floor_wh + j*band Wh.
     let floor_wh = cap_wh * floor / 100.0;
@@ -198,7 +239,7 @@ pub fn plan(inp: &Inputs) -> Option<Plan> {
             let e_now = energy_of(j);
             if forced[k] {
                 let j2 = index_of((e_now - bleed_wh).max(floor_wh));
-                value_cur[j] = value_next[j2];
+                value_cur[j] = value_next[j2] + awake_eur(k);
                 arg[k][j] = (j2 as u16, 0);
                 continue;
             }
@@ -208,7 +249,7 @@ pub fn plan(inp: &Inputs) -> Option<Plan> {
             // nor counts as an export, and the slot is not a discharge.
             let e_base = (e_now - bleed_wh).max(floor_wh);
             let j_rest = index_of(e_base);
-            let mut best = value_next[j_rest];
+            let mut best = value_next[j_rest] + if can_sleep[k] { 0.0 } else { awake_eur(k) };
             let mut best_to = j_rest as u16;
             let mut best_w = 0i32;
             let mut consider = |target_j: usize, net_w: f64| {
@@ -239,7 +280,7 @@ pub fn plan(inp: &Inputs) -> Option<Plan> {
                     - to_grid_wh / 1000.0 * exp;
                 let throughput = grid_e.abs() / 1000.0;
                 let hurdle = in_wh / 1000.0 * min_spread;
-                let c = cost + throughput * wear + hurdle + value_next[target_j];
+                let c = cost + throughput * wear + hurdle + awake_eur(k) + value_next[target_j];
                 if c < best {
                     best = c;
                     best_to = target_j as u16;
@@ -446,6 +487,7 @@ mod tests {
             now,
             slot_secs: 900,
             sleep_min_slots: 0,
+            idle_cost_w: 0.0,
         }
     }
 
@@ -672,6 +714,72 @@ mod tests {
         i.sleep_min_slots = 0;
         let p = plan(&i).expect("plan");
         assert!(p.slots.iter().all(|s| s.intent != Intent::Sleep));
+    }
+
+    #[test]
+    fn dpp_awake_slots_are_valued_at_the_standby_draw() {
+        let now = 1_000_000;
+        let prices: Vec<(i64, f64, f64)> = (0..96)
+            .map(|i| (now + i as i64 * 900, 0.20, 0.20))
+            .collect();
+        let mut i = inp(now, &prices, &[]);
+        i.soc = 50.0;
+        i.load_w = 0.0; // nothing to serve, nothing to arbitrage
+        i.sleep_min_slots = 0; // never sleeps: every slot burns standby
+        i.idle_cost_w = 150.0;
+        let p = plan(&i).expect("plan");
+        assert!(
+            p.slots.iter().all(|s| s.power_w == 0.0),
+            "flat prices and no load: the plan idles ({})",
+            p.reason
+        );
+        // Nothing to arbitrage on a flat day, so the plan idles through;
+        // the reported cost is exactly the standby draw of 96 awake quarters.
+        let expected = 96.0 * 0.150 * 0.25 * 0.20;
+        assert!(
+            (p.est_saving_eur + expected).abs() < 0.01,
+            "est_saving {} vs expected -{} ({})",
+            p.est_saving_eur,
+            expected,
+            p.reason
+        );
+    }
+
+    #[test]
+    fn dpp_idle_cost_makes_micro_discharge_lose_to_sleep() {
+        let now = 1_000_000;
+        // Flat night prices with one expensive quarter in the middle.
+        let prices: Vec<(i64, f64, f64)> = (0..96)
+            .map(|i| (now + i as i64 * 900, if i == 48 { 0.40 } else { 0.20 }, 0.20))
+            .collect();
+        // With the standby draw unpriced, a token discharge into the
+        // expensive quarter is free profit (no wear, no spread hurdle).
+        let mut i = inp(now, &prices, &[]);
+        i.soc = 50.0;
+        i.load_w = 100.0;
+        i.sleep_min_slots = 4;
+        i.idle_cost_w = 0.0;
+        let p = plan(&i).expect("plan");
+        assert_eq!(
+            p.slots[48].intent,
+            Intent::Discharge,
+            "unpriced standby: discharge at the peak ({})",
+            p.reason
+        );
+        // Priced at the doze threshold, breaking the sleep run costs more
+        // than the token discharge earns: the night sleeps through.
+        let mut i = inp(now, &prices, &[]);
+        i.soc = 50.0;
+        i.load_w = 100.0;
+        i.sleep_min_slots = 4;
+        i.idle_cost_w = 150.0;
+        let p = plan(&i).expect("plan");
+        assert_eq!(
+            p.slots[48].intent,
+            Intent::Sleep,
+            "priced standby: sleep at the peak ({})",
+            p.reason
+        );
     }
 
     #[test]

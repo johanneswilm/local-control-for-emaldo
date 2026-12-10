@@ -1,3 +1,42 @@
+## v0.21.0 — 2026-12-10
+
+- **Flow graphic: watts below 1 kW** — the energy-movement diagram labels
+  now show `626 W` instead of `0.6 kW` whenever a value is under 1 kW
+  (same rounding as before at and above 1 kW).
+- **Flow graphic: the EV node stays hidden** — `hidden` is not an IDL
+  attribute on SVG elements, so the EV node never unhid once hidden; it now
+  toggles the `hidden` content attribute and appears when EV charging is
+  enabled and active.
+- **Night idle doze** (daylight gate): after dark an awake unit with nothing
+  to do — no plan action, no override, no forced charge — no longer idles at
+  the inverters' ~170 W standby until the next planned sleep slot; the gate
+  dozes it (`doze: night idle …`) after `doze_delay_secs` and wakes it for
+  work, a schedule override, or the pre-wake window of the next non-sleep
+  slot. Probing is skipped at night (PV is zero by definition). Found live:
+  the battery burned ~164 W for hours every night in 0-action plan slots.
+- **The DP planner now prices the inverters' standby draw** (`idle_cost_w`,
+  passed from `sleep.doze_pv_w`): every awake slot — acting or idling —
+  costs its overhead at the slot's import price, while slots in a sleep run
+  (≥ `sleep_min_slots` idle, PV-free) cost nothing. Micro-arbitrage that
+  only breaks even against the standby, and pointless 0-action slots, lose
+  to Sleep on the planner's own account instead of keeping the inverters
+  awake all night to earn single-digit cents. Also exposed to external
+  planners as `PlannerInput.idle_cost_w` (serde default 0 = legacy
+  behaviour).
+- **Reserve recharge: no more setpoint flip-flop.** The pack SoC reading
+  jumps in coarse steps (the bank average of per-pack integer percentages —
+  13.667/14.000/14.333 …), and at a step boundary it can flap with the
+  charge current. The depth change altered how many cheap quarter-hours the
+  cycle wanted, flipping the charge decision every tick (live-observed
+  +500 W/0 W limit cycle for a whole quarter). The cycle now pins its
+  `wanted` count once, at cycle start.
+- **Planner vs. reserve reconciliation**: when the reserve recharge is
+  enabled, the planners' discharge floor no longer dips `reserve_margin`
+  below the user reserve. Previously the DP sold energy down to
+  reserve − margin at expensive quarters while the reserve recharge bought
+  it back up — energy churn for nothing. (Disable the reserve recharge to
+  get the dipping behaviour back.)
+
 ## v0.20.1 — 2026-12-09
 
 - **Lower CPU load** (ported from Hannes Westman's fork): MQTT state topics

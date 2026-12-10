@@ -792,10 +792,13 @@ function renderDriverState(st) {
   ]);
 
   // EV node in the flow graph + a Power row, only when a charger is present.
+  // `hidden` is not an IDL attribute on SVG elements (only on HTML), so the
+  // attribute must be toggled directly — `n.hidden = false` would leave the
+  // node invisible forever.
   const evOn = !!(st.ev && st.ev.enabled);
   const veh = st.vehicle_w || 0;
   const nEv = $("n_ev");
-  if (nEv) nEv.hidden = !evOn;
+  if (nEv) nEv.toggleAttribute("hidden", !evOn);
   if ($("v_ev")) $("v_ev").textContent = fmtkW(veh);
   setArc("a_ev", evOn && Math.abs(veh) > 20);
   renderHero(pv, grid, bat, load, soc,

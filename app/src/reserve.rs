@@ -30,6 +30,13 @@ const MIN_POWER_W: i32 = 150;
 pub struct ReserveRecharge {
     /// When this cycle started (SoC first below reserve - start).
     since: Option<u64>,
+    /// How many of the cheapest quarter-hours the cycle charges in, picked
+    /// once at cycle start. The pack SoC reading jumps in coarse steps (the
+    /// bank average of per-pack integer percentages), and a flap across a
+    /// step boundary would otherwise change `wanted` mid-quarter and flip
+    /// the charge decision every tick (observed live as a +500 W/0 W
+    /// limit cycle at the 14.0 % boundary).
+    wanted: Option<usize>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -55,19 +62,30 @@ impl ReserveRecharge {
     pub fn step(&mut self, cfg: &ReserveRechargeConfig, inp: &Inputs) -> Option<Decision> {
         if !cfg.enabled || inp.capacity_wh <= 0.0 || inp.reserve_percent <= 0.0 {
             self.since = None;
+            self.wanted = None;
             return None;
         }
         let depth = inp.reserve_percent - inp.soc_percent;
         if depth <= 0.0 {
             self.since = None;
+            self.wanted = None;
             return None;
         }
         if depth < cfg.start_percent && self.since.is_none() {
             return None;
         }
-        let since = *self.since.get_or_insert(inp.now);
         let limit = if inp.charge_limit_w > 0 { inp.charge_limit_w } else { i32::MAX };
         let power_w = cfg.power_w.clamp(MIN_POWER_W, crate::config::MAX_BATTERY_POWER_W).min(limit);
+        if self.since.is_none() {
+            // Cycle start: pin how many of the cheapest quarter-hours to
+            // charge in. Recomputing this from the (quantized, flapping)
+            // SoC every tick can flip whether the current quarter counts as
+            // cheap and oscillate the setpoint (live-observed limit cycle).
+            let per_slot_wh = f64::from(power_w) * (SLOT_SECS as f64 / 3600.0) * NET_EFFICIENCY;
+            let need_wh = depth / 100.0 * inp.capacity_wh;
+            self.wanted = Some((need_wh / per_slot_wh).ceil().max(1.0) as usize);
+        }
+        let since = *self.since.get_or_insert(inp.now);
         let now_charge = |why: &str| {
             Some(Decision {
                 power_w,
@@ -94,9 +112,7 @@ impl ReserveRecharge {
         if window.is_empty() {
             return now_charge("no prices, charging at once");
         }
-        let need_wh = depth / 100.0 * inp.capacity_wh;
-        let per_slot_wh = f64::from(power_w) * (SLOT_SECS as f64 / 3600.0) * NET_EFFICIENCY;
-        let wanted = (need_wh / per_slot_wh).ceil().max(1.0) as usize;
+        let wanted = self.wanted.unwrap_or(1);
         window.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
         window.truncate(wanted);
         let in_cheap_slot = window
@@ -190,6 +206,27 @@ mod tests {
         assert_eq!(r.step(&cfg(), &inputs(15.0, &p, NOW + 120)), None);
         // 0.5 below again: a new cycle needs a full point first.
         assert_eq!(r.step(&cfg(), &inputs(14.5, &p, NOW + 180)), None);
+    }
+
+    #[test]
+    fn soc_flapping_across_a_quantization_step_does_not_flip_the_decision() {
+        // Live-observed limit cycle: the pack SoC reading alternated between
+        // 13.6667 % and 14.0000 % (bank average of integer per-pack
+        // percentages) while a cycle was active. The depth change altered
+        // how many cheap slots the cycle wanted (3 vs 2), and with the
+        // current quarter in the cheapest-3 but not the cheapest-2 the
+        // decision flipped every tick. Pinning `wanted` at cycle start
+        // keeps it stable for the whole quarter.
+        let mut r = ReserveRecharge::default();
+        // q0 (now) is the 3rd cheapest of the window: in the cheapest-3
+        // (wanted at cycle start, depth 1.33) but not the cheapest-2 (what
+        // depth 1.0 would want).
+        let p = prices([0.30, 0.28, 0.29, 0.40, 0.41, 0.42, 0.43, 0.44]);
+        for (i, soc) in [13.6667_f64, 14.0000].iter().cycle().take(10).enumerate() {
+            let d = r.step(&cfg(), &inputs(*soc, &p, NOW + i as u64 * 60));
+            assert!(d.is_some(), "soc {soc} at +{}s: decision must stay stable", i * 60);
+            assert_eq!(d.unwrap().power_w, 500);
+        }
     }
 
     #[test]

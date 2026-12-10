@@ -1108,7 +1108,9 @@ fn follow_house(
 /// What a tick knows about the world, for the daylight gate.
 #[derive(Debug, Clone, Copy)]
 struct GateCtx {
-    /// Sun above ~5° at the site's location (else the gate abstains).
+    /// Sun above ~5° at the site's location. After dark the gate pins PV at
+    /// zero and applies the same doze logic (no probes — nothing to
+    /// measure at night).
     sun_up: bool,
     /// The plan (plus overrides) wants the inverters off right now.
     planned_sleep: bool,
@@ -1139,6 +1141,13 @@ enum Gate {
 /// probes; a probe at `wake_pv_w` or above latches awake ("storing the
 /// surplus"), and the latch releases below `doze_pv_w`.
 ///
+/// After dark the same logic runs with PV pinned at zero — an idle, awake
+/// unit at night only burns the standby draw, so it dozes the same way;
+/// probing is skipped (nothing to harvest until dawn, and a work tick or
+/// the pre-wake window boots the unit anyway). Work, forced charge and
+/// schedule overrides always take the unit back: the gate only ever decides
+/// "nothing to do, inverters off", never what the setpoint is.
+///
 /// This replaces the two mirrored halves this used to be: waking a planned
 /// sleep onto strong PV, and dozing an idle unit when PV sinks under the
 /// overhead, are the same decision seen from the two states.
@@ -1164,16 +1173,24 @@ impl DaylightGate {
         pv_w: f64,
         now: u64,
     ) -> Gate {
-        if !sc.enabled || !ctx.sun_up {
+        if !sc.enabled {
             *self = Self::default();
             return Gate::Abstain;
         }
+        // After dark the PV is zero by definition: pin the reading so the
+        // doze logic below applies unchanged (idle at night burns the
+        // inverters' standby draw for nothing). Probes are skipped in the
+        // off-state — nothing to measure until dawn.
+        let pv_w = if ctx.sun_up { pv_w } else { 0.0 };
         if self.off {
             // Inverters off: only a probe can find new PV. Work to do (or a
             // slot about to start) boots them and hands back to the plan.
             if !ctx.idle || ctx.wake_soon {
                 *self = Self::default();
                 return Gate::Abstain;
+            }
+            if !ctx.sun_up {
+                return self.quiet(ctx, pv_w);
             }
             if now < self.probe_until {
                 return Gate::Run("probe: measuring PV".into());
@@ -1212,6 +1229,12 @@ impl DaylightGate {
             self.probe_until = 0;
         }
         if ctx.planned_sleep {
+            // After dark the plan's sleep needs no PV watch: nothing to
+            // harvest until dawn, and the pre-wake window boots the unit
+            // for its next slot.
+            if !ctx.sun_up {
+                return Gate::Abstain;
+            }
             // The plan wants sleep while the sun is up: probe hourly for
             // harvestable PV, unless the daylight mode has already decided.
             match sc.daylight.as_str() {
@@ -1233,8 +1256,9 @@ impl DaylightGate {
             return Gate::Abstain;
         }
         // Normal awake operation: doze an idle unit whose PV stays under
-        // the inverters' overhead. `daylight = "awake"` forbids that.
-        if sc.daylight == "awake" {
+        // the inverters' overhead. `daylight = "awake"` forbids that while
+        // the sun is up; after dark the unit sleeps in every mode.
+        if sc.daylight == "awake" && ctx.sun_up {
             return Gate::Run("wake: sun up, sleep only after dark".into());
         }
         if pv_w < sc.doze_pv_w {
@@ -1242,7 +1266,12 @@ impl DaylightGate {
             if now >= since + sc.doze_delay_secs {
                 self.off = true;
                 self.probe_hour = now / 3600;
-                return Gate::Doze(format!("doze: PV {pv_w:.0} W under the inverters' overhead"));
+                let why = if ctx.sun_up {
+                    format!("doze: PV {pv_w:.0} W under the inverters' overhead")
+                } else {
+                    "doze: night idle, inverters off until there is work".to_string()
+                };
+                return Gate::Doze(why);
             }
             return Gate::Abstain;
         }
@@ -1398,9 +1427,18 @@ fn compute_plan(
         .map(|(s, _)| *s)
         .filter(|s| schedule_slot(policy, *s) == Some(0x00))
         .collect();
-    let floor_percent = policy
-        .reserve_percent
-        .max(policy.absolute_min_percent - o.reserve_margin_percent);
+    // The reserve the planners plan against. Their discharge floor sits
+    // `reserve_margin` below it. With the reserve recharge enabled, dipping
+    // below the user reserve only triggers a recharge back up (pure churn:
+    // the planner sells the energy below the reserve and the reserve buys
+    // it again), so the margin is folded into the planner reserve instead
+    // and the plan may not cross below the user reserve at all.
+    let floor_percent = if policy.reserve_recharge.enabled {
+        policy.reserve_percent + o.reserve_margin_percent
+    } else {
+        policy.reserve_percent
+    }
+    .max(policy.absolute_min_percent - o.reserve_margin_percent);
     let max_soc_percent = if balancing { 100.0 } else { o.max_soc_percent };
     let charge_limit_w = f64::from(planning_charge_limit_w(policy, st));
     let discharge_limit_w = if policy.discharge_limit_w > 0 {
@@ -1472,6 +1510,7 @@ fn compute_plan(
             now,
             slot_secs: 900,
             sleep_min_slots: if policy.sleep.enabled { policy.sleep.min_slots } else { 0 },
+            idle_cost_w: policy.sleep.doze_pv_w,
             history: ctx.history_dir.as_deref().map(planner_history).unwrap_or_default(),
             estimated_from,
             pv_raw: pv_raw.clone(),
@@ -1524,6 +1563,7 @@ fn compute_plan(
             now,
             slot_secs: 900,
             sleep_min_slots: if policy.sleep.enabled { policy.sleep.min_slots } else { 0 },
+            idle_cost_w: policy.sleep.doze_pv_w,
         };
         if let Some(plan) = crate::dp::plan(&dp_in) {
             let mut w = plan.now_power_w;
@@ -1543,9 +1583,17 @@ fn compute_plan(
         capacity_wh,        // The planner's floor (reserve + margin) must never sit below the
         // defended absolute minimum, or the plan would schedule discharges
         // the per-tick defence then refuses.
-        reserve_percent: policy
-            .reserve_percent
-            .max(policy.absolute_min_percent - o.reserve_margin_percent),
+        // The planner's floor (reserve + margin) must never sit below the
+        // defended absolute minimum, or the plan would schedule discharges
+        // the per-tick defence then refuses. With the reserve recharge
+        // enabled the margin is folded in (see floor_percent above) so the
+        // plan never dips below the user reserve.
+        reserve_percent: if policy.reserve_recharge.enabled {
+            policy.reserve_percent + o.reserve_margin_percent
+        } else {
+            policy.reserve_percent
+        }
+        .max(policy.absolute_min_percent - o.reserve_margin_percent),
         reserve_margin_percent: o.reserve_margin_percent,
         max_soc_percent: if balancing { 100.0 } else { o.max_soc_percent },
         charge_limit_w,
@@ -2168,6 +2216,50 @@ mod tests {
         let busy = GateCtx { idle: false, ..asleep_ctx() };
         assert!(matches!(g.decide(&cfg, &busy, 0.0, t + 400), Gate::Abstain));
         assert!(matches!(g.decide(&cfg, &idle, 0.0, t + 401), Gate::Abstain));
+    }
+
+    #[test]
+    fn gate_dozes_an_idle_awake_unit_after_dark() {
+        // The night half of the thermostat: an awake unit with nothing to do
+        // only burns the inverters' standby draw, so it dozes exactly like a
+        // PV-underrun doze during the day — but without ever probing.
+        let cfg = crate::config::SleepConfig::default(); // 150 W doze, 300 s
+        let mut g = DaylightGate::default();
+        let night_idle = GateCtx { sun_up: false, planned_sleep: false, wake_soon: false, idle: true };
+        let t = T0;
+        assert!(matches!(g.decide(&cfg, &night_idle, 0.0, t), Gate::Abstain), "arming");
+        assert!(matches!(g.decide(&cfg, &night_idle, 0.0, t + 299), Gate::Abstain));
+        match g.decide(&cfg, &night_idle, 0.0, t + 300) {
+            Gate::Doze(why) => assert!(why.contains("night idle"), "{why}"),
+            other => panic!("expected Doze, got {other:?}"),
+        }
+        // An hour boundary at night is not a probe: it keeps dozing.
+        assert!(matches!(g.decide(&cfg, &night_idle, 0.0, t + 900), Gate::Doze(_)));
+        assert!(matches!(g.decide(&cfg, &night_idle, 0.0, t + 3700), Gate::Doze(_)), "no night probe");
+        // Work appears (e.g. a reserve-recharge quarter starts): hand back
+        // to the plan and re-arm from scratch once it is over.
+        let busy = GateCtx { idle: false, ..night_idle };
+        assert!(matches!(g.decide(&cfg, &busy, 0.0, t + 3800), Gate::Abstain), "work wakes it");
+        assert!(matches!(g.decide(&cfg, &night_idle, 0.0, t + 3801), Gate::Abstain), "re-arming");
+        assert!(matches!(g.decide(&cfg, &night_idle, 0.0, t + 4101), Gate::Doze(_)), "dozes again");
+    }
+
+    #[test]
+    fn gate_awake_mode_still_dozes_after_dark() {
+        // `daylight = "awake"` only forbids daytime dozing — the mode's own
+        // promise is "sleep only after dark".
+        let cfg = crate::config::SleepConfig { daylight: "awake".into(), ..Default::default() };
+        let mut g = DaylightGate::default();
+        let night_idle = GateCtx { sun_up: false, planned_sleep: false, wake_soon: false, idle: true };
+        assert!(matches!(g.decide(&cfg, &night_idle, 0.0, T0), Gate::Abstain), "arming");
+        assert!(matches!(g.decide(&cfg, &night_idle, 0.0, T0 + 300), Gate::Doze(_)), "night doze");
+        // By day the same mode still refuses the doze.
+        let mut g2 = DaylightGate::default();
+        let day_idle = GateCtx { sun_up: true, ..night_idle };
+        match g2.decide(&cfg, &day_idle, 0.0, T0) {
+            Gate::Run(why) => assert!(why.contains("sun up"), "{why}"),
+            other => panic!("expected Run, got {other:?}"),
+        }
     }
 
     #[test]

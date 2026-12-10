@@ -253,6 +253,12 @@ pub struct PlannerInput {
     /// Runs of battery-idle, PV-free slots of at least this length may become
     /// `Sleep` (inverters off). 0 disables sleep.
     pub sleep_min_slots: u32,
+    /// The inverters' standby draw (W) while they run. Slots that cannot
+    /// sleep burn this for nothing; built-in planners value it at the slot's
+    /// import price so micro-arbitrage below the awake cost loses to Sleep.
+    /// 0 keeps the legacy behaviour (standby not priced).
+    #[serde(default)]
+    pub idle_cost_w: f64,
 
     /// Recent history, for planners that learn (may be empty). The host
     /// passes what `history.jsonl` keeps.
@@ -395,6 +401,7 @@ mod tests {
             now: 0,
             slot_secs: 900,
             sleep_min_slots: 0,
+            idle_cost_w: 0.0,
             history: vec![],
             estimated_from: None,
             pv_raw: vec![],
