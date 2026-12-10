@@ -1,3 +1,32 @@
+## v0.22.0 — 2026-12-10
+
+- **Overview: illustrated power-flow diagram** — the energy-movement view is
+  now a diagram with images for grid, solar, battery, house and EV
+  (`web.flow_style: "illustrated"`, the default). Set it to `"simple"` to
+  keep the previous line-icon style.
+- **Plan tab: plugin planners appear in the Mode list** — a build with a
+  plugin planner applied (`policy.optimizer.planner`) no longer leaves the
+  selector with no matching option and an empty chart; every planner from
+  `/api/v1/planners` is offered, and plan messages use the planner's own
+  label.
+- **Plan tab: Auto and the manual modes keep the recorded chart** — the
+  chart is no longer cleared for modes that make no plan; it now draws the
+  recorded part (prices, battery power, PV, SoC) and says that nothing
+  right of "now" is predicted.
+- **Plugin planners describe themselves** — `Planner::description()` in
+  lce-planner-api (empty by default, not breaking); `/api/v1/planners`
+  carries it and the Plan tab adds one line per plugin planner under the
+  built-in explanations, in the planner's own words.
+- **Plan tab: the right apply label** — the apply message named every
+  planner but dp "quick plan"; it now uses the planner's label (Simple
+  plan, a plugin's label).
+- **The host chooses which planner the Plan tab recommends** —
+  `web.recommended_planner` (a planner id, default `"dp"`; configs saved
+  before the field load as `"dp"`). `/api/v1/planners` also returns
+  `"recommended"`, and the Mode list and the explanations mark that
+  planner. Empty, or an id that is not registered, marks none. See
+  `docs/PLANNER_PLUGINS.md`.
+
 ## v0.21.0 — 2026-12-10
 
 - **Flow graphic: watts below 1 kW** — the energy-movement diagram labels
