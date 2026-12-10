@@ -1111,6 +1111,25 @@ fn stream_frames_are_tagged_as_state() {
 }
 
 #[test]
+fn the_plan_selector_offers_registered_planners() {
+    // A planner registered beyond greedy/dp/simple (a plugin) must get an
+    // entry in the Plan tab's Mode list, or its plan can never be drawn.
+    let js = include_str!("../web/app.js");
+    assert!(
+        js.contains("\"optimize:\" + p.id"),
+        "the Mode list must add the planners from /api/v1/planners"
+    );
+    // `$` is getElementById: a "#" selector never matches anything.
+    assert!(!js.contains("$(\"#"), "$() takes an id, not a selector");
+    // Each plugin planner gets a line in its own words under the list.
+    let html = include_str!("../web/index.html");
+    assert!(html.contains("id=\"p_mode_plugins\""), "markup lost #p_mode_plugins");
+    assert!(js.contains("p.description"), "the plugin's description is not shown");
+    // Modes without a plan still draw the recorded part of the chart.
+    assert!(js.contains("recordedOnly: true"), "Auto must keep the recorded chart");
+}
+
+#[test]
 fn the_page_keeps_the_flow_diagram_and_charts() {
     // The graphical layer (energy-flow hero, battery fill, charts, device
     // tree) was lost once in a refactor; these ids are what draw it.

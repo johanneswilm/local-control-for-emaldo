@@ -698,6 +698,7 @@ impl WebServer {
                         serde_json::json!({
                             "id": e.id,
                             "label": e.label,
+                            "description": e.description(),
                             "order": e.order,
                             "settings": e.settings(),
                         })

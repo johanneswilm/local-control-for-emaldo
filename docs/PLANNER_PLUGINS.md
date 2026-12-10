@@ -70,6 +70,8 @@ pub trait Planner: Send + Sync {
     fn id(&self) -> &'static str;
     /// Human label for the UI (e.g. "Optimal (full)", "Quick", "Martin DP").
     fn label(&self) -> &'static str;
+    /// What it does and when to choose it, for the Plan tab ("" by default).
+    fn description(&self) -> &'static str { "" }
     /// Produce a 24–48 h plan from the given inputs. Pure: no side effects on
     /// the battery; the engine validates and applies the result.
     fn plan(&self, input: &PlannerInput) -> Result<Plan, PlannerError>;
