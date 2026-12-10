@@ -1604,17 +1604,21 @@ fn main() {
     }
     // Idle until enabled in the settings.
     extpv::start(store.clone(), telem.clone());
-    if cfg0.hardware.ev_enabled && !vendor_app_running() {
-        eprintln!(
-            "ev: {} @{} every {}s, auto {} (protocol taken from the vendor app, not yet field-tested)",
-            cfg0.hardware.ev_port,
-            cfg0.hardware.ev_baud,
-            cfg0.hardware.ev_poll_interval_secs,
-            cfg0.hardware.ev_charge_mode
-        );
-        // Front-panel IoT button (gpiochip0 line 27) can start charging; it
-        // re-checks the option per press, so it can be enabled live from the UI.
-        iot_button::start(store.clone(), telem.clone(), ev_hub.clone());
+    if !vendor_app_running() {
+        if cfg0.hardware.ev_enabled {
+            eprintln!(
+                "ev: {} @{} every {}s, auto {} (protocol taken from the vendor app, not yet field-tested)",
+                cfg0.hardware.ev_port,
+                cfg0.hardware.ev_baud,
+                cfg0.hardware.ev_poll_interval_secs,
+                cfg0.hardware.ev_charge_mode
+            );
+            // Front-panel IoT button (gpiochip0 line 27) can start charging; it
+            // re-checks the option per press, so it can be enabled live from the UI.
+            iot_button::start(store.clone(), telem.clone(), ev_hub.clone());
+        }
+        // Runs even with the charger off: it idles until "EV charger present"
+        // is ticked, which then takes effect without a restart.
         ev_ctrl::start(store.clone(), telem.clone(), state_dir.clone(), Some(bus.clone()), ev_rx);
     }
     if cfg0.solar.enabled {
