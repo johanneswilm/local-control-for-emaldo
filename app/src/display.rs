@@ -27,7 +27,7 @@
 //     power-off for the power-saving interval).
 
 use crate::backlight;
-use crate::config::Store as ConfigStore;
+use crate::config::{Config, Store as ConfigStore};
 use crate::font;
 use crate::panel::{self, Panel};
 use crate::telemetry::Store as TelemStore;
@@ -539,6 +539,9 @@ impl Renderer {
         let w = cv.xres as i32;
         let h = cv.yres as i32;
         let m = 26; // margin: the first ~24 px of the panel are not addressable
+        // The panel speaks the same units as the web page: one setting
+        // (web.flow_unit) for W, A and €/h (or kr/h).
+        let flow = FlowUnit::new(&self.cfg, st);
 
         // Charge/discharge and import/export directions are shown as filled
         // arrows because fmt_power renders magnitudes only. Convention:
@@ -581,9 +584,9 @@ impl Renderer {
         for (label, watts, dir) in rows {
             if dir != 0 {
                 cv.arrow(m, y, dir > 0);
-                cv.text(m + 22, y, &fmt_power(watts), true, true);
+                cv.text(m + 22, y, &flow.fmt(watts), true, true);
             } else {
-                cv.text(m, y, &fmt_power(watts), true, true);
+                cv.text(m, y, &flow.fmt(watts), true, true);
             }
             cv.text(m, y + 20, label, true, false);
             y += 64;
@@ -611,8 +614,8 @@ impl Renderer {
         right.push(("Addition", addition));
         let mut y = h / 4;
         for (label, watts) in right {
-            let txt = fmt_power(watts);
-            let tw = txt.len() as i32 * 16; // 8 px cell at scale 2
+            let txt = flow.fmt(watts);
+            let tw = txt.chars().count() as i32 * 16; // 8 px cell at scale 2; € is one char, three bytes
             cv.text(w - m - tw, y, &txt, true, true);
             let lw = label.len() as i32 * 8; // one 8 px cell per scale-1 char
             cv.text(w - m - lw, y + 20, label, true, false);
@@ -669,6 +672,98 @@ fn fmt_power(w: f64) -> String {
         format!("{a:.0} W")
     } else {
         format!("{:.1} kW", a / 1000.0)
+    }
+}
+
+/// The panel's flow figures follow the web setting `web.flow_unit`: watts
+/// (default), amps at 230 V, or cost per hour at the current price in the
+/// shown currency — one setting for panel and browser. Magnitudes only;
+/// the direction arrows are untouched. A cost unit without a known price
+/// reads as watts, as does anything unrecognised.
+struct FlowUnit {
+    kind: String,
+    price: Option<(f64, String)>, // per kWh in the shown currency, and that currency
+}
+
+impl FlowUnit {
+    fn new(cfg_store: &ConfigStore, st: &crate::telemetry::State) -> FlowUnit {
+        let cfg = cfg_store.get();
+        let kind = match cfg.web.flow_unit.as_str() {
+            "ampere" => "ampere",
+            "cost" => "cost",
+            _ => "watt",
+        }
+        .to_string();
+        let price = if kind == "cost" {
+            shown_price(&cfg, cfg_store, st)
+        } else {
+            None
+        };
+        FlowUnit { kind, price }
+    }
+
+    fn fmt(&self, w: f64) -> String {
+        let a = w.abs();
+        match self.kind.as_str() {
+            "ampere" => format!("{} A", trim_num(a / 230.0, 10.0)),
+            "cost" => match &self.price {
+                Some((p, cur)) => format!("{}{}", trim_num(a / 1000.0 * p, 100.0), cost_unit(cur)),
+                None => fmt_power(w),
+            },
+            _ => fmt_power(w),
+        }
+    }
+}
+
+/// The current slot's price for the panel: quarter-hour slot covering the
+/// latest state, else the newest known slot, converted to the shown
+/// currency at Nord Pool's day rate. Values are market-currency units
+/// until a rate is known — then read in the market currency, like the
+/// page does — and no price at all means None, which reads as watts.
+fn shown_price(cfg: &Config, cfg_store: &ConfigStore, st: &crate::telemetry::State) -> Option<(f64, String)> {
+    let now = st.updated_at;
+    let slot = st
+        .prices
+        .next_slots
+        .iter()
+        .find(|s| s.start <= now && now < s.start + 900)
+        .or_else(|| st.prices.next_slots.last())?;
+    let shown = cfg.prices.shown_currency().to_string();
+    let mut value = slot.eur_kwh;
+    if shown != cfg.prices.currency {
+        let dir = if cfg.paths.state_dir.is_empty() {
+            cfg_store.dir()
+        } else {
+            std::path::PathBuf::from(&cfg.paths.state_dir)
+        };
+        let date = crate::timectl::date_string(now as i64, cfg.prices.tz_offset_secs);
+        let rates = crate::prices::day_rates(
+            &dir,
+            &cfg.prices.area,
+            &shown,
+            std::slice::from_ref(&date),
+            crate::prices::fetch_url,
+        );
+        value *= *rates.get(&date)?;
+    }
+    Some((value, shown))
+}
+
+/// Big magnitudes read whole, smaller ones with two decimals and trailing
+/// zeros dropped: "10 A", "2.61 A", "0.2€/h".
+fn trim_num(mag: f64, whole_from: f64) -> String {
+    if mag >= whole_from {
+        format!("{mag:.0}")
+    } else {
+        format!("{mag:.2}").trim_end_matches('0').trim_end_matches('.').to_string()
+    }
+}
+
+fn cost_unit(currency: &str) -> String {
+    match currency {
+        "EUR" => "€/h".into(),
+        "SEK" | "DKK" | "NOK" => "kr/h".into(),
+        c => format!("{c}/h"),
     }
 }
 
@@ -863,6 +958,30 @@ impl<'a> Canvas<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panel_flow_figures_follow_the_web_unit() {
+        let watt = FlowUnit { kind: "watt".into(), price: None };
+        assert_eq!(watt.fmt(264.0), "264 W");
+        let amp = FlowUnit { kind: "ampere".into(), price: None };
+        assert_eq!(amp.fmt(600.0), "2.61 A");
+        assert_eq!(amp.fmt(-2300.0), "10 A"); // magnitudes; the arrow says which way
+        let cost = FlowUnit { kind: "cost".into(), price: Some((1.45, "SEK".into())) };
+        assert_eq!(cost.fmt(1000.0), "1.45kr/h");
+        let eur = FlowUnit { kind: "cost".into(), price: Some((0.2, "EUR".into())) };
+        assert_eq!(eur.fmt(1000.0), "0.2€/h");
+        // Cost without prices falls back to watts; anything unknown too.
+        let blind = FlowUnit { kind: "cost".into(), price: None };
+        assert_eq!(blind.fmt(264.0), "264 W");
+        let odd = FlowUnit { kind: "furlongs".into(), price: None };
+        assert_eq!(odd.fmt(264.0), "264 W");
+    }
+
+    #[test]
+    fn slash_and_euro_have_glyphs() {
+        assert_ne!(font::glyph('/'), font::glyph('?')); // not the hollow box
+        assert_ne!(font::glyph('€'), font::glyph('?'));
+    }
 
     #[test]
     fn ink_honours_the_1bpp_panel_polarity() {
