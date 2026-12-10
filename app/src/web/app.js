@@ -32,6 +32,9 @@ let planAppying = false;
 const app = {};
 let CFG = null;
 let PLANNERS = [];        // GET /api/v1/planners: id, label, declared settings
+// The planner to mark "(recommended)": web.recommended_planner, sent with
+// /api/v1/planners. "dp" (its default) until that answer arrives.
+let RECOMMENDED = "dp";
 let PLANNER_VALUES = {};  // policy.optimizer.planner_settings being edited
 
 // ---------------------------------------------------------------- plumbing
@@ -805,7 +808,7 @@ const MODE_HELP = {
 const PLAN_OPTIONS_BASIC = [
   ["auto", "Auto"],
   ["optimize:greedy", "Quick"],
-  ["optimize:dp", "Optimal (recommended)"],
+  ["optimize:dp", "Optimal"],
   ["optimize:simple", "Simple"],
 ];
 const PLAN_OPTIONS_ADV = PLAN_OPTIONS_BASIC.concat([
@@ -822,6 +825,7 @@ function planOptions(adv) {
     planOptsFetch = call("/api/v1/planners").then((r) => {
       if (r.ok && r.j && Array.isArray(r.j.planners)) {
         if (!PLANNERS.length) PLANNERS = r.j.planners;
+        if (typeof r.j.recommended === "string") RECOMMENDED = r.j.recommended;
         fillModeSelect();
       } else {
         planOptsFetch = null; // e.g. not signed in yet: ask again later
@@ -831,7 +835,14 @@ function planOptions(adv) {
   const extra = PLANNERS
     .filter((p) => !base.some(([v]) => v === "optimize:" + p.id))
     .map((p) => ["optimize:" + p.id, p.label]);
-  return base.slice(0, PLAN_OPTIONS_BASIC.length).concat(extra, base.slice(PLAN_OPTIONS_BASIC.length));
+  return base.slice(0, PLAN_OPTIONS_BASIC.length).concat(extra, base.slice(PLAN_OPTIONS_BASIC.length))
+    .map(([v, label]) => [v, v === "optimize:" + RECOMMENDED ? label + " (recommended)" : label]);
+}
+// "(recommended)" after the planner's name in the explanations, too.
+function markRecommended() {
+  document.querySelectorAll("#p_mode_explain .rec").forEach((el) => {
+    el.textContent = el.dataset.planner === RECOMMENDED ? " (recommended)" : "";
+  });
 }
 // One line per plugin planner under the Mode list, in its own words.
 function explainPluginPlanners() {
@@ -843,7 +854,10 @@ function explainPluginPlanners() {
     const line = document.createElement("p");
     const name = document.createElement("b");
     name.textContent = p.label;
-    line.append(name, " — " + (p.description || "an added planner; it does not describe itself."));
+    const rec = document.createElement("span");
+    rec.className = "rec";
+    rec.dataset.planner = p.id;
+    line.append(name, rec, " — " + (p.description || "an added planner; it does not describe itself."));
     box.appendChild(line);
   }
 }
@@ -880,13 +894,15 @@ function fillModeSelect(select) {
   const sel = $("p_mode");
   if (!sel) return;
   const opts = planOptions(advOn());
-  const have = Array.from(sel.options).map((o) => o.value);
-  const want = opts.map(([v]) => v);
+  // Labels count too: "(recommended)" can move once /api/v1/planners answers.
+  const have = Array.from(sel.options).map((o) => o.value + "|" + o.textContent);
+  const want = opts.map(([v, label]) => v + "|" + label);
   const same = have.length === want.length && want.every((v) => have.includes(v));
   if (!same) {
     const cur = sel.value;
     sel.innerHTML = opts.map(([v, label]) => `<option value="${v}">${label}</option>`).join("");
     explainPluginPlanners();
+    markRecommended();
     if (cur) sel.value = cur;
   }
   if (select !== undefined && document.activeElement !== sel) sel.value = select;
@@ -2894,6 +2910,7 @@ async function loadPlanners(selected) {
   const r = await call("/api/v1/planners");
   if (r.ok && r.j && Array.isArray(r.j.planners)) {
     PLANNERS = r.j.planners;
+    if (typeof r.j.recommended === "string") RECOMMENDED = r.j.recommended;
     for (const p of PLANNERS) {
       if (![...sel.options].some((o) => o.value === p.id)) sel.add(new Option(p.label, p.id));
     }

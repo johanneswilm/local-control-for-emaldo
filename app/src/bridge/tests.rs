@@ -1125,6 +1125,9 @@ fn the_plan_selector_offers_registered_planners() {
     let html = include_str!("../web/index.html");
     assert!(html.contains("id=\"p_mode_plugins\""), "markup lost #p_mode_plugins");
     assert!(js.contains("p.description"), "the plugin's description is not shown");
+    // "(recommended)" follows web.recommended_planner, not a fixed option.
+    assert!(js.contains("r.j.recommended"), "the recommendation must come from the host");
+    assert!(!html.contains("(recommended)"), "the page must not hard-code a recommendation");
     // Modes without a plan still draw the recorded part of the chart.
     assert!(js.contains("recordedOnly: true"), "Auto must keep the recorded chart");
 }

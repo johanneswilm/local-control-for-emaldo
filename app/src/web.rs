@@ -704,7 +704,14 @@ impl WebServer {
                         })
                     })
                     .collect();
-                let _ = respond_json(stream, 200, &serde_json::json!({ "planners": list }));
+                let _ = respond_json(
+                    stream,
+                    200,
+                    &serde_json::json!({
+                        "planners": list,
+                        "recommended": self.cfg.get().web.recommended_planner,
+                    }),
+                );
             }
             ("POST", "/api/v1/preview") => {
                 // Compute what a given model (greedy/dp) or "auto" would plan

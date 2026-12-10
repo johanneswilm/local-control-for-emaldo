@@ -77,6 +77,11 @@ pub struct WebConfig {
     /// "simple" (line icons). Served without a login, like `brand_name`.
     #[serde(default = "default_flow_style")]
     pub flow_style: String,
+    /// Planner id the Plan tab marks "(recommended)", e.g. "dp" (default) or
+    /// a plugin's id. Chosen by whoever builds or runs the unit, not by the
+    /// planner itself. Empty, or an id that is not registered: no mark.
+    #[serde(default = "default_recommended_planner")]
+    pub recommended_planner: String,
 }
 
 fn default_brand_name() -> String {
@@ -85,6 +90,10 @@ fn default_brand_name() -> String {
 
 fn default_flow_style() -> String {
     "illustrated".into()
+}
+
+fn default_recommended_planner() -> String {
+    "dp".into()
 }
 
 fn default_lan_cidrs() -> Vec<String> {
@@ -1356,6 +1365,7 @@ impl Default for WebConfig {
             lan_cidrs: default_lan_cidrs(),
             brand_name: default_brand_name(),
             flow_style: default_flow_style(),
+            recommended_planner: default_recommended_planner(),
             tls_cert: String::new(),
             tls_key: String::new(),
         }
@@ -1944,6 +1954,14 @@ mod profile_tests {
         old.as_object_mut().unwrap().remove("flow_style");
         let web: WebConfig = serde_json::from_value(old).unwrap();
         assert_eq!(web.flow_style, "illustrated");
+    }
+
+    #[test]
+    fn a_config_saved_before_recommended_planner_recommends_optimal() {
+        let mut old = serde_json::to_value(WebConfig::default()).unwrap();
+        old.as_object_mut().unwrap().remove("recommended_planner");
+        let web: WebConfig = serde_json::from_value(old).unwrap();
+        assert_eq!(web.recommended_planner, "dp");
     }
 
     #[test]
