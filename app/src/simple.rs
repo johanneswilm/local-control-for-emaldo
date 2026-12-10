@@ -69,12 +69,13 @@ fn value_at(series: &[(i64, f64)], t: i64, default: f64) -> f64 {
         .map_or(default, |(_, v)| *v)
 }
 
-/// Long quiet runs become sleep, as the user's sleep setting asks.
-fn mark_sleep(slots: &mut [PlanSlot], min_slots: usize) {
+/// Long quiet runs become sleep, as the user's sleep setting asks. Slots the
+/// schedule forces to charge or discharge stay awake.
+fn mark_sleep(slots: &mut [PlanSlot], min_slots: usize, forced: &[(i64, u8)]) {
     if min_slots == 0 {
         return;
     }
-    let quiet = |s: &PlanSlot| s.intent == Intent::Idle && s.pv_w < 50.0;
+    let quiet = |s: &PlanSlot| s.intent == Intent::Idle && s.pv_w < 50.0 && !forced.iter().any(|(t, _)| *t == s.start);
     for run in slots.chunk_by_mut(|a, b| quiet(a) == quiet(b)) {
         if run.len() >= min_slots && quiet(&run[0]) {
             run.iter_mut().for_each(|s| s.intent = Intent::Sleep);
@@ -142,7 +143,22 @@ impl api::Planner for SimplePlanner {
 
             let mut intent = Intent::Idle;
             let mut power = 0.0;
-            if input.forced_idle.contains(&start) {
+            let forced = input.forced.iter().find(|(t, _)| *t == start).map(|&(_, c)| c);
+            if let Some(c @ 1..=100) = forced {
+                // The schedule charges to c % here at full power.
+                let target = input.capacity_wh * c as f64 / 100.0;
+                if stored < target {
+                    intent = Intent::Charge;
+                    power = input.charge_limit_w.min((target - stored) / one_way / slot_h);
+                }
+            } else if let Some(c @ 129..=255) = forced {
+                // ... or discharges to (256 - c) %, never below the floor.
+                let target = (input.capacity_wh * (256 - c as u32) as f64 / 100.0).max(floor_wh);
+                if stored > target {
+                    intent = Intent::Discharge;
+                    power = -input.discharge_limit_w.min((stored - target) * one_way / slot_h);
+                }
+            } else if input.forced_idle.contains(&start) {
                 // The schedule pins this quarter-hour.
             } else if price <= charge_ceiling(level, stored, floor_wh, full_wh)
                 && room_w >= MIN_ACTION_W
@@ -178,7 +194,7 @@ impl api::Planner for SimplePlanner {
                 estimated: input.estimated_from.is_some_and(|from| start >= from),
             });
         }
-        mark_sleep(&mut slots, input.sleep_min_slots as usize);
+        mark_sleep(&mut slots, input.sleep_min_slots as usize, &input.forced);
 
         let now = &slots[0];
         let today = by_day[0];
@@ -290,6 +306,22 @@ mod tests {
         let plan = SimplePlanner.plan(&quiet).unwrap();
         assert_eq!(plan.slots[0].power_w, 0.0);
         assert!(intents(&plan, 1).iter().all(|i| *i == Intent::Sleep));
+    }
+
+    #[test]
+    fn forced_slots_are_simulated_and_planned_around() {
+        // Mid price all day, so Simple would only hold.
+        let mut day = input([0.31, 0.31, 0.31], 50.0);
+        // Discharge to 20 % in the first two slots; charge to 100 % at slot
+        // 40, above the 95 % Simple fills to by itself.
+        day.forced = vec![(0, 236), (900, 236), (40 * 900, 100)];
+        let plan = SimplePlanner.plan(&day).unwrap();
+        assert_eq!(plan.slots[0].intent, Intent::Discharge);
+        assert!(plan.slots[0].power_w <= -3999.0, "{}", plan.slots[0].power_w);
+        assert_eq!(plan.slots[40].intent, Intent::Charge);
+        // Unforced, a 50 % pack at a flat price is never discharged.
+        let plain = SimplePlanner.plan(&input([0.31, 0.31, 0.31], 50.0)).unwrap();
+        assert_ne!(plain.slots[0].intent, Intent::Discharge);
     }
 
     #[test]

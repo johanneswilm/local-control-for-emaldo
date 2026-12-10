@@ -1427,6 +1427,15 @@ fn compute_plan(
         .map(|(s, _)| *s)
         .filter(|s| schedule_slot(policy, *s) == Some(0x00))
         .collect();
+    // Charge-to / discharge-to overrides: the host runs them whatever the
+    // plan says, so planners that can should plan around them.
+    let forced_actions: Vec<(i64, u8)> = prices
+        .iter()
+        .filter_map(|(s, _)| match schedule_slot(policy, *s) {
+            Some(c @ (1..=100 | 129..=255)) => Some((*s, c)),
+            _ => None,
+        })
+        .collect();
     // The reserve the planners plan against. Their discharge floor sits
     // `reserve_margin` below it. With the reserve recharge enabled, dipping
     // below the user reserve only triggers a recharge back up (pure churn:
@@ -1506,6 +1515,7 @@ fn compute_plan(
             // switch (follow-house change); until then PV surplus is stored.
             pv_routing: false,
             forced_idle: forced_idle.clone(),
+            forced: forced_actions.clone(),
             ev_slots,
             now,
             slot_secs: 900,
@@ -1521,7 +1531,8 @@ fn compute_plan(
                 o.planner_settings.get(planner),
             ),
         };
-        let (plan, used) = crate::planners::run(planner, &pin);
+        let (mut plan, used) = crate::planners::run(planner, &pin);
+        overlay_forced(&mut plan, &forced_actions, charge_limit_w, discharge_limit_w);
         if !plan.slots.is_empty() {
             let mut w = plan.now_power_w;
             if w < 0 && st.battery.soc_percent <= discharge_floor(policy) {
@@ -1557,6 +1568,7 @@ fn compute_plan(
             wear_eur_per_kwh: o.wear_eur_per_kwh,
             self_consumption_w,
             forced_idle: &forced_idle,
+            forced: &forced_actions,
             ev_slots: &ev_slots,
             sell_from_battery: o.sell_from_battery,
             estimated_from,
@@ -1614,6 +1626,7 @@ fn compute_plan(
         // are enforced live per tick instead — they depend on the SOC at
         // the time, which the plan cannot know).
         forced_idle: &forced_idle,
+        forced: &forced_actions,
         estimated_from: st
             .prices
             .next_slots
@@ -1632,6 +1645,36 @@ fn compute_plan(
         w = 0;
     }
     (w, plan.reason.clone(), plan)
+}
+
+/// The built-in planners simulate the charge-to / discharge-to override
+/// slots (`PlannerInput::forced`), and a plugin may. A plugin that ignores them plans
+/// its own action there; where that action goes the wrong way, show what the
+/// host will really do (full power towards the target). An idle slot is left
+/// alone: it is also what a planner shows for a target already reached.
+fn overlay_forced(plan: &mut crate::optimizer::Plan, forced: &[(i64, u8)], charge_w: f64, discharge_w: f64) {
+    use crate::optimizer::Intent;
+    for s in plan.slots.iter_mut() {
+        if let Some((_, c)) = forced.iter().find(|(t, _)| *t == s.start) {
+            let up = (1..=100).contains(c);
+            let agrees = match s.intent {
+                Intent::Idle => true,
+                Intent::Charge | Intent::SelfUse => up,
+                Intent::Discharge => !up,
+                _ => false,
+            };
+            if agrees {
+                continue;
+            }
+            if up {
+                s.intent = crate::optimizer::Intent::Charge;
+                s.power_w = charge_w;
+            } else {
+                s.intent = crate::optimizer::Intent::Discharge;
+                s.power_w = -discharge_w;
+            }
+        }
+    }
 }
 
 /// Map an override slot code to the action string for `compute_setpoint`.
