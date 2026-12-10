@@ -37,6 +37,11 @@ impl Entry {
     pub fn settings(&self) -> Vec<api::SettingSpec> {
         (self.make)().settings()
     }
+
+    /// The planner's own description for the Plan tab.
+    pub fn description(&self) -> &'static str {
+        (self.make)().description()
+    }
 }
 
 /// All planners the host knows about, built-in first.
@@ -424,6 +429,9 @@ mod tests {
         fn label(&self) -> &'static str {
             "Test (settings)"
         }
+        fn description(&self) -> &'static str {
+            "Greedy with one setting, for the tests."
+        }
         fn settings(&self) -> Vec<api::SettingSpec> {
             vec![api::SettingSpec {
                 key: "terminal_value".into(),
@@ -452,6 +460,15 @@ mod tests {
         assert!(settings_for("http://127.0.0.1:8099").is_empty());
         assert!(settings_for("does-not-exist").is_empty());
         assert_eq!(settings_for("test-settings")[0].key, "terminal_value");
+    }
+
+    #[test]
+    fn a_planner_describes_itself_through_the_registry() {
+        let reg = registry();
+        let get = |id: &str| reg.iter().find(|e| e.id == id).unwrap().description();
+        assert_eq!(get("test-settings"), "Greedy with one setting, for the tests.");
+        // The built-ins are explained by the page itself.
+        assert_eq!(get("greedy"), "");
     }
 
     #[test]

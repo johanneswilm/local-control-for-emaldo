@@ -315,6 +315,11 @@ pub trait Planner: Send + Sync {
     fn id(&self) -> &'static str;
     /// Human-readable label for the UI.
     fn label(&self) -> &'static str;
+    /// One or two plain sentences for the Plan tab: what this planner does
+    /// and when to choose it. Empty by default (the UI then says so).
+    fn description(&self) -> &'static str {
+        ""
+    }
     /// Build a plan from the inputs. Must be pure: no hardware side effects.
     fn plan(&self, input: &PlannerInput) -> Result<Plan, PlannerError>;
     /// Settings the user may change for this planner. The host shows them in

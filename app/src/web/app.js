@@ -805,7 +805,7 @@ const MODE_HELP = {
 const PLAN_OPTIONS_BASIC = [
   ["auto", "Auto"],
   ["optimize:greedy", "Quick"],
-  ["optimize:dp", "Optimal"],
+  ["optimize:dp", "Optimal (recommended)"],
   ["optimize:simple", "Simple"],
 ];
 const PLAN_OPTIONS_ADV = PLAN_OPTIONS_BASIC.concat([
@@ -832,6 +832,20 @@ function planOptions(adv) {
     .filter((p) => !base.some(([v]) => v === "optimize:" + p.id))
     .map((p) => ["optimize:" + p.id, p.label]);
   return base.slice(0, PLAN_OPTIONS_BASIC.length).concat(extra, base.slice(PLAN_OPTIONS_BASIC.length));
+}
+// One line per plugin planner under the Mode list, in its own words.
+function explainPluginPlanners() {
+  const box = $("p_mode_plugins");
+  if (!box) return;
+  box.textContent = "";
+  for (const p of PLANNERS) {
+    if (PLAN_OPTIONS_BASIC.some(([v]) => v === "optimize:" + p.id)) continue;
+    const line = document.createElement("p");
+    const name = document.createElement("b");
+    name.textContent = p.label;
+    line.append(name, " — " + (p.description || "an added planner; it does not describe itself."));
+    box.appendChild(line);
+  }
 }
 // Mode key ("auto"/"optimize"/"idle"/...) from a combined selector value.
 function planOptMode(v) { return (v || "").split(":")[0]; }
@@ -872,6 +886,7 @@ function fillModeSelect(select) {
   if (!same) {
     const cur = sel.value;
     sel.innerHTML = opts.map(([v, label]) => `<option value="${v}">${label}</option>`).join("");
+    explainPluginPlanners();
     if (cur) sel.value = cur;
   }
   if (select !== undefined && document.activeElement !== sel) sel.value = select;
@@ -1441,7 +1456,8 @@ async function refreshPlanView() {
   const applied = appliedPlanner();
   const matches = mode === appliedMode && (mode !== "optimize" || planner === applied);
   if (mode !== "optimize") {
-    showPlanMessage("This model doesn't allow for predicted outcomes. Switch to a Cost optimizer plan to see what it would do over the next 48 hours.");
+    // No plan to show, but the recorded history and the prices still are.
+    renderPlanner({ policy: { plan: { slots: [] }, mode }, recordedOnly: true });
     return;
   }
   if (matches && snap && snap.policy && snap.policy.plan && snap.policy.plan.slots && snap.policy.plan.slots.length) {
@@ -1767,7 +1783,8 @@ function renderPlanner(st) {
   if (!svg) return;
   const note = document.getElementById("planner_note");
   const plan = (st.policy && st.policy.plan && st.policy.plan.slots) || [];
-  if (!plan.length) { svg.innerHTML = ""; if (note) note.textContent = "No plan yet — the Cost Optimizer builds one when prices and PV forecast are available (set the mode to “Cost Optimizer”)."; return; }
+  const recordedOnly = !!st.recordedOnly;
+  if (!plan.length && !recordedOnly) { svg.innerHTML = ""; if (note) note.textContent = "No plan yet — the Cost Optimizer builds one when prices and PV forecast are available (set the mode to “Cost Optimizer”)."; return; }
   const lst = window.LASTSTATE;
   const now = Date.now() / 1000;
   const prices = lst && lst.prices;
@@ -1854,7 +1871,7 @@ function renderPlanner(st) {
   const socStyle = 'stroke="#eaf6f1" stroke-width="1.6" opacity="0.85"';
   g += gappedLines(past.map((b) => ({ t: b.t, v: b.soc })), step * 2, x, yS, socStyle);
   let projected = [];
-  if (to > now && lst && lst.battery && lst.battery.capacity_wh > 0) {
+  if (to > now && lst && lst.battery && lst.battery.capacity_wh > 0 && !recordedOnly) {
     const cap = lst.battery.capacity_wh;
     let wh = cap * (lst.battery.soc_percent || 0) / 100;
     projected = [{ t: Math.max(from, now), v: lst.battery.soc_percent || 0 }];
@@ -1864,6 +1881,8 @@ function renderPlanner(st) {
       projected.push({ t: s.start + 900, v: wh * 100 / cap });
     });
     g += gappedLines(projected, 1800, x, yS, socStyle + ' stroke-dasharray="5 4"');
+  }
+  if (projected.length || past.length) {
     [0, 50, 100].forEach((v) => {
       g += '<text x="' + (W - 4) + '" y="' + (yS(v) + 3).toFixed(1) + '" fill="#eaf6f1" font-size="8" text-anchor="end" opacity="0.6">' + v + "%</text>";
     });
@@ -1876,7 +1895,9 @@ function renderPlanner(st) {
   svg.innerHTML = g;
   if (note) {
     note.textContent = "Buying price " + pmin.toFixed(2) + "–" + pmax.toFixed(2) + " " + priceUnit() + "/kWh · " + exchangeNote()
-      + " · left of “now” is recorded, right is planned · battery %: solid recorded, dashed projected"
+      + (recordedOnly
+        ? " · recorded only: this mode makes no plan, so nothing right of “now” is predicted. Choose a Cost optimizer plan to see one"
+        : " · left of “now” is recorded, right is planned · battery %: solid recorded, dashed projected")
       + (line.some((p) => p.estimated) ? " · dotted prices are ESTIMATED" : "")
       + (PLANHIST.error ? " · " + PLANHIST.error : "");
   }
@@ -3040,7 +3061,7 @@ async function applyPolicy() {
   // policy loop uses it. Dotted key updates just this field.
   // The current choice, so the apply message is right even when the planner
   // was already saved (set_mode below carries it for the driver role).
-  const appLabel = planner === "dp" ? "full optimal plan" : "quick plan";
+  const appLabel = planLabel(planner);
   // Driver role: save only the planner through the config (the set_mode
   // command below carries the mode+planner together). Bridge role: the
   // policy command saves both into the driver table.
