@@ -274,7 +274,7 @@ The Plan tab marks one planner "(recommended)": `web.recommended_planner`
 unit does, e.g. a build that includes a plugin:
 
 ```json
-"web": { "recommended_planner": "emaldo-planner" }
+"web": { "recommended_planner": "veksel" }
 ```
 
 An empty value, or an id that is not registered, marks none.
