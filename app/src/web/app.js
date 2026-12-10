@@ -885,7 +885,7 @@ let planOptsFetch = null;
 // Idle / Charge / Discharge are not plans: they stay out of the list, which
 // shows one only while it is the applied mode (set over MQTT or the API), so
 // the list never claims a mode the battery is not in.
-function planOptions() {
+function planOptions(adv) {
   const manual = PLAN_OPTIONS_ADV.slice(PLAN_OPTIONS_BASIC.length);
   const current = typeof appliedMode === "function" ? appliedMode() : "";
   const base = PLAN_OPTIONS_BASIC.concat(manual.filter(([v]) => v === current));
@@ -961,7 +961,7 @@ function setAdv(on) {
 function fillModeSelect(select) {
   const sel = $("p_mode");
   if (!sel) return;
-  const opts = planOptions();
+  const opts = planOptions(advOn());
   // Labels count too: "(recommended)" can move once /api/v1/planners answers.
   const have = Array.from(sel.options).map((o) => o.value + "|" + o.textContent);
   const want = opts.map(([v, label]) => v + "|" + label);
@@ -1396,7 +1396,7 @@ function converting() {
 
 function priceUnit() {
   const currency = converting() ? FX.currency : marketCurrency();
-  return currency === "SEK" ? "kr" : currency;
+  return currency === "SEK" || currency === "DKK" ? "kr" : currency;
 }
 // `rate` is the delivery day's own rate when the caller has it.
 function toShownPrice(value, rate) { return converting() ? value * (rate || FX.rate) : value; }
@@ -1421,21 +1421,33 @@ function exchangeNote() {
 const EUR_SETTINGS = ["cfg_tariff_markup", "cfg_tariff_hourly_extra", "cfg_tariff_export_fee",
   "cfg_tariff_export_floor", "cfg_wear", "cfg_opt_spread"];
 
+// Money fields are stored in EUR but entered and shown in the display
+// currency. data-eur keeps the stored value, data-rate the rate shown with.
+function moneyRate() { return converting() ? FX.rate : 1; }
 function updateKrHints() {
+  const r = moneyRate();
   for (const id of EUR_SETTINGS) {
-    const input = $(id);
-    if (!input) continue;
-    let hint = $(id + "_kr");
-    if (!hint) {
-      hint = document.createElement("div");
-      hint.id = id + "_kr";
-      hint.className = "muted small";
-      input.insertAdjacentElement("afterend", hint);
-      input.addEventListener("input", updateKrHints);
+    const el = $(id);
+    if (!el) continue;
+    if (!el.dataset.wired) {
+      el.dataset.wired = "1";
+      el.addEventListener("input", () => {
+        const v = parseFloat(el.value);
+        if (isFinite(v)) el.dataset.eur = v / (parseFloat(el.dataset.rate) || 1);
+      });
     }
-    const value = parseFloat(input.value);
-    hint.textContent = converting() && isFinite(value) ? "≈ " + (value * FX.rate).toFixed(3) + " " + priceUnit() + "/kWh" : "";
+    const eur = el.dataset.eur !== undefined ? parseFloat(el.dataset.eur) : parseFloat(el.value);
+    if (!isFinite(eur)) continue;
+    el.dataset.eur = eur;
+    el.dataset.rate = r;
+    el.value = +(eur * r).toFixed(4);
   }
+  document.querySelectorAll(".cur").forEach((e) => { e.textContent = priceUnit(); });
+}
+function moneyEur(id, d) {
+  const el = $(id);
+  const v = el ? parseFloat(el.value) : NaN;
+  return isNaN(v) ? d : v / (parseFloat(el.dataset.rate) || 1);
 }
 
 // ---------------------------------------------------------------- saved today
@@ -1543,7 +1555,7 @@ function renderPolicy(o, bridgeSnap) {
 // settings document being loaded. Falls back to the config copy.
 function appliedPlanner() {
   const fromStatus = snap && snap.policy && snap.policy.planner;
-  if (fromStatus && planOptions().some(([v]) => v === "optimize:" + fromStatus)) return fromStatus;
+  if (fromStatus && planOptions(false).some(([v]) => v === "optimize:" + fromStatus)) return fromStatus;
   if (lastAppliedPlanner) return lastAppliedPlanner;
   return (CFG && CFG.policy && CFG.policy.optimizer && CFG.policy.optimizer.planner) || "greedy";
 }
@@ -2588,6 +2600,7 @@ function renderOverrideState() {
     $("cancel-override").textContent = manual ? "Clear schedule" : "Cancel override";
   }
   if (typeof redrawPlan === "function" && PLANHIST.plan) redrawPlan();
+  renderSetupOverview();
 }
 async function cancelOverride() {
   const manual = appliedPlanOption() === "schedule";
@@ -2869,7 +2882,6 @@ function fillSettingsFields(CFG) {
   $("cfg_tariff_hourly_extra").value = tf.hourly_extra_eur_kwh ?? 0;
   $("cfg_tariff_vat").value = tf.vat_rate ?? 0;
   $("cfg_tariff_vat_import").checked = tf.vat_on_import !== false;
-  if ($("cfg_grid_company")) $("cfg_grid_company").value = tf.grid_company || "";
   $("cfg_tariff_export_fee").value = tf.export_fee_eur_kwh ?? 0;
   $("cfg_tariff_export_floor").value = tf.export_floor_eur_kwh ?? 0;
   PLANNER_VALUES = JSON.parse(JSON.stringify(op.planner_settings || {}));
@@ -2924,6 +2936,121 @@ function fillSettingsFields(CFG) {
   // applied cap (0 = no cap, shown as an empty "no limit" field).
   if ($("p_charge")) $("p_charge").value = po.charge_limit_w ?? 0;
   if ($("p_discharge")) $("p_discharge").value = po.discharge_limit_w ?? 0;
+  if ($("cfg_charge_limit")) $("cfg_charge_limit").value = po.charge_limit_w ?? 0;
+  if ($("cfg_discharge_limit")) $("cfg_discharge_limit").value = po.discharge_limit_w ?? 0;
+  if ($("cfg_prices_tz_auto")) $("cfg_prices_tz_auto").checked = pr.tz_auto !== false;
+  if ($("cfg_grid_company")) $("cfg_grid_company").value = ((po.optimizer || {}).tariff || {}).grid_company || "";
+  if ($("set_tz_text")) $("set_tz_text").textContent = pr.tz_auto !== false
+    ? "Automatic" : "Fixed at UTC" + ((pr.tz_offset_secs || 0) >= 0 ? "+" : "") + ((pr.tz_offset_secs || 0) / 3600) + " (Expert)";
+  // The fields above hold EUR; show them in the display currency.
+  EUR_SETTINGS.forEach((id) => { const el = $(id); if (el) delete el.dataset.eur; });
+  updateKrHints();
+  renderLimitsSummary(po);
+  renderSetupOverview();
+}
+
+// Plan tab: the limits are set in Settings; one line says what they are.
+function renderLimitsSummary(po) {
+  const el = $("p_limits_summary");
+  if (!el || ROLE === "bridge") return;
+  const op = po.optimizer || {};
+  const lim = (w) => (w > 0 ? w + " W" : "no limit");
+  el.innerHTML = "Reserve <b>" + (po.reserve_percent ?? 15) + " %</b> · never below <b>" + (po.absolute_min_percent ?? 10) + " %</b> · charge "
+    + lim(po.charge_limit_w || 0) + ", discharge " + lim(po.discharge_limit_w || 0) + " · selling battery energy <b>" + (op.sell_from_battery ? "on" : "off")
+    + '</b> — <a data-goto="battery">change in Settings</a>';
+  el.querySelector("a").addEventListener("click", () => openSettingsSection("battery"));
+}
+
+function openSettingsSection(sec) {
+  openTab("settings", true);
+  showSetSec(sec);
+}
+function showSetSec(sec) {
+  document.querySelectorAll("#set_tabs button").forEach((b) => b.classList.toggle("on", b.dataset.sec === sec));
+  document.querySelectorAll("#set_card .set-sec").forEach((d) => { d.hidden = d.id !== "sec_" + sec; });
+  const save = $("set_save_row");
+  if (save) save.hidden = sec === "limits";
+  if (sec === "prices") loadOwners($("cfg_prices_area").value).then((l) => {
+    if (l === null) msg("eds_msg", "The list of grid companies could not be loaded now; type the name.", "warn");
+    else showSeFee();
+  });
+}
+
+// "Your setup": what the unit is set up to do, in sentences, and what looks wrong.
+function renderSetupOverview() {
+  const box = $("set_overview");
+  if (!box || !CFG || ROLE === "bridge") return;
+  const po = CFG.policy || {}, op = po.optimizer || {}, tf = op.tariff || {}, pr = CFG.prices || {}, so = CFG.solar || {}, m = CFG.mqtt || {}, hw = CFG.hardware || {};
+  const lines = [];
+  const link = (sec, text) => '<a data-goto="' + sec + '">' + text + "</a>";
+  const opt = appliedPlanOption();
+  if (opt === "schedule") lines.push("The battery follows your <b>manual schedule</b>. " + '<a data-tab="schedule">Schedule</a>');
+  else if (appliedMode() === "optimize") lines.push("<b>" + esc(planLabel(appliedPlanner()).replace(/ plan$/, "")) + "</b> plans the battery for the lowest bill. " + '<a data-tab="plan">Plan</a>');
+  else lines.push("The battery follows its <b>own built-in behaviour</b> (" + esc(MODE_NAME[appliedMode()] || appliedMode()) + "); nothing plans around prices. " + '<a data-tab="plan">Plan</a>');
+  lines.push("Keeps <b>" + (po.reserve_percent ?? 15) + " %</b> in reserve and never goes below <b>" + (po.absolute_min_percent ?? 10) + " %</b>. "
+    + (op.sell_from_battery ? "May sell battery energy to the grid." : "Does not sell battery energy to the grid.") + " " + link("battery", "Battery"));
+  if (pr.enabled) {
+    lines.push("Prices: <b>" + esc(pr.area || "?") + "</b>, shown in " + esc(priceUnit() === "kr" ? (FX.currency || "kr") : priceUnit())
+      + (tf.enabled ? ", with the " + esc({ dk: "Danish", se: "Swedish", fi: "Finnish" }[tf.preset] || "custom") + " tariff"
+        + ((tf.hourly_grid_eur || []).length ? " and the hourly tariff of " + esc(tf.grid_company || "the grid company")
+          : tf.grid_company ? " (grid company " + esc(tf.grid_company) + ")" : "") : ", spot only (no tariff)") + ". " + link("prices", "Prices"));
+  } else lines.push("Prices are <b>off</b>. " + link("prices", "Prices"));
+  const strings = so.strings || [];
+  const kwp = strings.reduce((a, s) => a + (s.panels || 0) * (s.panel_wp || 0), 0) / 1000;
+  lines.push(so.enabled && strings.length
+    ? "Solar: <b>" + strings.length + " string" + (strings.length === 1 ? "" : "s") + ", " + kwp.toFixed(1) + " kWp</b>. " + link("solar", "Solar")
+    : "No solar forecast. " + link("solar", "Solar"));
+  const extras = [];
+  if (m.broker_url) extras.push("Home Assistant over MQTT");
+  if (hw.ev_enabled !== false) extras.push("EV charger");
+  if (CFG.external_pv && CFG.external_pv.enabled) extras.push("external solar inverter");
+  if (!(po.sleep && po.sleep.enabled === false)) extras.push("inverters sleep in quiet hours");
+  if (extras.length) lines.push("Also: " + extras.join(", ") + ". " + link("integrations", "Integrations"));
+  box.innerHTML = lines.map((l) => "<p>" + l + "</p>").join("");
+  // Checks.
+  const checks = [];
+  if (!pr.enabled && appliedMode() === "optimize") checks.push(["prices", "Prices are off, so the planner has nothing to plan with."]);
+  if (pr.enabled && !pr.area) checks.push(["prices", "No price area is set."]);
+  if (!so.latitude && !so.longitude) checks.push(["prices", "No location: look up the address so the solar forecast and sunrise are right."]);
+  if (so.enabled && !strings.length) checks.push(["solar", "The solar forecast is on but no panel string is set."]);
+  if (pr.enabled && (!tf.enabled || (!(tf.import_markup_eur_kwh > 0) && !(tf.hourly_grid_eur || []).length)))
+    checks.push(["prices", "The tariff adds nothing to the spot price, so the planner sees prices far below your bill."]);
+  if ((po.reserve_percent ?? 15) < (po.absolute_min_percent ?? 10)) checks.push(["battery", "The reserve is below the absolute minimum."]);
+  if (pr.tz_auto === false && (pr.tz_offset_secs || 0) !== -new Date().getTimezoneOffset() * 60)
+    checks.push(["expert", "The fixed time-zone offset differs from this browser's clock (summer time?)."]);
+  const ul = $("set_checks");
+  ul.innerHTML = checks.length
+    ? checks.map(([sec, t]) => "<li>" + esc(t) + " " + link(sec, "Fix") + "</li>").join("")
+    : '<li class="ok">No problems found in these settings.</li>';
+  document.querySelectorAll("#set_overview_card a[data-goto]").forEach((a) => a.addEventListener("click", () => {
+    if (a.dataset.goto === "expert" && !advOn()) setAdv(true);
+    showSetSec(a.dataset.goto);
+    $("set_card").scrollIntoView({ behavior: "smooth" });
+  }));
+  document.querySelectorAll("#set_overview_card a[data-tab]").forEach((a) => a.addEventListener("click", () => openTab(a.dataset.tab, true)));
+}
+
+// Price area from a geocoded place: the country from the name, the area
+// from the coordinates (DK1/DK2 split at the Great Belt; Swedish areas by
+// latitude, roughly). Only a suggestion: the user confirms.
+function suggestArea(name, lat, lon) {
+  const n = (name || "").toLowerCase();
+  if (/danmark|denmark/.test(n)) return lon < 11.0 ? "DK1" : "DK2";
+  if (/sverige|sweden/.test(n)) return lat >= 65.5 ? "SE1" : lat >= 61.5 ? "SE2" : lat >= 57.3 ? "SE3" : "SE4";
+  if (/suomi|finland/.test(n)) return "FI";
+  return "";
+}
+function showAreaSuggestion(area) {
+  const el = $("set_area_hint");
+  if (!el || !area) return;
+  if (($("cfg_prices_area").value || "").toUpperCase() === area) { el.textContent = "Matches the address."; return; }
+  el.innerHTML = "The address suggests <b>" + area + '</b>. <a id="use_area">Use it</a>';
+  $("use_area").addEventListener("click", () => {
+    $("cfg_prices_area").value = area;
+    if ($("cfg_tariff_preset").value === "custom") { $("cfg_tariff_preset").value = area.slice(0, 2).toLowerCase(); applyTariffPreset(); }
+    updateDkRow();
+    el.textContent = "Set to " + area + " — press Save settings.";
+  });
 }
 
 // Grid companies offered as suggestions for the area's country; any other
@@ -3029,7 +3156,6 @@ function attachPickList(input, names) {
   });
 }
 
-const SEK_PER_EUR_GUESS = 11.0;
 function sekPerEur() { return FX.currency === "SEK" && FX.rate ? FX.rate : SEK_PER_EUR_GUESS; }
 function showSeFee() {
   if (!($("cfg_prices_area").value || "").toUpperCase().startsWith("SE")) return;
@@ -3038,7 +3164,8 @@ function showSeFee() {
   if (c.ore_kwh == null) { msg("eds_msg", "Ei lists no per-kWh fee for this area (it may charge by power instead); use your bill."); return; }
   $("eds_msg").innerHTML = "Ei: " + esc(seMarkupText(c)) + '. <a id="use_se_fee">Put it in Import markup</a>';
   $("use_se_fee").addEventListener("click", () => {
-    $("cfg_tariff_markup").value = +((c.ore_kwh + SE_TAX_AND_RETAIL_ORE) / 100 / sekPerEur()).toFixed(4);
+    const el = $("cfg_tariff_markup");
+    el.dataset.eur = (c.ore_kwh + SE_TAX_AND_RETAIL_ORE) / 100 / sekPerEur();
     updateKrHints();
     msg("eds_msg", "Import markup set from Ei's figures; check it against your bill and press Save settings.");
   });
@@ -3103,6 +3230,15 @@ async function saveSettings() {
   if (!CFG) return;
   readPlannerSettings();
   const c = JSON.parse(JSON.stringify(CFG));
+  // The schedule and the mode may have changed since this page loaded the
+  // settings; keep the engine's current ones instead of the old copy.
+  const fresh = await call("/api/v1/config");
+  if (fresh.ok && fresh.j && fresh.j.policy) {
+    for (const k of ["mode", "manual_schedule", "override_slots", "override_repeat", "override_until", "override_high",
+      "override_low", "override_default", "override_set_by", "override_set_at"]) {
+      if (k in fresh.j.policy) c.policy[k] = fresh.j.policy[k];
+    }
+  }
   const b = (id) => $(id).value === "true";
   const n = (id, d) => { const v = parseFloat($(id).value); return isNaN(v) ? d : v; };
   c.mqtt = Object.assign(c.mqtt || {}, {
@@ -3118,6 +3254,7 @@ async function saveSettings() {
     currency: $("cfg_prices_currency").value,
     display_currency: $("cfg_prices_display") ? $("cfg_prices_display").value : "",
     tz_offset_secs: n("cfg_prices_tz", 3600),
+    tz_auto: $("cfg_prices_tz_auto") ? $("cfg_prices_tz_auto").checked : true,
     refresh_secs: n("cfg_prices_refresh", 21600),
   });
   const so = c.solar || {};
@@ -3130,6 +3267,8 @@ async function saveSettings() {
   const pol = c.policy || {};
   pol.reserve_percent = n("cfg_reserve", 15);
   pol.absolute_min_percent = n("cfg_absmin", 10);
+  if ($("cfg_charge_limit")) pol.charge_limit_w = Math.max(0, Math.round(n("cfg_charge_limit", 0)));
+  if ($("cfg_discharge_limit")) pol.discharge_limit_w = Math.max(0, Math.round(n("cfg_discharge_limit", 0)));
   pol.sleep = Object.assign(pol.sleep || {}, { enabled: $("cfg_sleep").checked });
   const der = Object.assign(pol.derate || {}, {
     enabled: $("cfg_derate").checked,
@@ -3157,10 +3296,10 @@ async function saveSettings() {
   pol.derate = der;
   if ($("cfg_deadman")) c.control = Object.assign(c.control || {}, { deadman_secs: Math.max(0, Math.round(n("cfg_deadman", 120))) });
   pol.optimizer = Object.assign(pol.optimizer || {}, {
-    min_spread_eur_kwh: n("cfg_opt_spread", 0.03),
+    min_spread_eur_kwh: moneyEur("cfg_opt_spread", 0.03),
     round_trip_eff: n("cfg_opt_eta", 0.9), max_soc_percent: n("cfg_opt_max", 100),
     planner: $("cfg_planner").value,
-    wear_eur_per_kwh: n("cfg_wear", 0),
+    wear_eur_per_kwh: moneyEur("cfg_wear", 0),
     load_margin_percent: n("cfg_load_margin", 0),
     planner_settings: PLANNER_VALUES,
     reserve_margin_percent: n("cfg_opt_margin", 0),
@@ -3169,13 +3308,13 @@ async function saveSettings() {
     tariff: Object.assign((pol.optimizer && pol.optimizer.tariff) || {}, {
       enabled: b("cfg_tariff_enabled"),
       preset: $("cfg_tariff_preset").value,
-      import_markup_eur_kwh: n("cfg_tariff_markup", 0),
-      hourly_extra_eur_kwh: n("cfg_tariff_hourly_extra", 0),
+      import_markup_eur_kwh: moneyEur("cfg_tariff_markup", 0),
+      hourly_extra_eur_kwh: moneyEur("cfg_tariff_hourly_extra", 0),
       vat_rate: n("cfg_tariff_vat", 0),
       vat_on_import: $("cfg_tariff_vat_import").checked,
       grid_company: $("cfg_grid_company") ? $("cfg_grid_company").value.trim() : "",
-      export_fee_eur_kwh: n("cfg_tariff_export_fee", 0),
-      export_floor_eur_kwh: n("cfg_tariff_export_floor", 0),
+      export_fee_eur_kwh: moneyEur("cfg_tariff_export_fee", 0),
+      export_floor_eur_kwh: moneyEur("cfg_tariff_export_floor", 0),
     }),
   });
   c.policy = pol;
@@ -3248,7 +3387,7 @@ async function saveSettings() {
   const r = await call("/api/v1/config", { config: c });
   const j = r.j || {};
   msg("cfg_msg", r.ok ? "saved" : ("failed: " + (j.error || r.status)), r.ok ? "" : "warn");
-  if (r.ok) { CFG = j; $("s_cfg").textContent = JSON.stringify(j, null, 2); }
+  if (r.ok) { CFG = j; $("s_cfg").textContent = JSON.stringify(j, null, 2); fillSettingsFields(j); }
 }
 
 // Country presets, mirroring TariffConfig::preset_values() in tariff.rs.
@@ -3274,6 +3413,8 @@ function applyTariffPreset() {
   $("cfg_tariff_vat_import").checked = p.vat_on_import;
   $("cfg_tariff_export_fee").value = p.export_fee_eur_kwh;
   $("cfg_tariff_export_floor").value = p.export_floor_eur_kwh;
+  EUR_SETTINGS.forEach((id) => { const el = $(id); if (el) delete el.dataset.eur; });
+  updateKrHints();
   updateDkRow();
   msg("cfg_msg", "filled in typical " + $("cfg_tariff_preset").selectedOptions[0].text + " values — check them against your bill and save", "");
 }
@@ -3318,35 +3459,297 @@ function renderPlannerSettings() {
   box.innerHTML = "";
   box.dataset.planner = id;
   box.style.display = specs.length ? "" : "none";
+  // Same label | field grid as the rest of Settings, one row per setting,
+  // the planner's help text under the field.
   for (const s of specs) {
     const v = vals[s.key] !== undefined ? vals[s.key] : s.default;
-    const cell = document.createElement("div");
-    if (s.advanced) cell.setAttribute("data-adv", "");
+    const row = document.createElement("div");
+    row.className = "srow";
+    if (s.advanced) row.setAttribute("data-adv", "");
     const lab = document.createElement("label");
-    if (s.help) lab.title = s.help;
+    lab.textContent = s.label + (s.unit ? " (" + s.unit + ")" : "");
+    const f = document.createElement("div");
+    f.className = "f";
     let input;
     if (s.kind === "bool") {
       input = document.createElement("input");
       input.type = "checkbox";
       input.checked = v === true;
-      lab.append(input, " " + s.label);
-      cell.append(lab);
-    } else {
-      lab.textContent = s.label + (s.unit ? " (" + s.unit + ")" : "");
-      if (s.kind === "choice") {
-        input = document.createElement("select");
-        for (const o of s.options || []) input.add(new Option(o.label, o.value));
-      } else {
-        input = document.createElement("input");
-        input.type = "number";
-        for (const a of ["min", "max", "step"]) if (s[a] != null) input[a] = s[a];
-      }
+    } else if (s.kind === "choice") {
+      input = document.createElement("select");
+      for (const o of s.options || []) input.add(new Option(o.label, o.value));
       input.value = v;
-      cell.append(lab, input);
+    } else {
+      input = document.createElement("input");
+      input.type = "number";
+      for (const a of ["min", "max", "step"]) if (s[a] != null) input[a] = s[a];
+      input.value = v;
     }
+    input.id = "cfg_planner_" + s.key;
+    lab.htmlFor = input.id;
     input.dataset.key = s.key;
-    box.append(cell);
+    f.append(input);
+    row.append(lab, f);
+    if (s.help) {
+      const help = document.createElement("div");
+      help.className = "help";
+      help.textContent = s.help;
+      row.append(help);
+    }
+    box.append(row);
   }
+}
+
+// ---------------------------------------------------------------- setup guide
+// A few plain questions that fill in the settings a new install needs.
+// Everything it does not ask keeps its value.
+const WZ = { step: 1, last: 7, found: null, broker: null, pvTouched: false };
+const SEK_PER_EUR_GUESS = 11.0;
+function wzArea() { return $("wz_area").value; }
+function wzCurrency() { const a = wzArea(); return a.startsWith("DK") ? "DKK" : a.startsWith("SE") ? "SEK" : "EUR"; }
+function wzRate() {
+  const cur = wzCurrency();
+  if (cur === "EUR") return 1;
+  if (FX.currency === cur && FX.rate) return FX.rate;
+  return cur === "SEK" ? SEK_PER_EUR_GUESS : 7.46;
+}
+function wzShow(step) {
+  WZ.step = step;
+  document.querySelectorAll("#wiz .wiz-step").forEach((d) => { d.hidden = +d.dataset.step !== step; });
+  $("wiz_step_no").textContent = "— step " + step + " of " + WZ.last;
+  $("wz_back").hidden = step === 1;
+  $("wz_next").textContent = step === WZ.last ? "Apply" : "Next";
+  msg("wz_msg", "");
+  if (step === 2) wzPriceStep();
+  if (step === 3) wzPvRows();
+  if (step === 4) wzExportRow();
+  if (step === 4) $("wz_rec_name").textContent = planLabel(RECOMMENDED).replace(/ plan$/, "");
+  if (step === 6) wzHaStep();
+  if (step === 7) wzSummary();
+}
+function wzOpen() {
+  const so = (CFG && CFG.solar) || {}, pr = (CFG && CFG.prices) || {}, po = (CFG && CFG.policy) || {}, op = po.optimizer || {};
+  WZ.found = null; WZ.broker = null; WZ.pvTouched = false;
+  if (pr.area && [...$("wz_area").options].some((o) => o.value === pr.area)) $("wz_area").value = pr.area;
+  $("wz_found").textContent = so.latitude || so.longitude ? "Current location: " + (+so.latitude).toFixed(3) + ", " + (+so.longitude).toFixed(3) : "";
+  const strings = so.strings || [];
+  $("wz_pv").value = !so.enabled && !strings.length ? "no" : "yes";
+  if (strings.length) {
+    const kwp = strings.reduce((a, x) => a + (x.panels || 0) * (x.panel_wp || 0), 0) / 1000;
+    $("wz_kwp").value = kwp.toFixed(1);
+    const az = strings.length === 2 && Math.abs(strings[0].azimuth_deg - strings[1].azimuth_deg) >= 150 ? "eastwest" : String(Math.round((strings[0].azimuth_deg || 180) / 45) * 45);
+    if ([...$("wz_dir").options].some((o) => o.value === az)) $("wz_dir").value = az;
+    $("wz_tilt").value = strings[0].tilt_deg || 30;
+  }
+  const goal = po.manual_schedule ? "manual" : (po.reserve_percent || 15) > 25 ? "backup" : "bill";
+  document.querySelectorAll('input[name="wz_goal"]').forEach((r) => { r.checked = r.value === goal; });
+  $("wz_reserve").value = Math.max(15, po.reserve_percent || 40);
+  $("wz_backup_row").hidden = goal !== "backup";
+  $("wz_sell").checked = !!op.sell_from_battery;
+  $("wz_export_fee").value = "";
+  const ext = (CFG && CFG.external_pv) || {};
+  $("wz_pv_conn").value = ext.enabled ? "own" : "battery";
+  $("wz_ext_kind").value = ext.kind === "sunspec" ? "sunspec" : "growatt";
+  $("wz_ext_host").value = ext.host || "";
+  $("wz_savings").checked = !!(CFG && CFG.web && CFG.web.show_savings);
+  const hw = (CFG && CFG.hardware) || {};
+  const ev = hw.ev_enabled === false ? "0" : hw.ev_phases === 3 ? "3" : hw.ev_phases === 1 ? "1" : "3";
+  document.querySelectorAll('input[name="wz_ev"]').forEach((r) => { r.checked = r.value === ev; });
+  $("wiz").hidden = false;
+  document.body.classList.add("wiz-open");
+  window.scrollTo(0, 0);
+  wzShow(1);
+}
+function wzClose() {
+  $("wiz").hidden = true;
+  document.body.classList.remove("wiz-open");
+}
+async function wzLookup() {
+  const address = $("wz_addr").value.trim();
+  if (!address) { msg("wz_msg", "enter an address", "warn"); return; }
+  $("wz_found").textContent = "looking up…";
+  const r = await call("/api/v1/geocode", { address, apply: false });
+  const j = r.j || {};
+  if (!r.ok || !j.result) { $("wz_found").textContent = ""; msg("wz_msg", "not found: " + (j.error || r.status), "warn"); return; }
+  WZ.found = j.result;
+  $("wz_found").textContent = j.result.display_name || "";
+  const area = suggestArea(j.result.display_name, j.result.latitude, j.result.longitude);
+  if (area) { $("wz_area").value = area; $("wz_area_hint").textContent = "Suggested from the address: " + area + ". Change it if your bill says otherwise."; }
+  else $("wz_area_hint").textContent = "No suggestion for this country; pick the area on your bill.";
+}
+async function wzPriceStep() {
+  const dk = wzArea().startsWith("DK");
+  $("wz_dk").hidden = !dk;
+  $("wz_other").hidden = dk;
+  document.querySelectorAll("#wz_other .cur").forEach((e) => { e.textContent = wzCurrency() === "EUR" ? "EUR" : "kr"; });
+  if (!$("wz_owner").value && CFG) $("wz_owner").value = ((CFG.policy.optimizer || {}).tariff || {}).grid_company || "";
+  const list = await loadOwners(wzArea());
+  msg("wz_owner_msg", list === null
+    ? "The list of grid companies could not be loaded now; type the name, or try Back and Next in a minute."
+    : "Pick it from the list or type the name on your bill.", list === null ? "warn" : "");
+  wzSeFee();
+  if (!dk && !$("wz_markup").value) {
+    const p = TARIFF_PRESETS[wzArea().startsWith("SE") ? "se" : "fi"];
+    $("wz_markup").value = +(p.import_markup_eur_kwh * wzRate()).toFixed(3);
+    $("wz_vat").value = p.vat_rate;
+  }
+}
+async function wzHaStep() {
+  $("wz_ha_row").hidden = true;
+  const cur = CFG && CFG.mqtt && CFG.mqtt.broker_url;
+  if (cur) { $("wz_ha_msg").textContent = "Already publishing to " + cur + "."; WZ.broker = cur; $("wz_ha").checked = true; $("wz_ha_row").hidden = false; return; }
+  $("wz_ha_msg").textContent = "Looking for an MQTT broker on your network…";
+  const r = await call("/api/v1/broker");
+  const j = r.j || {};
+  if (j.found) {
+    WZ.broker = j.broker_url;
+    $("wz_ha_msg").textContent = "Found a broker at " + (j.candidate || j.broker_url) + " (Home Assistant's, most likely).";
+    $("wz_ha").checked = true;
+    $("wz_ha_row").hidden = false;
+  } else {
+    WZ.broker = null;
+    $("wz_ha_msg").textContent = "No MQTT broker found on your network. Skip this; it can be set up later under Integrations.";
+  }
+}
+// Sweden: a listed area fills the markup from Ei's transfer fee.
+function wzSeFee() {
+  if (!wzArea().startsWith("SE")) return;
+  const c = seCompany($("wz_owner").value);
+  if (!c) return;
+  if (c.ore_kwh == null) { msg("wz_owner_msg", "Ei lists no per-kWh fee for this area (it may charge by power instead); take it from your bill."); return; }
+  $("wz_markup").value = ((c.ore_kwh + SE_TAX_AND_RETAIL_ORE) / 100).toFixed(3);
+  msg("wz_owner_msg", "Ei: " + seMarkupText(c) + ". Filled in below; check it against your bill.");
+}
+function wzPvRows() {
+  const pv = $("wz_pv").value === "yes", own = $("wz_pv_conn").value === "own";
+  document.querySelectorAll("#wiz .wz-pv").forEach((r) => { r.hidden = !pv || (r.classList.contains("wz-ext") && !own); });
+}
+function wzExportRow() {
+  $("wz_export_row").hidden = !$("wz_sell").checked;
+  $("wz_export_unit").textContent = wzCurrency() === "EUR" ? "EUR" : "kr";
+  if ($("wz_export_fee").value === "") {
+    const tf = (CFG && CFG.policy && CFG.policy.optimizer && CFG.policy.optimizer.tariff) || {};
+    const fee = tf.export_fee_eur_kwh != null ? tf.export_fee_eur_kwh : 0.01;
+    $("wz_export_fee").value = +(fee * wzRate()).toFixed(3);
+  }
+}
+function wzEv() { const r = document.querySelector('input[name="wz_ev"]:checked'); return r ? r.value : "3"; }
+function wzGoal() { const r = document.querySelector('input[name="wz_goal"]:checked'); return r ? r.value : "bill"; }
+function wzStrings() {
+  const kwp = Math.max(0, parseFloat($("wz_kwp").value) || 0), tilt = parseFloat($("wz_tilt").value) || 30, dir = $("wz_dir").value;
+  const panels = (k) => Math.max(1, Math.round(k * 1000 / 400));
+  if (dir === "eastwest") return [
+    { name: "east", panels: panels(kwp / 2), panel_wp: 400, tilt_deg: tilt, azimuth_deg: 90, bifacial: false },
+    { name: "west", panels: panels(kwp / 2), panel_wp: 400, tilt_deg: tilt, azimuth_deg: 270, bifacial: false }];
+  return [{ name: "roof", panels: panels(kwp), panel_wp: 400, tilt_deg: tilt, azimuth_deg: +dir, bifacial: false }];
+}
+function wzSummary() {
+  const area = wzArea(), dk = area.startsWith("DK"), goal = wzGoal(), items = [];
+  if (WZ.found) items.push("Location: " + WZ.found.latitude.toFixed(4) + ", " + WZ.found.longitude.toFixed(4));
+  items.push("Prices: " + area + ", shown in " + wzCurrency() + ", time zone from the battery's clock");
+  const owner = $("wz_owner").value.trim();
+  if (dk) items.push("Tariff: Danish preset" + (owner ? (!OWNERS || OWNERS.includes(owner) ? " + the hourly grid tariff of " + owner : "; " + owner + " is not in Energi Data Service, so enter its tariff by hand afterwards") : " (no grid company chosen)"));
+  else items.push((owner ? "Grid company: " + owner + ". " : "") + "Tariff: " + $("wz_markup").value + " " + (wzCurrency() === "EUR" ? "EUR" : "kr") + "/kWh on top of spot, VAT " + Math.round((parseFloat($("wz_vat").value) || 0) * 100) + " %");
+  if ($("wz_pv").value === "yes") {
+    const keep = !WZ.pvTouched && CFG && CFG.solar && (CFG.solar.strings || []).length;
+    items.push(keep ? "Solar: your current panel strings are kept" : "Solar: " + wzStrings().map((x) => (x.panels * x.panel_wp / 1000).toFixed(1) + " kWp facing " + x.azimuth_deg + "°, " + x.tilt_deg + "° pitch").join(" + "));
+  } else items.push("Solar forecast: off");
+  if (goal === "manual") items.push("Mode: Manual schedule (you fill in the Schedule tab next)");
+  else items.push("Mode: " + planLabel(RECOMMENDED).replace(/ plan$/, "") + (goal === "backup" ? ", keeping " + $("wz_reserve").value + " % as backup" : ""));
+  if (goal !== "manual" && SCHED.active && SCHED.repeat) items.push("Your daily schedule is cleared (with a planner the Schedule tab is a one-time override)");
+  items.push("Selling battery energy: " + ($("wz_sell").checked ? "on, paid the spot price less a fee of " + $("wz_export_fee").value + " " + $("wz_export_unit").textContent + " per kWh" : "off"));
+  if ($("wz_pv").value === "yes") items.push($("wz_pv_conn").value === "own" ? "Solar inverter: " + $("wz_ext_kind").selectedOptions[0].text + " at " + ($("wz_ext_host").value.trim() || "(no address yet)") : "Solar: on the battery's own input");
+  items.push("Saved today on the Overview: " + ($("wz_savings").checked ? "shown" : "not shown"));
+  items.push(wzEv() === "0" ? "EV charger: none (the EV tab is hidden)" : "EV charger: " + wzEv() + "-phase");
+  if (WZ.broker) items.push("Home Assistant: " + ($("wz_ha").checked ? "publish to " + WZ.broker : "off"));
+  $("wz_summary").innerHTML = items.map((t) => "<li>" + esc(t) + "</li>").join("");
+}
+async function wzApply() {
+  msg("wz_msg", "applying…");
+  const fresh = await call("/api/v1/config");
+  if (!fresh.ok || !fresh.j || !fresh.j.policy) { msg("wz_msg", "could not read the current settings — nothing changed", "warn"); return; }
+  const c = JSON.parse(JSON.stringify(fresh.j));
+  const area = wzArea(), dk = area.startsWith("DK"), goal = wzGoal();
+  c.solar = c.solar || {};
+  if (WZ.found) { c.solar.latitude = WZ.found.latitude; c.solar.longitude = WZ.found.longitude; }
+  c.prices = Object.assign(c.prices || {}, { enabled: true, area, currency: "EUR", display_currency: "", tz_auto: true });
+  const op = c.policy.optimizer = c.policy.optimizer || {};
+  const tf = Object.assign(op.tariff || {}, TARIFF_PRESETS[dk ? "dk" : area.startsWith("SE") ? "se" : "fi"], { enabled: true });
+  if (!dk) {
+    tf.import_markup_eur_kwh = (parseFloat($("wz_markup").value) || 0) / wzRate();
+    tf.vat_rate = parseFloat($("wz_vat").value) || 0;
+  }
+  tf.grid_company = $("wz_owner").value.trim();
+  op.tariff = tf;
+  if ($("wz_pv").value === "yes") {
+    c.solar.enabled = true;
+    if (WZ.pvTouched || !(c.solar.strings || []).length) c.solar.strings = wzStrings();
+  } else c.solar.enabled = false;
+  if (goal === "manual") { c.policy.mode = "auto"; c.policy.manual_schedule = true; }
+  else {
+    c.policy.mode = "optimize";
+    c.policy.manual_schedule = false;
+    op.planner = RECOMMENDED || "dp";
+    if (goal === "backup") c.policy.reserve_percent = Math.max(15, parseFloat($("wz_reserve").value) || 40);
+    if (SCHED.active && SCHED.repeat) Object.assign(c.policy, { override_slots: [], override_repeat: false, override_until: 0, override_set_by: "", override_set_at: 0 });
+  }
+  op.sell_from_battery = $("wz_sell").checked;
+  if (op.sell_from_battery && $("wz_export_fee").value !== "") {
+    op.tariff.export_fee_eur_kwh = Math.max(0, parseFloat($("wz_export_fee").value) || 0) / wzRate();
+  }
+  if ($("wz_pv").value === "yes") {
+    const own = $("wz_pv_conn").value === "own";
+    c.external_pv = Object.assign(c.external_pv || {}, own
+      ? { enabled: true, kind: $("wz_ext_kind").value, host: $("wz_ext_host").value.trim() }
+      : { enabled: false });
+  }
+  c.web = Object.assign(c.web || {}, { show_savings: $("wz_savings").checked });
+  c.hardware = c.hardware || {};
+  c.hardware.ev_enabled = wzEv() !== "0";
+  if (wzEv() !== "0") c.hardware.ev_phases = +wzEv();
+  if (WZ.broker) {
+    c.mqtt = Object.assign(c.mqtt || {}, $("wz_ha").checked ? { broker_url: WZ.broker, ha_discovery: true } : { broker_url: "" });
+  }
+  const r = await call("/api/v1/config", { config: c });
+  if (!r.ok) { msg("wz_msg", "failed: " + ((r.j && r.j.error) || r.status), "warn"); return; }
+  let note = "done";
+  if (dk && $("wz_owner").value && (!OWNERS || OWNERS.includes($("wz_owner").value.trim()))) {
+    const t = await call("/api/v1/tariff/dk", { owner: $("wz_owner").value.trim() });
+    note = t.ok && t.j && t.j.result ? "done — hourly tariff of " + t.j.result.owner + " stored"
+      : "done, but the grid tariff could not be fetched now" + (t.status === 429 ? " (rate limited)" : "") + "; fetch it later under Location and prices";
+  }
+  CFG = r.j;
+  setShowSavings(c.web.show_savings);
+  refreshSavings(true);
+  fillSettingsFields(r.j);
+  lastAppliedMode = c.policy.mode;
+  lastAppliedPlanner = c.policy.mode === "optimize" ? op.planner : null;
+  SCHED.manual = goal === "manual";
+  preselectPlan();
+  await loadConfig();
+  await loadSchedState();
+  loadStatus();
+  resetRate();
+  wzClose();
+  msg("cfg_msg", "Setup guide: " + note, "");
+  if (goal === "manual") openTab("schedule", true);
+}
+function wireWizard() {
+  if (!$("wiz-open")) return;
+  $("wiz-open").addEventListener("click", wzOpen);
+  $("wz_cancel").addEventListener("click", wzClose);
+  $("wz_back").addEventListener("click", () => wzShow(Math.max(1, WZ.step - 1)));
+  $("wz_next").addEventListener("click", () => (WZ.step === WZ.last ? wzApply() : wzShow(WZ.step + 1)));
+  $("wz_lookup").addEventListener("click", wzLookup);
+  $("wz_addr").addEventListener("keydown", (e) => { if (e.key === "Enter") wzLookup(); });
+  $("wz_pv").addEventListener("change", () => { WZ.pvTouched = true; wzShow(3); });
+  $("wz_pv_conn").addEventListener("change", wzPvRows);
+  $("wz_sell").addEventListener("change", wzExportRow);
+  ["wz_kwp", "wz_dir", "wz_tilt"].forEach((id) => $(id).addEventListener("change", () => { WZ.pvTouched = true; }));
+  $("wz_area").addEventListener("change", () => { $("wz_markup").value = ""; });
+  $("wz_owner").addEventListener("change", wzSeFee);
+  attachPickList($("wz_owner"), () => OWNER_NAMES);
+  document.querySelectorAll('input[name="wz_goal"]').forEach((r) => r.addEventListener("change", () => { $("wz_backup_row").hidden = wzGoal() !== "backup"; }));
 }
 
 function updateDkRow() {
@@ -3356,12 +3759,9 @@ function updateDkRow() {
   if ($("eds_msg") && !$("eds_msg").classList.contains("warn")) $("eds_msg").textContent = dk
     ? "Pick it from the list or type the name on your bill. Fetch stores its hourly tariff from Energi Data Service."
     : area.startsWith("SE") ? "Pick it from the list (Ei's list, with each area's transfer fee) or type the name on your bill."
-    : area.startsWith("FI") ? "Pick it from the list (Energiavirasto's) or type the name on your bill. Its transfer fee goes in Import markup."
-    : "Type the name on your bill. Its per-kWh transfer fee goes in Import markup.";
-  loadOwners(area).then((l) => {
-    if (l === null) msg("eds_msg", "The list of grid companies could not be loaded now; type the name.", "warn");
-    else showSeFee();
-  });
+    : area.startsWith("FI") ? "Pick it from the list (Energiavirasto's) or type the name on your bill. Its transfer fee goes in Import markup below."
+    : "Type the name on your bill. Its per-kWh transfer fee goes in Import markup below.";
+  if ($("set_tabs") && !$("sec_prices").hidden) loadOwners(area);
   const extra = $("tariff_extra_row");
   if (extra) extra.style.display = dk ? "" : "none";
 }
@@ -3387,6 +3787,12 @@ function wireDriverSettings() {
   wireHardLimits();
   wireUpdate();
   if ($("cfg_tariff_preset")) $("cfg_tariff_preset").addEventListener("change", applyTariffPreset);
+  document.querySelectorAll("#set_tabs button").forEach((b) => b.addEventListener("click", () => showSetSec(b.dataset.sec)));
+  if ($("cfg_grid_company")) {
+    $("cfg_grid_company").addEventListener("change", showSeFee);
+    attachPickList($("cfg_grid_company"), () => OWNER_NAMES);
+  }
+  wireWizard();
   if ($("geo-go")) $("geo-go").addEventListener("click", async () => {
     const address = $("geo_addr").value.trim();
     if (!address) { msg("geo_msg", "enter an address", "warn"); return; }
@@ -3398,17 +3804,18 @@ function wireDriverSettings() {
       $("cfg_solar_lat").value = j.result.latitude.toFixed(5);
       $("cfg_solar_lon").value = j.result.longitude.toFixed(5);
       await loadConfig();
+      showAreaSuggestion(suggestArea(j.result.display_name, j.result.latitude, j.result.longitude));
     } else { msg("geo_msg", "failed: " + (j.error || r.status), "warn"); }
   });
   if ($("metno-check")) $("metno-check").addEventListener("click", async () => {
-    msg("geo_msg", "checking…");
+    msg("solar_msg", "checking…");
     const r = await call("/api/v1/weather/metno");
     const j = r.j || {};
     if (r.ok && j.points && j.points.length) {
       const p = j.points[0];
-      msg("geo_msg", "yr.no at your address: " + (p.air_temp_c != null ? p.air_temp_c.toFixed(1) + " °C" : "?") + ", cloud " + (p.cloud_pct != null ? Math.round(p.cloud_pct) + "%" : "?"));
-    } else if (r.status === 429) { msg("geo_msg", "rate limited — try again in a bit", "warn"); }
-    else { msg("geo_msg", "failed: " + (j.error || r.status), "warn"); }
+      msg("solar_msg", "yr.no at your address: " + (p.air_temp_c != null ? p.air_temp_c.toFixed(1) + " °C" : "?") + ", cloud " + (p.cloud_pct != null ? Math.round(p.cloud_pct) + "%" : "?"));
+    } else if (r.status === 429) { msg("solar_msg", "rate limited — try again in a bit", "warn"); }
+    else { msg("solar_msg", "failed: " + (j.error || r.status), "warn"); }
   });
   if ($("eds-fetch")) $("eds-fetch").addEventListener("click", async () => {
     const owner = $("cfg_grid_company").value.trim();
@@ -3423,10 +3830,6 @@ function wireDriverSettings() {
     else if (OWNERS && !OWNERS.includes(owner)) { msg("eds_msg", "“" + owner + "” has no tariff in Energi Data Service (the names must match exactly). It is kept as typed; put its tariff in Import markup by hand.", "warn"); }
     else { msg("eds_msg", "failed: " + (j.error || r.status), "warn"); }
   });
-  if ($("cfg_grid_company")) {
-    $("cfg_grid_company").addEventListener("change", showSeFee);
-    attachPickList($("cfg_grid_company"), () => OWNER_NAMES);
-  }
   if ($("backtest-run")) $("backtest-run").addEventListener("click", async () => {
     msg("backtest_msg", "running…");
     const r = await call("/api/v1/backtest");

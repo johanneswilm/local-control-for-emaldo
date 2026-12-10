@@ -887,7 +887,7 @@ fn main() {
             .parent()
             .map(|p| p.to_path_buf())
             .unwrap_or_else(|| PathBuf::from("."));
-        let pr = prices::refresh_live(&dir, &c.prices.area, &c.prices.currency, c.prices.tz_offset_secs);
+        let pr = prices::refresh_live(&dir, &c.prices.area, &c.prices.currency, c.prices.tz_offset_now());
         let so = if c.solar.enabled { solar::refresh(&dir, &c.solar).ok() } else { None };
         let (price_slots, pv_slots) = match pr {
             Ok(p) => {
@@ -979,7 +979,7 @@ fn main() {
             &dir,
             &c.prices.area,
             &c.prices.currency,
-            c.prices.tz_offset_secs,
+            c.prices.tz_offset_now(),
         ) {
             Ok(p) => {
                 println!("{}", serde_json::to_string_pretty(&p).unwrap());
@@ -1270,7 +1270,7 @@ fn main() {
                 dump_dir.clone(),
                 c.prices.area.clone(),
                 c.prices.currency.clone(),
-                c.prices.tz_offset_secs,
+                c.prices.tz_offset_now(),
                 c.prices.refresh_secs,
                 c.paths.price_cache_days,
                 telem.clone(),
@@ -1286,7 +1286,7 @@ fn main() {
                 c.hardware.meter_baud,
                 c.hardware.meter_slave,
                 c.hardware.meter_interval_secs,
-                c.prices.tz_offset_secs,
+                c.prices.tz_offset_now(),
                 telem.clone(),
             );
         }
@@ -1569,7 +1569,7 @@ fn main() {
             state_dir.clone(),
             cfg0.prices.area.clone(),
             cfg0.prices.currency.clone(),
-            cfg0.prices.tz_offset_secs,
+            cfg0.prices.tz_offset_now(),
             cfg0.prices.refresh_secs,
             cfg0.paths.price_cache_days,
             telem.clone(),
@@ -1600,7 +1600,7 @@ fn main() {
             cfg0.hardware.meter_baud,
             cfg0.hardware.meter_slave,
             cfg0.hardware.meter_interval_secs,
-            cfg0.prices.tz_offset_secs,
+            cfg0.prices.tz_offset_now(),
             telem.clone(),
         );
     }

@@ -331,7 +331,7 @@ impl Ctx {
     }
 
     fn tz(&self) -> i32 {
-        self.cfg.get().prices.tz_offset_secs as i32
+        self.cfg.get().prices.tz_offset_now() as i32
     }
 
     fn vendor_app(&self) -> bool {

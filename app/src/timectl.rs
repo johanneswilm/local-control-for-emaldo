@@ -79,6 +79,17 @@ pub fn rfc3339_utc(ts: i64) -> String {
 }
 
 /// Local (offset-shifted) clock `±HH:MM` for a UTC instant, for display.
+/// The system's UTC offset (s) at `ts`, summer time included.
+pub fn local_offset_secs(ts: i64) -> i64 {
+    // SAFETY: localtime_r writes only into the zeroed tm it is given.
+    unsafe {
+        let tt = ts as libc::time_t;
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&tt, &mut tm);
+        tm.tm_gmtoff as i64
+    }
+}
+
 pub fn local_hhmm(ts: i64, local_offset_secs: i64) -> String {
     let sod = (ts + local_offset_secs).rem_euclid(86400);
     format!("{:02}:{:02}", sod / 3600, (sod % 3600) / 60)
