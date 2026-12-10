@@ -255,6 +255,20 @@ pub fn optimizer_values(st: &State) -> Option<Vec<(String, serde_json::Value)>> 
     ])
 }
 
+/// Which optional entity groups `publish_discovery` would announce for this
+/// state. The configs are sent on connect, which is usually before the policy
+/// engine, the meter and the price fetch have produced anything; the caller
+/// compares this value and announces again when it changes, so those entities
+/// appear (and pick up changed configs) without waiting for a reconnect.
+pub fn discovery_groups(st: &State) -> u8 {
+    (!st.policy.mode.is_empty()) as u8
+        | (st.ev.available as u8) << 1
+        | ((st.prices.enabled || !st.prices.today.is_empty()) as u8) << 2
+        | ((st.policy.mode == "optimize") as u8) << 3
+        | (st.meter.available as u8) << 4
+        | (st.solar.enabled as u8) << 5
+}
+
 pub fn publish_discovery(
     c: &Client,
     prefix: &str,
