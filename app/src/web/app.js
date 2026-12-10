@@ -813,6 +813,26 @@ const PLAN_OPTIONS_ADV = PLAN_OPTIONS_BASIC.concat([
   ["charge", "Charge"],
   ["discharge", "Discharge"],
 ]);
+// The built-in options plus every other planner the host registers
+// (GET /api/v1/planners), so a plugin planner can be shown and applied too.
+let planOptsFetch = null;
+function planOptions(adv) {
+  const base = adv ? PLAN_OPTIONS_ADV : PLAN_OPTIONS_BASIC;
+  if (!PLANNERS.length && !planOptsFetch) {
+    planOptsFetch = call("/api/v1/planners").then((r) => {
+      if (r.ok && r.j && Array.isArray(r.j.planners)) {
+        if (!PLANNERS.length) PLANNERS = r.j.planners;
+        fillModeSelect();
+      } else {
+        planOptsFetch = null; // e.g. not signed in yet: ask again later
+      }
+    });
+  }
+  const extra = PLANNERS
+    .filter((p) => !base.some(([v]) => v === "optimize:" + p.id))
+    .map((p) => ["optimize:" + p.id, p.label]);
+  return base.slice(0, PLAN_OPTIONS_BASIC.length).concat(extra, base.slice(PLAN_OPTIONS_BASIC.length));
+}
 // Mode key ("auto"/"optimize"/"idle"/...) from a combined selector value.
 function planOptMode(v) { return (v || "").split(":")[0]; }
 // Planner key ("greedy"/"dp") from a combined selector value (optimize only).
@@ -845,7 +865,7 @@ function setAdv(on) {
 function fillModeSelect(select) {
   const sel = $("p_mode");
   if (!sel) return;
-  const opts = advOn() ? PLAN_OPTIONS_ADV : PLAN_OPTIONS_BASIC;
+  const opts = planOptions(advOn());
   const have = Array.from(sel.options).map((o) => o.value);
   const want = opts.map(([v]) => v);
   const same = have.length === want.length && want.every((v) => have.includes(v));
@@ -1370,7 +1390,7 @@ function renderPolicy(o, bridgeSnap) {
 // settings document being loaded. Falls back to the config copy.
 function appliedPlanner() {
   const fromStatus = snap && snap.policy && snap.policy.planner;
-  if (fromStatus && PLAN_OPTIONS_BASIC.some(([v]) => v === "optimize:" + fromStatus)) return fromStatus;
+  if (fromStatus && planOptions(false).some(([v]) => v === "optimize:" + fromStatus)) return fromStatus;
   if (lastAppliedPlanner) return lastAppliedPlanner;
   return (CFG && CFG.policy && CFG.policy.optimizer && CFG.policy.optimizer.planner) || "greedy";
 }
@@ -1474,6 +1494,8 @@ function onPolicyApplied() {
 function planLabel(planner) {
   if (planner === "dp") return "Optimal plan";
   if (planner === "simple") return "Simple plan";
+  const plugin = planner !== "greedy" && PLANNERS.find((p) => p.id === planner);
+  if (plugin) return plugin.label;
   return "Quick plan";
 }
 function setPlanNote(text) {
@@ -1485,7 +1507,7 @@ function setPlanNote(text) {
 function showPlanMessage(text) {
   const svg = $("planner");
   if (svg) { svg.innerHTML = ""; }
-  const note = $("#planner_note");
+  const note = $("planner_note");
   if (note) note.textContent = text;
 }
 
