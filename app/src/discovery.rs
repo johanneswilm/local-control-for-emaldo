@@ -23,6 +23,11 @@ pub fn mode_label(st: &State) -> String {
     }
 }
 
+/// Value template for text states. `publish_state` sends every value as JSON,
+/// so a string arrives with its quotes ("sleep") and Home Assistant showed
+/// them; `policy/mode` is also sent bare (retained). This reads both.
+const UNQUOTE: &str = "{{ value | trim('\"') }}";
+
 /// Last retained `policy/mode` published per base topic, so the retained
 /// update is sent only on change (not on every telemetry tick).
 static LAST_MODE: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
@@ -289,6 +294,7 @@ pub fn publish_discovery(
     if !st.policy.mode.is_empty() {
         add("sensor", "optimizer", "Optimizer", serde_json::json!({
             "stat_t": format!("{base}/policy/mode"),
+            "val_tpl": UNQUOTE,
             "json_attributes_topic": format!("{base}/policy/status"),
             "json_attributes": [
                 "mode",
@@ -306,6 +312,7 @@ pub fn publish_discovery(
         }));
         add("binary_sensor", "inverter_sleep", "Inverter sleep", serde_json::json!({
             "stat_t": format!("{base}/sleep/sleeping"),
+            "val_tpl": UNQUOTE, "payload_on": "on", "payload_off": "off",
             "icon": "mdi:sleep"}));
     }
     // ---- Controls (HA writes to cmd_t, the bridge dispatches) -------------
@@ -334,6 +341,7 @@ pub fn publish_discovery(
     if st.ev.available {
         add("sensor", "ev", "EV charger", serde_json::json!({
             "stat_t": format!("{base}/ev/session"),
+            "val_tpl": UNQUOTE,
             "json_attributes_topic": format!("{base}/ev/state"),
         }));
         add("sensor", "ev_power", "EV charging power", serde_json::json!({
@@ -359,6 +367,7 @@ pub fn publish_discovery(
     add("select", "work_mode", "Work mode", serde_json::json!({
         "cmd_t": format!("{base}/cmd/set_mode"),
         "stat_t": format!("{base}/policy/mode"),
+        "val_tpl": UNQUOTE,
         "options": ["auto", "quick", "optimal", "idle", "charge", "discharge"],
         "entity_category": "config"}));
     add("sensor", "battery_soc", "Battery SOC", serde_json::json!({
@@ -372,15 +381,15 @@ pub fn publish_discovery(
     add("sensor", "derate_level", "Battery power limit", serde_json::json!({
         "stat_t": format!("{base}/derate/level_percent"), "unit_of_meas": "%", "icon": "mdi:battery-alert"}));
     add("sensor", "derate_limit", "Battery limit reason", serde_json::json!({
-        "stat_t": format!("{base}/derate/limit"), "icon": "mdi:shield-alert-outline"}));
+        "stat_t": format!("{base}/derate/limit"), "val_tpl": UNQUOTE, "icon": "mdi:shield-alert-outline"}));
     add("binary_sensor", "derate_charge_blocked", "Charging blocked (protection)", serde_json::json!({
-        "stat_t": format!("{base}/derate/charge_blocked"), "payload_on": true, "payload_off": false,
+        "stat_t": format!("{base}/derate/charge_blocked"), "payload_on": "true", "payload_off": "false",
         "dev_cla": "problem"}));
     add("binary_sensor", "derate_discharge_blocked", "Discharging blocked (protection)", serde_json::json!({
-        "stat_t": format!("{base}/derate/discharge_blocked"), "payload_on": true, "payload_off": false,
+        "stat_t": format!("{base}/derate/discharge_blocked"), "payload_on": "true", "payload_off": "false",
         "dev_cla": "problem"}));
     add("binary_sensor", "current_limiting", "Proactive current limiting", serde_json::json!({
-        "stat_t": format!("{base}/battery/current_limiting"), "payload_on": true, "payload_off": false,
+        "stat_t": format!("{base}/battery/current_limiting"), "payload_on": "true", "payload_off": "false",
         "icon": "mdi:current-dc"}));
     add("sensor", "pv_power", "PV power", serde_json::json!({
         "stat_t": format!("{base}/pv/power_w"), "unit_of_meas": "W", "dev_cla": "power", "stat_cla": "measurement"}));
@@ -405,7 +414,7 @@ pub fn publish_discovery(
             "stat_t": format!("{base}/plan/now_power_w"), "unit_of_meas": "W",
             "dev_cla": "power", "stat_cla": "measurement", "icon": "mdi:battery-sync"}));
         add("sensor", "plan_intent", "Optimizer intent", serde_json::json!({
-            "stat_t": format!("{base}/plan/now_intent"), "icon": "mdi:state-machine"}));
+            "stat_t": format!("{base}/plan/now_intent"), "val_tpl": UNQUOTE, "icon": "mdi:state-machine"}));
         add("sensor", "plan_est_saving", "Optimizer est. saving", serde_json::json!({
             "stat_t": format!("{base}/plan/est_saving_eur"), "unit_of_meas": "EUR",
             "dev_cla": "monetary", "stat_cla": "measurement", "icon": "mdi:cash-plus"}));
