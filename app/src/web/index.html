@@ -88,6 +88,12 @@
   .flow .arc.active.rev { animation-direction: reverse; }
   .flow .spark { fill:#fff; }
   @keyframes flow { to { stroke-dashoffset: -22; } }
+  /* Illustrated diagram (Settings → App → Power flow picture). */
+  .flow-ill { width:100%; height:auto; max-height:600px; display:block; margin:0 auto; }
+  .flow-ill .plasma { fill:none; stroke-width:3px; stroke-linecap:round; stroke-dasharray:40 100; animation: plasma 2s linear infinite; }
+  .hero .why { text-align:center; margin:6px 0 0; font-size:14px; color:var(--fg); }
+  @keyframes plasma { from { stroke-dashoffset: 140; } to { stroke-dashoffset: 0; } }
+  @media (prefers-reduced-motion: reduce) { .flow .arc.active, .flow-ill .plasma { animation: none; } .flow-ill .plasma { stroke-dasharray: none; } }
   .legend { display:flex; gap:18px; flex-wrap:wrap; justify-content:center; margin-top:6px; font-size:12px; color:var(--mut); }
   .legend i { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:6px; vertical-align:middle; }
   .soc-bar { height:10px; border-radius:6px; background:#ffffff14; overflow:hidden; margin-top:8px; }
@@ -234,7 +240,7 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
   <!-- One diagram: the page moves it to the sign-in view and back. -->
   <section class="card hero" id="hero">
     <h2 style="margin-bottom:0">Realtime power <span class="mut" style="float:right;text-transform:none" id="hdr_upd"></span></h2>
-<svg class="flow" viewBox="0 0 640 360" preserveAspectRatio="xMidYMid meet" aria-label="Energy flow">
+<svg class="flow" id="flow_simple" viewBox="0 0 640 360" preserveAspectRatio="xMidYMid meet" aria-label="Energy flow">
         <!-- arcs (drawn first, behind nodes) -->
         <path id="a_pv"   class="arc" style="stroke:var(--solar)"   d="M180 70 C 250 110, 270 150, 320 180"/>
         <path id="a_grid" class="arc" style="stroke:var(--grid)"    d="M460 70 C 400 110, 370 150, 320 180"/>
@@ -282,13 +288,15 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
           <text id="v_ev" x="536" y="326" class="node-val" text-anchor="middle">–</text>
         </g>
       </svg>
+    <svg class="flow-ill" id="flow_ill" viewBox="0 0 1000 660" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Energy flow" hidden></svg>
     <div class="soc-bar"><span id="soc_bar" style="width:0%"></span></div>
-    <div class="legend">
+    <div class="legend" id="flow_legend">
       <span><i style="background:var(--solar)"></i>Solar</span>
       <span><i style="background:var(--grid)"></i>Grid</span>
       <span><i style="background:var(--battery)"></i>Battery</span>
       <span><i style="background:var(--load)"></i>Load</span>
     </div>
+    <p id="hero_why" class="why" hidden></p>
     <p class="mut small" id="s_meta" style="text-align:center;margin:8px 0 0"></p>
   </section>
   <div class="grid">
@@ -611,6 +619,9 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
         <div><label>Device name</label><input id="cfg_device_name"></div>
         <div><label>App name</label><input id="cfg_brand" maxlength="24" placeholder="Local Control for Emaldo">
           <span class="muted small">— shown with the logo on every page and as the browser tab title</span></div>
+        <div><label>Power flow picture</label><select id="cfg_flow_style">
+            <option value="illustrated">Illustrated</option><option value="simple">Simple</option></select>
+          <span class="muted small">— the diagram on the Overview and sign-in pages</span></div>
       </div>
     </div>
     <h3>MQTT / Home Assistant</h3>

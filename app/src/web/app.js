@@ -98,6 +98,7 @@ function setArc(id, active, rev) {
 /// v_pv / v_grid / v_bat / v_load / v_soc, bat_fill, soc_bar, s_meta.
 function renderHero(pv, grid, bat, load, soc, meta) {
   if (!$("v_pv")) return;
+  HERO_LAST = [pv, grid, bat, load, soc, meta];
   // Below 1 kW the kW reading ("0.63 kW") hides what matters in a quiet
   // house; watts are the natural unit there. Keep fmtkW's minus sign.
   const f = (w) => {
@@ -127,6 +128,236 @@ function renderHero(pv, grid, bat, load, soc, meta) {
   setArc("a_load", load > 20);
   const m = $("s_meta");
   if (m) m.textContent = meta || "";
+  if (FLOW_STYLE === "illustrated") renderIllustrated(pv, grid, bat, load, soc);
+}
+
+// ---------------------------------------------------------------- illustrated hero
+// Same figures as renderHero, drawn as pictures on a fixed 1000x660 scene.
+// Sources feed the hub, sinks draw from it; a pulse runs along each live
+// flow, faster for more power. Built once, then only updated.
+
+let FLOW_STYLE = "illustrated";
+let HERO_EV = { on: false, w: 0, inLoad: false }; // set by the role renderers
+let HERO_LAST = null;                               // last renderHero figures
+const FI = {};                                      // element refs once built
+
+const FI_HUB = { x: 500, y: 350 };
+const FI_AT = { solar: { x: 500, y: 190 }, grid: { x: 828, y: 274 }, battery: { x: 254, y: 290 },
+  ev: { x: 220, y: 550 }, load: { x: 780, y: 550 } };
+// [id, from, to, bend, colour]
+const FI_PATHS = [
+  ["sol_in", "solar", "hub", 0, "#FACC15"],
+  ["grid_in", "grid", "hub", 0.12, "#F59E0B"],
+  ["bat_in", "battery", "hub", -0.06, "#10B981"],
+  ["bat_out", "hub", "battery", 0.09, "#38BDF8"],
+  ["grid_out", "hub", "grid", -0.18, "#FB7185"],
+  ["ev_out", "hub", "ev", -0.06, "#38BDF8"],
+  ["load_out", "hub", "load", 0.06, "#10B981"],
+];
+// The battery art is 744x496; the liquid is placed in its pixel coordinates.
+const FI_BAT = { x: -50, y: 130, w: 372, h: 248 };
+const FI_SOC_THEME = {
+  red: { fill: "#ff1a53", glow: [0.95, 0.25, 0.37], stops: ["#ff1a53", "#dc2626", "#450a0a"] },
+  orange: { fill: "#ff4500", glow: [0.96, 0.62, 0.04], stops: ["#ff4500", "#d35400", "#2f0b00"] },
+  green: { fill: "#00ff88", glow: [0.06, 0.85, 0.58], stops: ["#00ff88", "#10b981", "#022c22"] },
+};
+
+function fiCurve(from, to, bend) {
+  const a = from === "hub" ? FI_HUB : FI_AT[from], b = to === "hub" ? FI_HUB : FI_AT[to];
+  const cx = (a.x + b.x) / 2 - (b.y - a.y) * bend, cy = (a.y + b.y) / 2 + (b.x - a.x) * bend;
+  return `M ${a.x} ${a.y} Q ${cx} ${cy} ${b.x} ${b.y}`;
+}
+function fiBx(px) { return FI_BAT.x + FI_BAT.w * (px / 744); }
+function fiBy(py) { return FI_BAT.y + FI_BAT.h * (py / 496); }
+
+function buildIllustrated(svg) {
+  const glow = (name, [r, g, b]) => `<filter id="fi-${name}-glow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="5" result="blur"/>
+      <feColorMatrix in="blur" type="matrix" values="0 0 0 0 ${r} 0 0 0 0 ${g} 0 0 0 0 ${b} 0 0 0 0.85 0" result="glow"/>
+      <feMerge><feMergeNode in="glow"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`;
+  const grads = Object.entries(FI_SOC_THEME).map(([n, t]) => `
+    <linearGradient id="fi-fluid-${n}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${t.stops[0]}"/>
+      <stop offset="50%" stop-color="${t.stops[1]}"/><stop offset="100%" stop-color="${t.stops[2]}" stop-opacity="0.8"/></linearGradient>
+    <radialGradient id="fi-surface-${n}" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#fff" stop-opacity="0.95"/>
+      <stop offset="25%" stop-color="${t.stops[0]}" stop-opacity="0.85"/><stop offset="70%" stop-color="${t.stops[1]}" stop-opacity="0.5"/>
+      <stop offset="100%" stop-color="${t.stops[2]}" stop-opacity="0.1"/></radialGradient>
+    ${glow(n, t.glow)}`).join("");
+
+  const fl = fiBx(306), fr = fiBx(438), top = fiBy(126), bot = fiBy(322);
+  const clip = `M ${fl} ${top} C ${fl + 6} ${fiBy(86)}, ${fr - 6} ${fiBy(86)}, ${fr} ${top} L ${fr} ${bot}
+    C ${fr - 6} ${fiBy(366)}, ${fl + 6} ${fiBy(366)}, ${fl} ${bot} Z`;
+  const track = 'stroke="rgba(203,213,225,0.3)" stroke-width="2" fill="none" stroke-linecap="round"';
+  const paths = FI_PATHS.map(([id, a, b, bend, col]) => {
+    const d = fiCurve(a, b, bend);
+    return `<g id="fi_g_${id}"><path d="${d}" ${track}/><path id="fi_${id}" class="plasma" d="${d}" stroke="${col}"
+      style="filter:drop-shadow(0 0 5px ${col}) drop-shadow(0 0 2px ${col})" display="none"/></g>`;
+  }).join("");
+  const img = (id, file, x, y, w, h) => `<image id="${id}" href="/flow/${file}.webp" x="${x}" y="${y}" width="${w}" height="${h}"
+    preserveAspectRatio="xMidYMid meet" style="filter:drop-shadow(0 24px 34px rgba(0,0,0,0.38))"/>`;
+  const val = (id, x, y, weight) => `<text id="${id}" x="${x}" y="${y}" text-anchor="middle" font-size="36"
+    font-weight="${weight}" filter="url(#fi-text-shadow)" fill="rgba(255,255,255,0.35)">–</text>`;
+  const { x: hx, y: hy } = FI_HUB;
+
+  svg.innerHTML = `<defs>${grads}
+    <filter id="fi-text-shadow" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#020617" flood-opacity="0.85"/></filter>
+    <filter id="fi-hub-glow" x="-70%" y="-70%" width="240%" height="240%">
+      <feDropShadow id="fi_hub_shadow" dx="0" dy="0" stdDeviation="9" flood-color="#FB7185" flood-opacity="0.55"/></filter>
+    <radialGradient id="fi-scene" cx="50%" cy="42%" r="66%"><stop offset="0%" stop-color="#10B981" stop-opacity="0.28"/>
+      <stop offset="36%" stop-color="#0EA5E9" stop-opacity="0.12"/><stop offset="100%" stop-color="#020617" stop-opacity="0"/></radialGradient>
+    <linearGradient id="fi-glass" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#fff" stop-opacity="0.32"/>
+      <stop offset="30%" stop-color="#fff" stop-opacity="0.08"/><stop offset="70%" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#fff" stop-opacity="0.16"/></linearGradient>
+    <clipPath id="fi-bat-clip"><path d="${clip}"/></clipPath>
+  </defs>
+  <rect x="0" y="0" width="1000" height="660" rx="46" fill="rgba(2,6,23,0.08)"/>
+  <rect x="4" y="10" width="992" height="640" rx="70" fill="url(#fi-scene)"/>
+  ${paths}
+  <g filter="url(#fi-hub-glow)">
+    <path d="M ${hx} ${hy - 64} C ${hx + 19} ${hy - 28}, ${hx + 33} ${hy - 19}, ${hx + 72} ${hy} C ${hx + 34} ${hy + 18}, ${hx + 20} ${hy + 28}, ${hx} ${hy + 64}
+      C ${hx - 20} ${hy + 28}, ${hx - 34} ${hy + 18}, ${hx - 72} ${hy} C ${hx - 34} ${hy - 19}, ${hx - 20} ${hy - 28}, ${hx} ${hy - 64} Z"
+      fill="rgba(15,23,42,0.38)" stroke="rgba(148,163,184,0.16)" stroke-width="2"/>
+    <circle id="fi_hub_ring" cx="${hx}" cy="${hy}" r="48" fill="rgba(15,23,42,0.84)" stroke-opacity="0.88" stroke-width="4"/>
+    <circle id="fi_hub_core" cx="${hx}" cy="${hy}" r="34" opacity="0.12"/>
+    <path id="fi_hub_bolt" d="M ${hx + 2} ${hy - 27} L ${hx - 20} ${hy + 5} L ${hx - 2} ${hy + 5} L ${hx - 9} ${hy + 29} L ${hx + 23} ${hy - 10} L ${hx + 3} ${hy - 10} Z" opacity="0.9"/>
+  </g>
+  <g id="fi_battery">
+    <ellipse cx="${FI_BAT.x + FI_BAT.w * 0.5}" cy="${FI_BAT.y + FI_BAT.h * 0.92}" rx="${FI_BAT.w * 0.29}" ry="${FI_BAT.h * 0.08}" fill="#020617" opacity="0.48"/>
+    <image href="/flow/battery.webp" x="${FI_BAT.x}" y="${FI_BAT.y}" width="${FI_BAT.w}" height="${FI_BAT.h}"
+      preserveAspectRatio="xMidYMid meet" style="filter:drop-shadow(0 24px 44px rgba(0,0,0,0.48))"/>
+    <g id="fi_fluid">
+      <g clip-path="url(#fi-bat-clip)" style="mix-blend-mode:color">
+        <rect id="fi_tint" x="${fl - 2}" width="${fr - fl + 4}"/>
+        <ellipse id="fi_tint_top" cx="${fiBx(372)}" rx="${(fr - fl) / 2 + 2}" ry="${FI_BAT.w * 31 / 744}"/>
+      </g>
+      <g clip-path="url(#fi-bat-clip)" style="mix-blend-mode:screen">
+        <rect id="fi_aura" x="${fl}" width="${fr - fl}" opacity="0.3"/>
+        <rect id="fi_core" x="${fl}" width="${fr - fl}" opacity="0.65"/>
+        <ellipse id="fi_surface" cx="${fiBx(372)}" rx="${(fr - fl) / 2}" ry="${FI_BAT.w * 31 / 744}" opacity="0.9"/>
+        <rect x="${fl}" y="${top}" width="${fr - fl}" height="${bot - top}" fill="url(#fi-glass)" style="mix-blend-mode:screen"/>
+        <rect x="${fl + 2}" y="${top}" width="10" height="${bot - top}" fill="#fff" opacity="0.25" style="mix-blend-mode:screen"/>
+      </g>
+      <ellipse id="fi_bloom" cx="${fiBx(372)}" rx="${(fr - fl) / 2}" ry="${FI_BAT.w * 31 / 744}" opacity="0.25"/>
+    </g>
+    <text id="fi_soc" x="${FI_BAT.x + FI_BAT.w * 0.5}" y="${FI_BAT.y + FI_BAT.h * 0.53}" text-anchor="middle" font-size="34"
+      font-weight="900" fill="#fff" filter="url(#fi-text-shadow)">–</text>
+    <text x="${FI_BAT.x + FI_BAT.w * 0.5}" y="${FI_BAT.y + FI_BAT.h * 0.64}" text-anchor="middle" font-size="13"
+      font-weight="800" fill="rgba(255,255,255,0.84)" filter="url(#fi-text-shadow)">SoC</text>
+  </g>
+  ${img("fi_img_solar", "solar", 360, 10, 280, 235)}
+  ${img("fi_img_grid", "grid", 780, 66, 260, 276)}
+  ${img("fi_img_ev", "ev_charger", -15, 440, 280, 229)}
+  ${img("fi_img_load", "house", 745, 415, 270, 228)}
+  ${val("fi_v_bat", 290, 330, 900)}${val("fi_v_grid", 740, 335, 800)}${val("fi_v_pv", 545, 235, 800)}
+  ${val("fi_v_ev", 310, 580, 900)}${val("fi_v_load", 690, 580, 900)}
+  <rect id="fi_pill" x="389" y="430" width="222" height="42" rx="21" stroke-opacity="0.45"/>
+  <text id="fi_state" x="500" y="457" text-anchor="middle" font-size="17" font-weight="800" letter-spacing="1.8"></text>
+  <text id="fi_copy" x="500" y="500" text-anchor="middle" font-size="19" fill="rgba(255,255,255,0.8)"
+    filter="url(#fi-text-shadow)"></text>`;
+  svg.querySelectorAll("[id]").forEach((e) => { FI[e.id] = e; });
+}
+
+// No sign: the flows show the direction. Watts below 1 kW, as renderHero.
+function fiKw(w) {
+  if (w === undefined || w === null) return "–";
+  const a = Math.abs(w);
+  return a < 1000 ? Math.round(a) + " W" : (a / 1000).toFixed(1).replace(/\.0$/, "") + " kW";
+}
+
+/// Split the figures into flows. Solar covers the house first, then the
+/// car, then the battery, then export; the battery covers the house, then
+/// the car; the grid fills the rest. bat > 0 = charging, as renderHero.
+function fiFlows(pv, bat, load, ev) {
+  pv = Math.max(0, pv); load = Math.max(0, load); ev = Math.max(0, ev);
+  const out = Math.max(0, -bat), into = Math.max(0, bat);
+  const sLoad = Math.min(pv, load), sEv = Math.min(pv - sLoad, ev);
+  const sBat = Math.min(pv - sLoad - sEv, into), sGrid = Math.max(pv - sLoad - sEv - sBat, 0);
+  const restLoad = Math.max(load - sLoad, 0), restEv = Math.max(ev - sEv, 0);
+  const bLoad = Math.min(out, restLoad), bEv = Math.min(out - bLoad, restEv);
+  const bGrid = Math.max(out - bLoad - bEv, 0);
+  const gLoad = Math.max(restLoad - bLoad, 0), gEv = Math.max(restEv - bEv, 0), gBat = Math.max(into - sBat, 0);
+  return {
+    sol_in: sLoad + sEv + sBat + sGrid, grid_in: gLoad + gEv + gBat, bat_in: bLoad + bEv + bGrid,
+    bat_out: sBat + gBat, grid_out: sGrid + bGrid, ev_out: sEv + gEv + bEv, load_out: sLoad + gLoad + bLoad,
+  };
+}
+
+function renderIllustrated(pv, grid, bat, load, soc) {
+  const svg = $("flow_ill");
+  if (!svg) return;
+  if (!FI.fi_soc) buildIllustrated(svg);
+  const known = pv !== null && pv !== undefined;
+  const ev = HERO_EV.on ? HERO_EV.w : 0;
+  // A derived load is metered at the grid connection, so it includes the car.
+  const house = known ? Math.max(0, (load || 0) - (HERO_EV.on && HERO_EV.inLoad ? ev : 0)) : null;
+  const flows = known ? fiFlows(pv, bat || 0, house, ev) : {};
+  for (const [id, , , , ] of FI_PATHS) {
+    const w = flows[id] || 0, el = FI["fi_" + id];
+    if (w < 20) { el.setAttribute("display", "none"); continue; }
+    el.removeAttribute("display");
+    el.style.animationDuration = (Math.max(0.8, Math.min(8, 8000 / Math.max(w, 80))) / 1.3).toFixed(2) + "s";
+  }
+  ["fi_img_ev", "fi_v_ev", "fi_g_ev_out"].forEach((id) => FI[id].toggleAttribute("hidden", !HERO_EV.on));
+
+  const b = bat || 0, charging = b > 50, discharging = b < -50;
+  const hub = charging ? "#38BDF8" : discharging ? "#10B981" : "#FB7185";
+  FI.fi_hub_shadow.setAttribute("flood-color", hub);
+  FI.fi_hub_ring.setAttribute("stroke", hub);
+  FI.fi_hub_core.setAttribute("fill", hub);
+  FI.fi_hub_bolt.setAttribute("fill", hub);
+  FI.fi_pill.setAttribute("fill", hub + "22");
+  FI.fi_pill.setAttribute("stroke", hub);
+  FI.fi_state.setAttribute("fill", hub);
+  FI.fi_state.textContent = !known ? "" : charging ? "CHARGING" : discharging ? "DISCHARGING" : "IDLE";
+  FI.fi_copy.textContent = !known ? "" : charging ? "Charging at " + fiKw(b) + "."
+    : discharging ? "Discharging " + fiKw(b) + "." : "Battery is holding steady.";
+
+  const dim = "rgba(255,255,255,0.35)";
+  const setVal = (id, w, colour) => { FI[id].textContent = fiKw(w); FI[id].setAttribute("fill", colour); };
+  setVal("fi_v_bat", known ? b : null, charging ? "#38BDF8" : discharging ? "#10B981" : dim);
+  setVal("fi_v_grid", known ? grid : null, grid > 20 ? "#F59E0B" : grid < -20 ? "#FB7185" : dim);
+  setVal("fi_v_pv", known ? pv : null, pv > 20 ? "#FACC15" : dim);
+  setVal("fi_v_ev", known ? ev : null, ev > 20 ? "#38BDF8" : dim);
+  setVal("fi_v_load", house, house > 20 ? "#38BDF8" : dim);
+
+  const pct = Math.max(0, Math.min(100, soc || 0));
+  const theme = pct <= 15 ? "red" : pct <= 30 ? "orange" : "green";
+  const floor = fiBy(320), full = fiBy(134), water = floor - (floor - full) * (pct / 100), bottom = fiBy(360);
+  FI.fi_fluid.setAttribute("opacity", soc === null || soc === undefined || pct < 2 ? "0" : "1");
+  for (const id of ["fi_tint", "fi_aura", "fi_core"]) {
+    FI[id].setAttribute("y", water.toFixed(1));
+    FI[id].setAttribute("height", (bottom - water).toFixed(1));
+  }
+  for (const id of ["fi_tint_top", "fi_surface", "fi_bloom"]) FI[id].setAttribute("cy", water.toFixed(1));
+  const t = FI_SOC_THEME[theme];
+  FI.fi_tint.setAttribute("fill", t.fill);
+  FI.fi_tint_top.setAttribute("fill", t.fill);
+  FI.fi_bloom.setAttribute("fill", t.fill);
+  FI.fi_aura.setAttribute("fill", `url(#fi-fluid-${theme})`);
+  FI.fi_aura.setAttribute("filter", `url(#fi-${theme}-glow)`);
+  FI.fi_bloom.setAttribute("filter", `url(#fi-${theme}-glow)`);
+  FI.fi_core.setAttribute("fill", `url(#fi-fluid-${theme})`);
+  FI.fi_surface.setAttribute("fill", `url(#fi-surface-${theme})`);
+  FI.fi_soc.textContent = soc === null || soc === undefined ? "–" : Math.round(pct) + "%";
+}
+
+/// "illustrated" (default) or "simple"; anything else counts as illustrated.
+function setFlowStyle(style) {
+  FLOW_STYLE = style === "simple" ? "simple" : "illustrated";
+  const ill = FLOW_STYLE === "illustrated";
+  if ($("flow_simple")) $("flow_simple").toggleAttribute("hidden", ill);
+  if ($("flow_legend")) $("flow_legend").hidden = ill;
+  if ($("soc_bar")) $("soc_bar").parentElement.hidden = ill;
+  if ($("flow_ill")) $("flow_ill").toggleAttribute("hidden", !ill);
+  if (HERO_LAST) renderHero(...HERO_LAST);
+}
+
+/// The policy's one-line "why", under the diagram in either style.
+function setHeroHint(text) {
+  const e = $("hero_why");
+  if (!e) return;
+  e.textContent = text || "";
+  e.hidden = !text;
 }
 
 /// Collapsible device rows (the original page's tree look).
@@ -408,6 +639,7 @@ async function boot() {
   // field and the submit fell back to a default name.
   ROLE = j.role || "";
   setBrand(j.brand);
+  setFlowStyle(j.flow_style);
   applyRolePanes();
   await loadCreds();
   if (j.setup_required) { show("setup"); return; }
@@ -489,6 +721,7 @@ function placeHero(view) {
   if (view === "login") {
     $("login").appendChild(hero);
     hero.hidden = true; // until there are figures to show
+    setHeroHint(""); // the policy's reasoning is for signed-in users
     refreshLive();
     liveTimer = setInterval(refreshLive, LIVE_POLL_MS);
   } else {
@@ -503,6 +736,7 @@ async function refreshLive() {
   const live = r.ok && r.j;
   $("hero").hidden = !live;
   if (!live) return;
+  HERO_EV = { on: false, w: 0, inLoad: false };
   renderHero(live.pv_w, live.grid_w, live.battery_w, live.load_w, live.soc_percent,
     "updated " + new Date(live.updated_at * 1000).toLocaleTimeString());
 }
@@ -662,6 +896,9 @@ function renderBridge(s) {
 
   // Hero: the vendor module's own numbers.
   const ev = pf ? (pf.ev_w || 0) : 0;
+  // The cloud has no "charger fitted" flag: show the car while it draws.
+  // Its load figures leave the car out.
+  HERO_EV = { on: ev > 20, w: ev, inLoad: false };
   renderHero(
     pf ? pf.solar_w : null,
     pf ? pf.grid_w : null,
@@ -801,6 +1038,8 @@ function renderDriverState(st) {
   if (nEv) nEv.toggleAttribute("hidden", !evOn);
   if ($("v_ev")) $("v_ev").textContent = fmtkW(veh);
   setArc("a_ev", evOn && Math.abs(veh) > 20);
+  // load counts the car too (see fuse_headroom_amps).
+  HERO_EV = { on: evOn, w: veh, inLoad: true };
   renderHero(pv, grid, bat, load, soc,
     "updated " + new Date((st.updated_at || 0) * 1000).toLocaleTimeString() +
     " · MCU " + (st.mcu && st.mcu.present ? "present" : "absent") +
@@ -1091,6 +1330,7 @@ function renderPolicy(o, bridgeSnap) {
   // Plain language first; the technical strings live in the advanced
   // "Technical details" fold.
   $("c_reason").textContent = pol.summary || pol.reason || "";
+  setHeroHint(pol.summary || "");
   $("c_last").textContent = ctl.last_plain || (ctl.last_result ? "last: " + ctl.last_result : "");
   const rr = $("c_reason_raw");
   if (rr) rr.textContent = pol.reason ? "reason: " + pol.reason : "";
@@ -2367,6 +2607,7 @@ function fillSettingsFields(CFG) {
   $("cfg_poll").value = hw.poll_interval_secs ?? 5;
   $("cfg_device_name").value = dv.name || "Power Core";
   if ($("cfg_brand")) $("cfg_brand").value = (CFG.web && CFG.web.brand_name) || DEFAULT_BRAND;
+  if ($("cfg_flow_style")) $("cfg_flow_style").value = (CFG.web && CFG.web.flow_style) === "simple" ? "simple" : "illustrated";
   $("cfg_display").value = String(hw.display_enabled !== false);
   $("cfg_ups").checked = !!hw.display_ups_installed;
   $("cfg_brightness").value = hw.display_brightness ?? 50;
@@ -2532,6 +2773,10 @@ async function saveSettings() {
   if ($("cfg_brand") && ROLE !== "bridge") {
     c.web = Object.assign(c.web || {}, { brand_name: $("cfg_brand").value.trim() || DEFAULT_BRAND });
     setBrand(c.web.brand_name);
+  }
+  if ($("cfg_flow_style") && ROLE !== "bridge") {
+    c.web = Object.assign(c.web || {}, { flow_style: $("cfg_flow_style").value });
+    setFlowStyle(c.web.flow_style);
   }
   if ($("cfg_emerg")) {
     c.policy.emergency_charge_enabled = $("cfg_emerg").checked;

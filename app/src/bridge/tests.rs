@@ -1128,6 +1128,8 @@ fn the_page_keeps_the_flow_diagram_and_charts() {
         "histchart",
         "planner",
         "a_pv",
+        "flow_ill",
+        "cfg_flow_style",
     ] {
         assert!(html.contains(&format!("id=\"{id}\"")), "markup lost #{id}");
     }
@@ -1139,7 +1141,13 @@ fn the_page_keeps_the_flow_diagram_and_charts() {
         html.contains("<style>"),
         "the stylesheet must ship with the page"
     );
-    for f in ["renderHero", "renderHistory", "renderPlanner", "treeGroup"] {
+    for f in [
+        "renderHero",
+        "renderIllustrated",
+        "renderHistory",
+        "renderPlanner",
+        "treeGroup",
+    ] {
         assert!(js.contains(&format!("function {f}")), "renderer lost: {f}");
     }
 }

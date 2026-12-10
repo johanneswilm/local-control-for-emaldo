@@ -30,6 +30,19 @@ static MANIFEST: &[u8] = include_bytes!("../static/manifest.webmanifest");
 static SW_JS: &[u8] = include_bytes!("../static/sw.js");
 static ICON_SVG: &[u8] = include_bytes!("../static/icon.svg");
 
+/// Pictures for the illustrated power-flow diagram. Public like icon.svg (the
+/// sign-in page shows the diagram) and served by both roles.
+pub(crate) fn flow_image(path: &str) -> Option<&'static [u8]> {
+    Some(match path {
+        "/flow/battery.webp" => &include_bytes!("../static/flow/battery.webp")[..],
+        "/flow/solar.webp" => &include_bytes!("../static/flow/solar.webp")[..],
+        "/flow/grid.webp" => &include_bytes!("../static/flow/grid.webp")[..],
+        "/flow/house.webp" => &include_bytes!("../static/flow/house.webp")[..],
+        "/flow/ev_charger.webp" => &include_bytes!("../static/flow/ev_charger.webp")[..],
+        _ => return None,
+    })
+}
+
 /// Command handler shared by the REST API and MQTT cmd topics.
 pub type CmdHandler = Arc<dyn Fn(&str, &serde_json::Value) -> Result<String, String> + Send + Sync>;
 
@@ -285,6 +298,14 @@ impl WebServer {
             ("GET", "/icon.svg") => {
                 let _ = respond(stream, 200, "image/svg+xml", ICON_SVG);
             }
+            ("GET", path) if path.starts_with("/flow/") => match flow_image(path) {
+                Some(img) => {
+                    let _ = respond(stream, 200, "image/webp", img);
+                }
+                None => {
+                    let _ = respond(stream, 404, "text/plain", b"not found");
+                }
+            },
             // Shared surface: the same paths answer in both roles so one page
             // serves either. The bridge role implements them in bridge/ui.rs.
             ("GET", "/api/v1/config") => self.api_config(stream, &headers, b"{}"),
@@ -313,6 +334,7 @@ impl WebServer {
                 let body = serde_json::json!({
                     "role": "driver",
                     "brand": self.cfg.get().web.brand_name,
+                    "flow_style": self.cfg.get().web.flow_style,
                     "setup_required": self.cfg.get().admin.password_hash.is_empty(),
                     "authed": user.is_some(),
                     "user": user.as_ref().map(|u| &u.name),
@@ -1607,5 +1629,17 @@ mod tests {
         assert!(!area_is_dk("FI"));
         assert!(!area_is_dk("NO1"));
         assert!(!area_is_dk(""));
+    }
+
+    #[test]
+    fn flow_images_are_webp_and_unknown_names_are_refused() {
+        for name in ["battery", "solar", "grid", "house", "ev_charger"] {
+            let img = flow_image(&format!("/flow/{name}.webp")).expect(name);
+            assert_eq!(&img[0..4], b"RIFF", "{name}");
+            assert_eq!(&img[8..12], b"WEBP", "{name}");
+        }
+        assert!(flow_image("/flow/../config.toml").is_none());
+        assert!(flow_image("/flow/sun.webp").is_none());
+        assert!(flow_image("/icon.svg").is_none());
     }
 }
