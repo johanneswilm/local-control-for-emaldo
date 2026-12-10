@@ -334,41 +334,6 @@ pub fn refresh(dir: &std::path::Path, cfg: &SolarConfig) -> Result<Forecast, Str
     Ok(f)
 }
 
-/// Open-Meteo historical forecast (keyless) URL for the past `days` days —
-/// used to warm up `solarcal` against real irradiance instead of waiting for
-/// live history. Same variables as the live call so the tilt/azimuth match.
-pub fn history_url(cfg: &SolarConfig, start_date: &str, end_date: &str) -> String {
-    let (tilt, az) = cfg
-        .strings
-        .first()
-        .map(|s| (s.tilt_deg, s.azimuth_deg))
-        .unwrap_or((30.0, 180.0));
-    format!(
-        "https://historical-forecast-api.open-meteo.com/v1/forecast?latitude={:.5}&longitude={:.5}\
-         &start_date={start_date}&end_date={end_date}\
-         &hourly=shortwave_radiation,direct_normal_irradiance,terrestrial_radiation,cloud_cover,temperature_2m,global_tilted_irradiance,sunshine_duration,is_day\
-         &tilt={:.1}&azimuth={:.1}&timezone=UTC",
-        cfg.latitude, cfg.longitude, tilt, az
-    )
-}
-
-/// Fetch the past `days` of hourly data (blocking) and return it parsed. The
-/// caller feeds it to `solarcal::learn` together with the measured PV.
-pub fn history(cfg: &SolarConfig, days: u32, end_date: &str) -> Result<Hourly, String> {
-    let days = days.clamp(1, 92);
-    // end_date is "YYYY-MM-DD"; start_date = end - days.
-    let end_ts = parse_hour(&format!("{end_date}T00:00"))
-        .ok_or_else(|| format!("bad end_date {end_date:?}"))?;
-    let start = end_ts - days as i64 * 86400;
-    let start_date = timectl::date_string(start, 0);
-    let url = history_url(cfg, &start_date, end_date);
-    let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(&url);
-    let (hp, pathq) = rest.split_once('/').ok_or_else(|| "bad url".to_string())?;
-    let host = hp.split(':').next().unwrap_or(hp);
-    let body = crate::prices::https_get(host, 443, &format!("/{pathq}"))?;
-    parse(&body)
-}
-
 pub fn start(
     dir: std::path::PathBuf,
     cfg: SolarConfig,
