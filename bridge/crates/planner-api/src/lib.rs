@@ -245,6 +245,12 @@ pub struct PlannerInput {
     pub pv_routing: bool,
     /// Slot starts the schedule pins to idle (hard constraint).
     pub forced_idle: Vec<i64>,
+    /// Slot starts the schedule pins to "charge to N %" (byte 1..=100) or
+    /// "discharge to N %" (byte 129..=255). The host runs these at full power
+    /// until the target whatever the plan says; a planner that simulates the
+    /// pack can plan the other slots around them.
+    #[serde(default)]
+    pub forced: Vec<(i64, u8)>,
     /// Slot starts where the car is charging (no battery discharge).
     pub ev_slots: Vec<i64>,
 
@@ -402,6 +408,7 @@ mod tests {
             sell_from_battery: false,
             pv_routing: false,
             forced_idle: vec![],
+            forced: vec![],
             ev_slots: vec![],
             now: 0,
             slot_secs: 900,

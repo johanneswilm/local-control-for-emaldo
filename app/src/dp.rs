@@ -56,6 +56,11 @@ pub struct Inputs<'a> {
     pub self_consumption_w: f64,
     /// Slots the schedule pins to idle (hard constraint).
     pub forced_idle: &'a [i64],
+    /// Slots the schedule pins to "charge to N %" (byte 1..=100) or
+    /// "discharge to N %" (byte 129..=255): the host runs them at full power
+    /// until the target, so the plan simulates exactly that and plans the
+    /// other slots around it.
+    pub forced: &'a [(i64, u8)],
     /// Slots where the car is charging and the battery must not discharge
     /// (the grid may still charge the battery from surplus PV).
     pub ev_slots: &'a [i64],
@@ -149,6 +154,10 @@ pub fn plan(inp: &Inputs) -> Option<Plan> {
         .map(|&t| nearest(inp.load, t, inp.load_w).max(0.0))
         .collect();
     let forced: Vec<bool> = starts.iter().map(|s| inp.forced_idle.contains(s)).collect();
+    let forced_code: Vec<Option<u8>> = starts
+        .iter()
+        .map(|s| inp.forced.iter().find(|(t, _)| t == s).map(|(_, c)| *c))
+        .collect();
     let ev: Vec<bool> = starts.iter().map(|s| inp.ev_slots.contains(s)).collect();
     // Slots that end up with the inverters off: the sleep pass below
     // re-labels every run of at least `sleep_min_slots` idle-eligible
@@ -158,7 +167,7 @@ pub fn plan(inp: &Inputs) -> Option<Plan> {
     let can_sleep: Vec<bool> = {
         let mut v = vec![false; n];
         if inp.sleep_min_slots > 0 {
-            let eligible = |k: usize| !forced[k] && pv[k] < 50.0;
+            let eligible = |k: usize| !forced[k] && forced_code[k].is_none() && pv[k] < 50.0;
             let mut k = 0;
             while k < n {
                 if !eligible(k) {
@@ -234,6 +243,25 @@ pub fn plan(inp: &Inputs) -> Option<Plan> {
         // PV the house does not use (W). Storing it only costs the export it
         // forgoes; whatever is not stored is exported.
         let surplus_w = (pv[k] - load[k]).max(0.0);
+        // Cost of moving the pack from `e_base` to state `target_j` in this
+        // slot (grid import/export, wear, spread hurdle), or None when it
+        // would export battery energy without selling allowed.
+        let step_cost = |e_base: f64, target_j: usize, allow_export: bool| -> Option<f64> {
+            let delta = energy_of(target_j) - e_base;
+            let grid_e = if delta >= 0.0 { delta / eta } else { delta * eta };
+            let dis_wh = (-grid_e).max(0.0);
+            let to_house_wh = dis_wh.min(house_w * slot_h);
+            let to_grid_wh = dis_wh - to_house_wh;
+            if to_grid_wh > 1.0 && !inp.sell_from_battery && !allow_export {
+                return None;
+            }
+            let in_wh = grid_e.max(0.0);
+            let from_pv_wh = in_wh.min(surplus_w * slot_h);
+            let cost = from_pv_wh / 1000.0 * exp + (in_wh - from_pv_wh) / 1000.0 * imp
+                - to_house_wh / 1000.0 * imp
+                - to_grid_wh / 1000.0 * exp;
+            Some(cost + grid_e.abs() / 1000.0 * wear + in_wh / 1000.0 * min_spread)
+        };
         let mut value_cur = vec![inf; steps + 1];
         for j in 0..=steps {
             let e_now = energy_of(j);
@@ -241,6 +269,33 @@ pub fn plan(inp: &Inputs) -> Option<Plan> {
                 let j2 = index_of((e_now - bleed_wh).max(floor_wh));
                 value_cur[j] = value_next[j2] + awake_eur(k);
                 arg[k][j] = (j2 as u16, 0);
+                continue;
+            }
+            if let Some(code) = forced_code[k] {
+                // The host's override: full power towards the target, then 0 W.
+                let e_base = (e_now - bleed_wh).max(floor_wh);
+                let (target_j, w) = if (1..=100).contains(&code) {
+                    let goal = (cap_wh * f64::from(code) / 100.0).clamp(floor_wh, cap_wh_full);
+                    let to = (e_base + inp.charge_limit_w * slot_h * eta).min(goal);
+                    if to > e_base + 0.5 {
+                        let jt = index_of(to);
+                        (jt, (energy_of(jt) - e_base).max(0.0) / eta / slot_h)
+                    } else {
+                        (index_of(e_base), 0.0)
+                    }
+                } else {
+                    let goal = (cap_wh * f64::from(256 - u32::from(code)) / 100.0).max(floor_wh);
+                    let to = (e_base - inp.discharge_limit_w * slot_h / eta).max(goal);
+                    if to < e_base - 0.5 {
+                        let jt = index_of(to);
+                        (jt, -(e_base - energy_of(jt)).max(0.0) * eta / slot_h)
+                    } else {
+                        (index_of(e_base), 0.0)
+                    }
+                };
+                let c = step_cost(e_base, target_j, true).unwrap_or(0.0);
+                value_cur[j] = c + awake_eur(k) + value_next[target_j];
+                arg[k][j] = (target_j as u16, w as i32);
                 continue;
             }
             // The bleed drains the pack in every slot, whatever the setpoint;
@@ -253,34 +308,12 @@ pub fn plan(inp: &Inputs) -> Option<Plan> {
             let mut best_to = j_rest as u16;
             let mut best_w = 0i32;
             let mut consider = |target_j: usize, net_w: f64| {
-                // Battery-side grid energy (Wh): buys to charge, gives up to
-                // discharge, after round-trip losses.
-                let delta = energy_of(target_j) - e_base;
-                let grid_e = if delta >= 0.0 {
-                    delta / eta
-                } else {
-                    delta * eta
-                };
-                // Split the discharge: first offset house import (save the
-                // import price), then — only when selling is enabled — export
-                // the remainder at the export price.
-                let dis_wh = (-grid_e).max(0.0);
-                let to_house_wh = dis_wh.min(house_w * slot_h);
-                let to_grid_wh = dis_wh - to_house_wh;
-                // Export beyond the house is only allowed when selling is
-                // explicitly enabled; otherwise the discharge option is not
-                // usable at all (the plan must serve the house, not the grid).
-                if to_grid_wh > 1.0 && !inp.sell_from_battery {
+                // Discharge serves the house first; export beyond it only
+                // when selling is enabled (step_cost returns None otherwise).
+                let Some(cost) = step_cost(e_base, target_j, false) else {
                     return;
-                }
-                let in_wh = grid_e.max(0.0);
-                let from_pv_wh = in_wh.min(surplus_w * slot_h);
-                let cost = from_pv_wh / 1000.0 * exp + (in_wh - from_pv_wh) / 1000.0 * imp
-                    - to_house_wh / 1000.0 * imp
-                    - to_grid_wh / 1000.0 * exp;
-                let throughput = grid_e.abs() / 1000.0;
-                let hurdle = in_wh / 1000.0 * min_spread;
-                let c = cost + throughput * wear + hurdle + awake_eur(k) + value_next[target_j];
+                };
+                let c = cost + awake_eur(k) + value_next[target_j];
                 if c < best {
                     best = c;
                     best_to = target_j as u16;
@@ -352,6 +385,14 @@ pub fn plan(inp: &Inputs) -> Option<Plan> {
         let load_k = load[k];
         let intent = if forced[k] {
             Intent::Idle
+        } else if forced_code[k].is_some() {
+            if w > 1 {
+                Intent::Charge
+            } else if w < -1 {
+                Intent::Discharge
+            } else {
+                Intent::Idle
+            }
         } else if w > 1 && f64::from(w) <= pv_k - load_k + 1.0 {
             // SelfUse is PV only. A charge that also takes grid power is a
             // Charge: the host fills SelfUse from the measured surplus.
@@ -481,6 +522,7 @@ mod tests {
             wear_eur_per_kwh: 0.0,
             self_consumption_w: 0.0,
             forced_idle: &[],
+            forced: &[],
             ev_slots: &[],
             sell_from_battery: false,
             estimated_from: None,
@@ -631,6 +673,29 @@ mod tests {
         i.forced_idle = &idle;
         let p = plan(&i).expect("plan");
         assert!(p.slots.iter().all(|s| s.intent == Intent::Idle));
+    }
+
+    #[test]
+    fn dpp_plans_around_forced_charge_and_discharge() {
+        let now = 1_000_000;
+        let prices = base(now);
+        // A discharge to 20 % in the cheap block (the plan would never do it)
+        // and a charge to 100 % in the dear block (the pack only covers the
+        // house there, so it is below 100 %).
+        let forced: Vec<(i64, u8)> = vec![(now, 236), (now + 900, 236), (now + 40 * 900, 100)];
+        let mut i = inp(now, &prices, &[]);
+        i.forced = &forced;
+        let p = plan(&i).expect("plan");
+        assert_eq!(p.slots[0].intent, Intent::Discharge);
+        assert!(p.slots[0].power_w <= -2900.0, "full power: {}", p.slots[0].power_w);
+        assert_eq!(p.slots[1].intent, Intent::Discharge);
+        assert_eq!(p.slots[40].intent, Intent::Charge);
+        assert!(p.slots[40].power_w > 2900.0);
+        // The energy the override took out is bought back in the cheap block
+        // before the dear one, so the dear block is still served from the pack.
+        let free = plan(&inp(now, &prices, &[])).expect("plan");
+        let bought = |q: &Plan| q.slots[2..32].iter().map(|s| s.power_w.max(0.0)).sum::<f64>();
+        assert!(bought(&p) > bought(&free), "{} vs {}", bought(&p), bought(&free));
     }
 
     #[test]

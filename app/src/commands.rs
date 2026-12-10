@@ -276,6 +276,8 @@ pub fn dispatch(cmd: &str, args: &serde_json::Value, ctx: &CmdCtx) -> Result<Str
                     }
                     c.policy.override_repeat = repeat;
                     c.policy.override_until = until;
+                    c.policy.override_set_by = if n == 0 { String::new() } else { "mqtt/api".into() };
+                    c.policy.override_set_at = if n == 0 { 0 } else { crate::telemetry::now_unix() };
                 })?;
             }
             if n == 0 {
