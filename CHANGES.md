@@ -1,3 +1,21 @@
+## v0.23.0 — 2026-12-10
+
+- **Flow diagram numbers: watts, amps or cost per hour** — `web.flow_unit`
+  (default `"watt"`) restyles every flow figure from one setting:
+  `"ampere"` reads them at 230 V (`600W` → `2.61 A`), `"cost"` reads what
+  the flow costs per hour at the current quarter-hour price in the shown
+  currency (`1.45kr/h`, or `€/h` when prices are shown in euros). The
+  sign-in page, the Overview and the e-ink panel all follow it; the panel
+  font gained `/` and `€`.
+- **The sign-in diagram draws the car** — `/api/v1/live` now carries
+  `ev_w`/`ev_enabled` and the current slot's price, so the EV node appears
+  there too; until now the car's watts sat invisibly inside `load_w`,
+  inflating the house number.
+- **New switch: `web.live_without_login`** — set to false and
+  `/api/v1/live` answers nothing before a login, so the sign-in page shows
+  no diagram at all: whether the figures may be seen before logging in is
+  now one general choice instead of a per-figure judgement.
+
 ## v0.22.0 — 2026-12-10
 
 - **Overview: illustrated power-flow diagram** — the energy-movement view is
