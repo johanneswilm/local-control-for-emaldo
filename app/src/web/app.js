@@ -1399,7 +1399,8 @@ function renderDriverState(st) {
         (x.soc_percent || 0) + "% · " + ((x.voltage_mv || 0) / 1000).toFixed(2) + " V · " +
         ((x.current_ma || 0) / 1000).toFixed(2) + " A")).join(""), false);
   }
-  let inv = (st.inverters || []).map((i) => treeRow("Inverter " + i.index, i.running ? "running" : "off")).join("");
+  let inv = (st.inverters || []).map((i) => treeRow("Inverter " + i.index, (i.running ? "running" : "off") +
+    (i.fan_raw == null ? "" : " · fan " + (i.fan_raw === 1 ? "on" : i.fan_raw === 0 ? "off" : "status " + i.fan_raw)))).join("");
   inv += treeRow("MCU", (st.mcu && st.mcu.present) ? "present" : "absent");
   tree += treeGroup("Inverters &amp; MCU", inv);
   let src = treeRow("Grid meter", st.meter && st.meter.available
