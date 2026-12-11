@@ -1,4 +1,4 @@
-## Unreleased
+## v0.24.0 — 2026-12-11
 
 - **Grouped navigation, icons and flow detail popups** — the nav is grouped
   into **Energy**, **System** and **Settings**, each entry with an icon, and
@@ -51,7 +51,7 @@
   `GET /api/v1/grid/slots`): energy bought, energy sold, the net, and the
   share of the quarter-hour in which the battery was following the house.
   History shows it with a summary of how the quarter-hours that aimed at
-  zero came out. New opt-in `policy.slot_balance` (Settings → "End each
+  zero came out. New opt-in `policy.slot_balance` (Setup → "End each
   quarter-hour at zero"): while the battery covers the house or stores the
   PV surplus, the setpoint gets an offset of `-net so far / time left`, so
   what a load step imported before the battery caught up is exported again
@@ -62,7 +62,7 @@
   limits, the reserve and the fuse guard still hold. Status carries
   `meter.slot_*`, `policy.zero_aim` and `policy.slot_balance_w`.
 - **Battery power shared by the load on each phase** — new opt-in
-  `policy.phase_balance` (Settings → "Battery power per phase"). The three
+  `policy.phase_balance` (Setup → "Battery power per phase"). The three
   inverters are one per phase and until now always got the same third of
   the setpoint, so with an uneven house load the battery exported on the
   light phases what the house imported on the loaded one: the phase sum was
@@ -92,6 +92,14 @@
   (`policy.load_forecast` in the telemetry), the forecast outdoor temperature
   when the heating term is in use, and whether the figure is learned or the
   current load held flat.
+- **Takeover docs: the SSH watchdog is installed offline, and the Wi-Fi
+  route carries a version warning** — USB.md step 5b now writes
+  `net-helper.service` onto the disk (enabled via symlink, the stock
+  `ssh.service` symlink removed): some units ship without `ssh.service`
+  enabled at boot, so SSH was down after the first reboot and the cabinet
+  had to be opened twice. The Wi-Fi (`dc_act`) route is documented as
+  working only up to the 2.35.x line — app v2.35.7 changed the gateway
+  path and breaks it, and Finnish/Swedish units currently run v2.35.7+.
 
 ## v0.23.0 — 2026-12-10
 
