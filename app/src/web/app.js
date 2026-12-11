@@ -1219,6 +1219,12 @@ function renderDriverState(st) {
   $("s_raw").innerHTML = keys.length ? html : "";
 
   renderPolicy({ policy: pol, actuator: st.control || {}, prices: st.prices, solar: st.solar }, null);
+  if ($("phasebal_status")) {
+    const ps = pol.phase_setpoints_w || [], mp = (st.meter || {}).power_w || [];
+    $("phasebal_status").textContent = ps.length === 3
+      ? "Now: inverters " + ps.join(" / ") + " W, grid phases " + mp.join(" / ") + " W."
+      : (mp.length === 3 ? "Now: equal thirds, grid phases " + mp.join(" / ") + " W." : "");
+  }
   renderEv(st.ev);
   if (!$("batteries").hidden) renderBatteries(st);
 }
@@ -2713,6 +2719,11 @@ function fillSettingsFields(CFG) {
   if ($("cfg_fuse_reserve")) $("cfg_fuse_reserve").value = hw.ev_fuse_reserve_a ?? 2;
   if ($("cfg_ev_phases")) $("cfg_ev_phases").value = String(hw.ev_phases || 1);
   if ($("cfg_ev_present")) $("cfg_ev_present").checked = hw.ev_enabled !== false;
+  const pb = po.phase_balance || {};
+  if ($("cfg_phasebal_on")) {
+    $("cfg_phasebal_on").checked = !!pb.enabled;
+    $("cfg_phasebal_map").value = (pb.inverter_phases || [0, 1, 2]).map((p) => p + 1).join(",");
+  }
   const fg = po.fuse_guard || {};
   if ($("cfg_fuseguard_on")) $("cfg_fuseguard_on").checked = fg.enabled !== false;
   if ($("cfg_fuseguard_a")) $("cfg_fuseguard_a").value = fg.main_fuse_a ?? 16;
@@ -2925,6 +2936,15 @@ async function saveSettings() {
   }
   if ($("cfg_hist_raw")) {
     c.history = { raw_days: Math.max(1, n("cfg_hist_raw", 30)), rollup_days: Math.max(0, n("cfg_hist_rollup", 0)) };
+  }
+  if ($("cfg_phasebal_on")) {
+    // "1,2,3" -> [0,1,2]; anything that is not a permutation keeps 1,2,3.
+    let map = $("cfg_phasebal_map").value.split(/[\s,;\/]+/).filter(Boolean).map((v) => parseInt(v, 10) - 1);
+    if (map.length !== 3 || [0, 1, 2].some((p) => !map.includes(p))) map = [0, 1, 2];
+    pol.phase_balance = Object.assign({}, (CFG.policy || {}).phase_balance || {}, {
+      enabled: $("cfg_phasebal_on").checked,
+      inverter_phases: map,
+    });
   }
   if ($("cfg_fuseguard_on")) {
     pol.fuse_guard = {

@@ -371,6 +371,7 @@ impl Bus {
         blk_len: u16,
         reg: u16,
         value: u16,
+        per_port: Option<&[u16]>,
         timeout: Duration,
         skip_noop: bool,
     ) -> Vec<(usize, Result<(), String>)> {
@@ -382,6 +383,8 @@ impl Bus {
             let Some(port) = slot.as_mut() else {
                 continue;
             };
+            // A per-port list (the per-phase split) beats the common value.
+            let value = per_port.and_then(|v| v.get(i).copied()).unwrap_or(value);
             let res = (|| -> Result<(), String> {
                 let b = retry_stale_port(port, |p| {
                     modbus::read_registers_fast(
@@ -524,7 +527,7 @@ mod tests {
             b.read_all_inverters(1, (0x0FA0, 1), (0x0FAF, 1), Duration::from_millis(10));
         assert!(reads.is_empty() && errs.is_empty());
         assert!(b
-            .write_setpoint_all(1, 0x0FD8, 6, 0x0FDD, 300, Duration::from_millis(10), true)
+            .write_setpoint_all(1, 0x0FD8, 6, 0x0FDD, 300, None, Duration::from_millis(10), true)
             .is_empty());
     }
 }

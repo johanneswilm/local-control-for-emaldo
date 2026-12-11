@@ -769,6 +769,13 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
       <div><label>Limit at (% of the fuse)</label><input id="cfg_fuseguard_pct" type="number" min="50" max="100" step="1" value="80"></div>
     </div>
     <p class="muted small" id="fuseguard_status">–</p>
+    <h3>Battery power per phase</h3>
+    <div class="row">
+      <div><label><input id="cfg_phasebal_on" type="checkbox"> Share the battery power by the load on each phase</label>
+        <span class="muted small">— off: each of the three inverters gets the same third, so with an uneven house load the battery feeds out on one phase what the house takes in on another. On: power is moved between the inverters until the grid meter reads the same on all three phases. Needs the grid meter and all three inverters.</span></div>
+      <div><label>Meter phase of inverter 1 / 2 / 3</label><input id="cfg_phasebal_map" type="text" value="1,2,3" title="Which grid-meter phase (1 = L1, 2 = L2, 3 = L3) each inverter feeds, in the order of the inverter ports. If the phases drift apart instead of levelling out after switching this on, the order is wrong."></div>
+    </div>
+    <p class="muted small" id="phasebal_status"></p>
     <h3>External solar inverter</h3>
     <div class="row">
       <div><label><input id="cfg_extpv_on" type="checkbox"> Read an external inverter</label>

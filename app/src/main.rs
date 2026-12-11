@@ -53,6 +53,7 @@ mod modbus;
 mod mqtt;
 mod optimizer;
 mod panel;
+mod phasebal;
 mod poll;
 mod prices;
 mod solar;

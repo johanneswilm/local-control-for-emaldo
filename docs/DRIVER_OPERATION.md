@@ -194,6 +194,14 @@ An unchanged setpoint is re-sent only every `control.keepalive_secs`
 (default 300), and the optimizer plan is recomputed per 15-min slot /
 input change instead of every policy tick.
 
+**Uneven split (`policy.phase_balance`, off by default).** With it on the
+total is still what the policy asked for, but the three registers differ:
+`phasebal.rs` shifts power between the inverters until the grid meter's
+three phases read the same. `policy.phase_balance.inverter_phases` lists
+the meter phase (0..2) each port in `hardware.inverter_ports` feeds; with
+a wrong order the phases drift apart instead of levelling, bounded by the
+total and the per-phase limit.
+
 ## Battery protection: derating and the dead-man
 
 Whoever controls the inverter is responsible for not pushing the packs

@@ -505,6 +505,35 @@ pub struct PolicyConfig {
     /// (see fuse.rs).
     #[serde(default)]
     pub fuse_guard: FuseGuardConfig,
+    /// Share the setpoint over the phases by where the load is (see
+    /// `PhaseBalanceConfig`, phasebal.rs).
+    #[serde(default)]
+    pub phase_balance: PhaseBalanceConfig,
+}
+
+/// Per-phase split of the setpoint (phasebal.rs). Off by default: the three
+/// inverters then get the same third each, as the vendor writes it. With it
+/// on, power is shifted between the inverters until the grid meter reads the
+/// same on all three phases. Needs the grid meter and all three inverters.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct PhaseBalanceConfig {
+    pub enabled: bool,
+    /// The meter phase (0 = L1, 1 = L2, 2 = L3) each inverter port feeds,
+    /// in the order of `hardware.inverter_ports`.
+    pub inverter_phases: [u8; 3],
+    /// Share of the measured imbalance corrected per meter sample (0.05..1).
+    pub gain: f64,
+}
+
+impl Default for PhaseBalanceConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            inverter_phases: [0, 1, 2],
+            gain: 0.5,
+        }
+    }
 }
 
 pub const MAIN_FUSE_A_RANGE: std::ops::RangeInclusive<u32> = 6..=125;
@@ -961,6 +990,7 @@ impl Default for PolicyConfig {
             sleep: SleepConfig::default(),
             derate: DerateConfig::default(),
             fuse_guard: FuseGuardConfig::default(),
+            phase_balance: PhaseBalanceConfig::default(),
         }
     }
 }
