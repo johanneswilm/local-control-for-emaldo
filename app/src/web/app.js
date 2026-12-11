@@ -409,6 +409,14 @@ function setFlowUnit(unit) {
   if (HERO_LAST) renderHero(...HERO_LAST);
 }
 
+/// "system" (default: the stylesheet follows prefers-color-scheme), or a
+/// forced "dark"/"light". Forced values set data-theme on the root element;
+/// "system" removes it so the media query alone decides.
+function setTheme(theme) {
+  if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
+  else delete document.documentElement.dataset.theme;
+}
+
 /// The policy's one-line "why", under the diagram in either style.
 function setHeroHint(text) {
   const e = $("hero_why");
@@ -698,6 +706,7 @@ async function boot() {
   setBrand(j.brand);
   setFlowStyle(j.flow_style);
   setFlowUnit(j.flow_unit);
+  setTheme(j.theme);
   applyRolePanes();
   setShowSavings(j.show_savings === true);
   await loadCreds();
@@ -3030,6 +3039,7 @@ function fillSettingsFields(CFG) {
   if ($("cfg_brand")) $("cfg_brand").value = (CFG.web && CFG.web.brand_name) || DEFAULT_BRAND;
   if ($("cfg_flow_style")) $("cfg_flow_style").value = (CFG.web && CFG.web.flow_style) === "simple" ? "simple" : "illustrated";
   if ($("cfg_flow_unit")) $("cfg_flow_unit").value = ["ampere", "cost"].includes(CFG.web && CFG.web.flow_unit) ? CFG.web.flow_unit : "watt";
+  if ($("cfg_theme")) $("cfg_theme").value = ["dark", "light"].includes(CFG.web && CFG.web.theme) ? CFG.web.theme : "system";
   if ($("cfg_show_savings")) $("cfg_show_savings").checked = !!(CFG.web && CFG.web.show_savings);
   if ($("cfg_live_open")) $("cfg_live_open").checked = !CFG.web || CFG.web.live_without_login !== false;
   $("cfg_display").value = String(hw.display_enabled !== false);
@@ -3458,6 +3468,10 @@ async function saveSettings() {
   if ($("cfg_flow_unit") && ROLE !== "bridge") {
     c.web = Object.assign(c.web || {}, { flow_unit: $("cfg_flow_unit").value });
     setFlowUnit(c.web.flow_unit);
+  }
+  if ($("cfg_theme") && ROLE !== "bridge") {
+    c.web = Object.assign(c.web || {}, { theme: $("cfg_theme").value });
+    setTheme(c.web.theme);
   }
   if ($("cfg_show_savings") && ROLE !== "bridge") {
     c.web = Object.assign(c.web || {}, { show_savings: $("cfg_show_savings").checked });

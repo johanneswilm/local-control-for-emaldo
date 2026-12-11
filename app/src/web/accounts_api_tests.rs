@@ -264,6 +264,18 @@ fn the_savings_card_is_computed_only_when_switched_on() {
 }
 
 #[test]
+fn the_theme_survives_a_config_put_and_reaches_the_role_probe() {
+    let server = server("theme");
+    let admin = login(&server, "admin", ADMIN_PW);
+    let (_, role) = send(&server, "GET", "/api/v1/role", "", Value::Null);
+    assert_eq!(role["theme"], json!("system"));
+    let light = json!({"web.theme": "light"});
+    assert_eq!(send(&server, "POST", "/api/v1/config", &admin, light).0, 200);
+    let (_, role) = send(&server, "GET", "/api/v1/role", "", Value::Null);
+    assert_eq!(role["theme"], json!("light"));
+}
+
+#[test]
 fn the_grid_owner_list_is_for_admin_sessions_only() {
     // GET /api/v1/tariff/dk/owners reaches Energi Data Service, so it sits
     // behind the default-deny gate: nobody without a session, nobody viewing,

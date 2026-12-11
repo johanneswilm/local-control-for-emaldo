@@ -97,6 +97,11 @@ pub struct WebConfig {
     /// shown currency). Served without a login, like `flow_style`.
     #[serde(default = "default_flow_unit")]
     pub flow_unit: String,
+    /// Colour scheme: "system" (follow the OS's prefers-color-scheme, the
+    /// default), "dark" or "light" (forced). Served without a login, like
+    /// `brand_name` — the sign-in page follows the theme too.
+    #[serde(default = "default_theme")]
+    pub theme: String,
     /// Overview card "Saved today": what the house paid for grid power since
     /// local midnight against what it would have paid without the battery.
     /// Off by default; while off the page never asks for it and the unit
@@ -120,6 +125,10 @@ fn default_flow_style() -> String {
 
 fn default_flow_unit() -> String {
     "watt".into()
+}
+
+fn default_theme() -> String {
+    "system".into()
 }
 
 fn default_recommended_planner() -> String {
@@ -1538,6 +1547,7 @@ impl Default for WebConfig {
             brand_name: default_brand_name(),
             flow_style: default_flow_style(),
             flow_unit: default_flow_unit(),
+            theme: default_theme(),
             show_savings: false,
             recommended_planner: default_recommended_planner(),
             tls_cert: String::new(),
@@ -2136,6 +2146,21 @@ mod profile_tests {
         old.as_object_mut().unwrap().remove("flow_unit");
         let web: WebConfig = serde_json::from_value(old).unwrap();
         assert_eq!(web.flow_unit, "watt");
+    }
+
+    #[test]
+    fn a_config_saved_before_theme_follows_the_system() {
+        let mut old = serde_json::to_value(WebConfig::default()).unwrap();
+        old.as_object_mut().unwrap().remove("theme");
+        let web: WebConfig = serde_json::from_value(old).unwrap();
+        assert_eq!(web.theme, "system");
+    }
+
+    #[test]
+    fn a_forced_theme_round_trips() {
+        let web = WebConfig { theme: "light".into(), ..WebConfig::default() };
+        let back: WebConfig = serde_json::from_value(serde_json::to_value(&web).unwrap()).unwrap();
+        assert_eq!(back.theme, "light");
     }
 
     #[test]

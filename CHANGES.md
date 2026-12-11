@@ -1,5 +1,12 @@
 ## Unreleased
 
+- **Dark and light themes for the web UI** — the page now follows the OS
+  (`prefers-color-scheme`) by default and can be forced dark or light with the
+  new `web.theme` config key (`"system"` is the default; Settings → General →
+  Theme). The stylesheet's colours are CSS custom properties with a light
+  palette override keyed on `data-theme` on the root element, so the sign-in
+  page follows the theme too (ported from Hannes Westman's fork).
+
 - **The whole state on MQTT once a minute** — a slow schedule publishes every
   measurable value in the telemetry state as `<prefix>/<path>` (arrays of up
   to 32 scalars split per element: per-pack cell voltages, per-phase meter
