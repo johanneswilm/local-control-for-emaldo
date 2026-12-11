@@ -1,5 +1,14 @@
 ## Unreleased
 
+- **The whole state on MQTT once a minute** — a slow schedule publishes every
+  measurable value in the telemetry state as `<prefix>/<path>` (arrays of up
+  to 32 scalars split per element: per-pack cell voltages, per-phase meter
+  values, per-inverter detail), and Home Assistant gets auto-generated
+  `diagnostic` entities for everything the hand-written entities do not
+  already read. The realtime schedule is unchanged; the snapshot is the slow
+  layer for values that change slowly or that no dashboard needs at 1 s rate
+  (ported from Hannes Westman's fork).
+
 - **MQTT commands can require a token** — `mqtt.command_token`: when set,
   every command on `<prefix>/cmd/#` must carry `"token": "<secret>"` in its
   payload or it is refused on `resp/<cmd>` (and logged to Events) without

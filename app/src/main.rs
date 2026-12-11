@@ -51,6 +51,7 @@ mod mcu_proto;
 mod metno;
 mod modbus;
 mod mqtt;
+mod mqtt_snapshot;
 mod optimizer;
 mod outtemp;
 mod panel;
@@ -1533,6 +1534,7 @@ fn main() {
     // Hannes Westman's fork: updates arrive several times a second, and once
     // a second is plenty for MQTT.)
     const MQTT_STATE_MIN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+    const MQTT_SNAPSHOT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
     {
         let mqtt_client = mqtt_client.clone();
         let store = store.clone();
@@ -1584,6 +1586,27 @@ fn main() {
                 }
             })
             .expect("spawn mqtt-pub thread");
+    }
+
+    // Slow MQTT schedule: the whole state once a minute, for data that
+    // changes slowly or not at all as well as for a fresh reading of everything.
+    {
+        let mqtt_client = mqtt_client.clone();
+        let store = store.clone();
+        let telem = telem.clone();
+        std::thread::Builder::new()
+            .name("mqtt-snapshot".into())
+            .spawn(move || loop {
+                std::thread::sleep(MQTT_SNAPSHOT_INTERVAL);
+                let cfg = store.get();
+                if cfg.mqtt.broker_url.is_empty() {
+                    continue;
+                }
+                if let Some(mc) = mqtt_client.lock().unwrap().as_ref() {
+                    mqtt_snapshot::publish_snapshot(mc, &cfg.mqtt.topic_prefix, &telem.current());
+                }
+            })
+            .expect("spawn mqtt-snapshot thread");
     }
 
     // ---- Hardware ----
