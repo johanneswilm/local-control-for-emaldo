@@ -378,6 +378,10 @@ impl WebServer {
                     "labels": labels,
                     "updated": null,
                     "source": "driver policy",
+                    "manual": p.manual_schedule,
+                    "mode": p.mode,
+                    "set_by": p.override_set_by,
+                    "set_at": p.override_set_at,
                     "actions": ["none", "idle", "charge-low", "charge-high", "charge-100", "discharge-low", "discharge-high"],
                 });
                 let _ = respond_json(stream, 200, &body);
@@ -442,6 +446,8 @@ impl WebServer {
                 cfg.policy.override_low = low;
                 cfg.policy.override_slots = if enable { slots.clone() } else { Vec::new() };
                 cfg.policy.override_repeat = repeat;
+                cfg.policy.override_set_by = if enable { "web".into() } else { String::new() };
+                cfg.policy.override_set_at = if enable { crate::telemetry::now_unix() } else { 0 };
                 cfg.policy.override_until = if !enable || repeat {
                     0
                 } else {

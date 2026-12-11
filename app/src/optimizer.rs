@@ -111,6 +111,10 @@ pub struct Inputs<'a> {
     /// planner must not charge, discharge or hold there — those windows
     /// belong to the user's fixed schedule, not to price arbitrage.
     pub forced_idle: &'a [i64],
+    /// Slot starts the schedule pins to "charge to N %" (byte 1..=100) or
+    /// "discharge to N %" (129..=255). The host runs them at full power up to
+    /// the target; the plan simulates that and plans the other slots around it.
+    pub forced: &'a [(i64, u8)],
     /// Slots at/after this start carry estimated prices (tomorrow
     /// extrapolated from today because the day-ahead auction is not yet
     /// published). They are planned normally but flagged in the output.
@@ -237,7 +241,29 @@ pub fn plan(inp: &Inputs) -> Plan {
     let cheap_bar = (day_mean - inp.min_spread).max(0.0);
 
     let bleed_w = inp.self_consumption_w.max(0.0);
-    let forced = |t: i64| inp.forced_idle.contains(&t);
+    // Pack energy a forced slot aims at: up for a charge (to N %), down for
+    // a discharge (to N %, never below the floor).
+    let forced_target = |t: i64| -> Option<(bool, f64)> {
+        let c = inp.forced.iter().find(|(s, _)| *s == t)?.1;
+        match c {
+            1..=100 => Some((true, cap_wh * c as f64 / 100.0)),
+            129..=255 => Some((false, (cap_wh * (256 - c as u32) as f64 / 100.0).max(floor_wh))),
+            _ => None,
+        }
+    };
+    // What a forced slot does to the pack energy `w` (None: not forced).
+    let forced_step = |w: f64, t: i64| -> Option<f64> {
+        forced_target(t).map(|(up, target)| {
+            if up && w < target {
+                (w + inp.charge_limit_w.max(0.0) * slot_h).min(target)
+            } else if !up && w > target {
+                (w - inp.discharge_limit_w.max(0.0) * slot_h).max(target)
+            } else {
+                w
+            }
+        })
+    };
+    let forced = |t: i64| inp.forced_idle.contains(&t) || forced_target(t).is_some();
     let load_at = |t: i64| series_at(inp.load, t, inp.load_w).max(0.0);
     // PV beyond the slot's forecast house load (W).
     let surplus_w = |s: &PlanSlot| {
@@ -280,10 +306,15 @@ pub fn plan(inp: &Inputs) -> Plan {
     // booked so far in time order: charges clamp at the cap, discharges at
     // empty, and the bleed drains every slot (conservative — the hold/sleep
     // passes refund it later, which only grows the real budget).
+    let starts: Vec<i64> = slots.iter().map(|s| s.start).collect();
     let replay = |end: usize, assign: &[f64], sale_p: &[f64]| -> f64 {
         let mut w = soc_wh;
         for m in 0..end {
             w = (w - bleed_slot).max(0.0);
+            if let Some(next) = forced_step(w, starts[m]) {
+                w = next;
+                continue;
+            }
             if assign[m] > 0.0 {
                 w = (w + assign[m] * slot_h).min(cap_wh_full);
             }
@@ -438,6 +469,15 @@ pub fn plan(inp: &Inputs) -> Plan {
     for k in 0..n {
         if k > 0 {
             proj_wh = (proj_wh - bleed_slot).max(0.0);
+        }
+        if let Some(next) = forced_step(proj_wh, slots[k].start) {
+            let p = (next - proj_wh) / slot_h;
+            if p.abs() > 1.0 {
+                slots[k].intent = if p > 0.0 { Intent::Charge } else { Intent::Discharge };
+                slots[k].power_w = p;
+            }
+            proj_wh = next;
+            continue;
         }
         if forced(slots[k].start) {
             continue;
@@ -627,12 +667,33 @@ mod tests {
             min_spread: 0.03,
             self_consumption_w: 0.0,
             forced_idle: &[],
+            forced: &[],
             estimated_from: None,
             sleep_min_slots: 0,
             sell_from_battery: true,
             now,
             slot_secs: 900,
         }
+    }
+
+    #[test]
+    fn forced_slots_are_simulated_and_planned_around() {
+        let now = 1_000_000;
+        let charged = |p: &Plan| -> f64 {
+            p.slots[2..32].iter().filter(|s| s.intent == Intent::Charge).map(|s| s.power_w).sum()
+        };
+        let plain = plan(&base(now));
+        // Discharge to 20 % in the first two slots; charge to 100 % at slot 40.
+        let forced: &'static [(i64, u8)] = Box::leak(vec![(now, 236), (now + 900, 236), (now + 40 * 900, 100)].into_boxed_slice());
+        let mut inp = base(now);
+        inp.forced = forced;
+        let p = plan(&inp);
+        assert_eq!(p.slots[0].intent, Intent::Discharge, "{}", p.reason);
+        assert!((p.slots[0].power_w + 3000.0).abs() < 1.0, "{}", p.slots[0].power_w);
+        assert_eq!(p.slots[1].intent, Intent::Discharge);
+        assert_eq!(p.slots[40].intent, Intent::Charge, "{}", p.reason);
+        // The 1.5 kWh discharged up front is bought back in the cheap block.
+        assert!(charged(&p) > charged(&plain) + 1000.0, "{} vs {}", charged(&p), charged(&plain));
     }
 
     #[test]
@@ -1283,6 +1344,7 @@ mod tests {
             min_spread: 0.03,
             self_consumption_w: 0.0,
             forced_idle: &[],
+            forced: &[],
             estimated_from: None,
             sleep_min_slots: 0,
             sell_from_battery: false,

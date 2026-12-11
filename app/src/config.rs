@@ -492,6 +492,17 @@ pub struct PolicyConfig {
     /// table. Applied only in auto mode; otherwise the mode decides.
     #[serde(default = "default_override_default")]
     pub override_default: u8,
+    /// The UI's "Manual schedule" choice: auto mode where the override table
+    /// is the plan. Only tells the page which choice to show; the engine
+    /// runs it as auto mode.
+    #[serde(default)]
+    pub manual_schedule: bool,
+    /// Who wrote the current override table ("web", "mqtt/api"; "" = unknown
+    /// or no table), and when (unix). Shown on the Schedule and Plan tabs.
+    #[serde(default)]
+    pub override_set_by: String,
+    #[serde(default)]
+    pub override_set_at: u64,
     /// Cost-aware optimizer settings (used when mode = "optimize").
     #[serde(default)]
     pub optimizer: OptimizerConfig,
@@ -963,6 +974,9 @@ impl Default for PolicyConfig {
             override_high: default_marker_high(),
             override_low: default_marker_low(),
             override_default: default_override_default(),
+            manual_schedule: false,
+            override_set_by: String::new(),
+            override_set_at: 0,
             optimizer: OptimizerConfig::default(),
             sleep: SleepConfig::default(),
             derate: DerateConfig::default(),
