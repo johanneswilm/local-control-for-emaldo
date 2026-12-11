@@ -89,6 +89,12 @@ pub struct WebConfig {
     /// shown currency). Served without a login, like `flow_style`.
     #[serde(default = "default_flow_unit")]
     pub flow_unit: String,
+    /// Overview card "Saved today": what the house paid for grid power since
+    /// local midnight against what it would have paid without the battery.
+    /// Off by default; while off the page never asks for it and the unit
+    /// never computes it. Served without a login, like `flow_style`.
+    #[serde(default)]
+    pub show_savings: bool,
     /// Planner id the Plan tab marks "(recommended)", e.g. "dp" (default) or
     /// a plugin's id. Chosen by whoever builds or runs the unit, not by the
     /// planner itself. Empty, or an id that is not registered: no mark.
@@ -1383,6 +1389,7 @@ impl Default for WebConfig {
             brand_name: default_brand_name(),
             flow_style: default_flow_style(),
             flow_unit: default_flow_unit(),
+            show_savings: false,
             recommended_planner: default_recommended_planner(),
             tls_cert: String::new(),
             tls_key: String::new(),
@@ -1980,6 +1987,14 @@ mod profile_tests {
         old.as_object_mut().unwrap().remove("flow_unit");
         let web: WebConfig = serde_json::from_value(old).unwrap();
         assert_eq!(web.flow_unit, "watt");
+    }
+
+    #[test]
+    fn a_config_saved_before_show_savings_does_not_load_the_savings_card() {
+        let mut old = serde_json::to_value(WebConfig::default()).unwrap();
+        old.as_object_mut().unwrap().remove("show_savings");
+        let web: WebConfig = serde_json::from_value(old).unwrap();
+        assert!(!web.show_savings);
     }
 
     #[test]

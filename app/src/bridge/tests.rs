@@ -1152,6 +1152,8 @@ fn the_page_keeps_the_flow_diagram_and_charts() {
         "a_pv",
         "flow_ill",
         "cfg_flow_style",
+        "savings_card",
+        "cfg_show_savings",
     ] {
         assert!(html.contains(&format!("id=\"{id}\"")), "markup lost #{id}");
     }
@@ -1166,6 +1168,7 @@ fn the_page_keeps_the_flow_diagram_and_charts() {
     for f in [
         "renderHero",
         "renderIllustrated",
+        "renderSavings",
         "renderHistory",
         "renderPlanner",
         "treeGroup",

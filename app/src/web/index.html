@@ -303,6 +303,7 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
     <div class="card"><h2>Battery</h2><div class="big" id="soc">–</div><div id="soc-sub" class="muted small"></div></div>
     <div class="card"><h2>Power</h2><div id="power"></div></div>
     <div class="card"><h2>Today</h2><div id="today"></div></div>
+    <div class="card" id="savings_card" hidden><h2>Saved today</h2><div class="big" id="sav_big">–</div><div id="sav_sub" class="muted small"></div></div>
     <div class="card"><h2>Connectivity</h2><div id="conn"></div></div>
     <div class="card" data-pane="driver"><h2>Emergency charge</h2>
       <label for="boost_minutes" data-admin>Charge now for</label>
@@ -626,6 +627,9 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
         <div><label>Power flow numbers</label><select id="cfg_flow_unit">
             <option value="watt">Watts</option><option value="ampere">Amperes (at 230 V)</option><option value="cost">Cost per hour</option></select>
           <span class="muted small">— amps at 230 V; cost uses the current price and its currency (€/h, kr/h)</span></div>
+        <div><label>Saved today</label>
+          <label><input id="cfg_show_savings" type="checkbox"> Show what the battery saved today</label>
+          <span class="muted small">— an Overview card: today's grid cost against the same day without the battery. Unticked: not computed at all</span></div>
         <div><label>Power figures before login</label>
           <label><input id="cfg_live_open" type="checkbox"> Show the diagram on the sign-in page</label>
           <span class="muted small">— unticked: the figures, and the API behind them, wait behind the login</span></div>

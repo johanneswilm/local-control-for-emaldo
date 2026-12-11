@@ -697,6 +697,7 @@ async function boot() {
   setFlowStyle(j.flow_style);
   setFlowUnit(j.flow_unit);
   applyRolePanes();
+  setShowSavings(j.show_savings === true);
   await loadCreds();
   if (j.setup_required) { show("setup"); return; }
   if (!j.authed) { show("login"); return; }
@@ -1124,6 +1125,7 @@ function renderDriverState(st) {
     ["updated", new Date((st.updated_at || 0) * 1000).toLocaleTimeString()],
   ]);
   refreshRate();
+  refreshSavings();
   renderBoost(pol);
   $("today").innerHTML = kv([
     ["mode", MODE_NAME[appliedMode()] || appliedMode() || "Auto"],
@@ -1427,8 +1429,54 @@ function updateKrHints() {
   }
 }
 
+// ---------------------------------------------------------------- saved today
+// Opt-in (web.show_savings): while off, the card stays hidden and the page
+// never asks the unit for it. The figures follow the 5-minute history
+// samples, so asking more often than that would only repeat them.
+
+const SAVINGS_POLL_MS = 5 * 60 * 1000;
+let SHOW_SAVINGS = false;
+let SAV = { day: null, at: 0 };
+
+function setShowSavings(on) {
+  SHOW_SAVINGS = !!on && ROLE === "driver";
+  const card = $("savings_card");
+  if (card) card.hidden = !SHOW_SAVINGS;
+  if (!SHOW_SAVINGS) SAV = { day: null, at: 0 };
+}
+
+async function refreshSavings(force) {
+  if (!SHOW_SAVINGS || (!force && Date.now() - SAV.at < SAVINGS_POLL_MS)) return;
+  SAV.at = Date.now();
+  const r = await call("/api/v1/savings/today");
+  if (!r.ok || !r.j || !r.j.day) return;
+  SAV.day = r.j.day;
+  renderSavings();
+}
+
+function renderSavings() {
+  const d = SAV.day;
+  if (!d || !$("sav_big")) return;
+  if (!d.samples) {
+    $("sav_big").textContent = "–";
+    $("sav_sub").innerHTML = kv([["", "no history recorded since midnight yet"]]);
+    return;
+  }
+  const hhmm = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  $("sav_big").textContent = fmtMoney(d.saved);
+  $("sav_sub").innerHTML = kv([
+    ["paid for grid power", fmtMoney(d.paid)],
+    ["without the battery", fmtMoney(d.without_battery)],
+    ["in the battery", Math.abs(d.stored_kwh) < 0.05 ? undefined
+      : (d.stored_kwh > 0 ? "+" : "−") + Math.abs(d.stored_kwh).toFixed(1) + " kWh at " + fmtPrice(d.stored_price)],
+    ["counted", (d.first_sample - d.from > 900 ? "from " + hhmm(d.first_sample) : "from midnight") + " to " + hhmm(d.last_sample)],
+    ["prices", d.tariff ? "with your tariff" : "spot only (tariff off)"],
+  ]);
+}
+
 function refreshPriceTexts() {
   updateKrHints();
+  renderSavings();
   if (window.LASTSTATE && ROLE === "driver") renderDriverState(window.LASTSTATE);
 }
 
@@ -2731,6 +2779,7 @@ function fillSettingsFields(CFG) {
   if ($("cfg_brand")) $("cfg_brand").value = (CFG.web && CFG.web.brand_name) || DEFAULT_BRAND;
   if ($("cfg_flow_style")) $("cfg_flow_style").value = (CFG.web && CFG.web.flow_style) === "simple" ? "simple" : "illustrated";
   if ($("cfg_flow_unit")) $("cfg_flow_unit").value = ["ampere", "cost"].includes(CFG.web && CFG.web.flow_unit) ? CFG.web.flow_unit : "watt";
+  if ($("cfg_show_savings")) $("cfg_show_savings").checked = !!(CFG.web && CFG.web.show_savings);
   if ($("cfg_live_open")) $("cfg_live_open").checked = !CFG.web || CFG.web.live_without_login !== false;
   $("cfg_display").value = String(hw.display_enabled !== false);
   $("cfg_ups").checked = !!hw.display_ups_installed;
@@ -2905,6 +2954,11 @@ async function saveSettings() {
   if ($("cfg_flow_unit") && ROLE !== "bridge") {
     c.web = Object.assign(c.web || {}, { flow_unit: $("cfg_flow_unit").value });
     setFlowUnit(c.web.flow_unit);
+  }
+  if ($("cfg_show_savings") && ROLE !== "bridge") {
+    c.web = Object.assign(c.web || {}, { show_savings: $("cfg_show_savings").checked });
+    setShowSavings(c.web.show_savings);
+    refreshSavings(true);
   }
   if ($("cfg_live_open") && ROLE !== "bridge") {
     c.web = Object.assign(c.web || {}, { live_without_login: $("cfg_live_open").checked });

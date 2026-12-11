@@ -336,6 +336,7 @@ impl WebServer {
                     "brand": self.cfg.get().web.brand_name,
                     "flow_style": self.cfg.get().web.flow_style,
                     "flow_unit": self.cfg.get().web.flow_unit,
+                    "show_savings": self.cfg.get().web.show_savings,
                     "setup_required": self.cfg.get().admin.password_hash.is_empty(),
                     "authed": user.is_some(),
                     "user": user.as_ref().map(|u| &u.name),
@@ -1099,6 +1100,34 @@ impl WebServer {
                     return;
                 }
                 let _ = respond_json(stream, 200, &self.day_summary());
+            }
+            ("GET", "/api/v1/savings/today") => {
+                if !self.check_auth(stream, &headers) {
+                    return;
+                }
+                let cfg = self.cfg.get();
+                if !cfg.web.show_savings {
+                    let _ = respond_json(
+                        stream,
+                        404,
+                        &serde_json::json!({"error": "web.show_savings is off"}),
+                    );
+                    return;
+                }
+                let now = crate::telemetry::now_unix() as i64;
+                let from = crate::savings::local_midnight(now);
+                let samples = crate::history::load_span(&self.history_dir(), from, now + 1);
+                let day = crate::savings::day(
+                    &samples,
+                    from,
+                    &cfg.policy.optimizer.tariff,
+                    crate::policy::local_hour,
+                );
+                let _ = respond_json(
+                    stream,
+                    200,
+                    &serde_json::json!({ "currency": cfg.prices.currency, "day": day }),
+                );
             }
             ("POST", "/api/v1/walk") => {
                 if !self.check_auth(stream, &headers) {

@@ -66,6 +66,7 @@ mod regs;
 mod reserve;
 mod rs485;
 mod serial;
+mod savings;
 mod simple;
 mod sim;
 mod sleep;
