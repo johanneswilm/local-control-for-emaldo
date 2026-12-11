@@ -356,4 +356,18 @@ mod tests {
             dk.hourly_extra_eur_kwh > 0.0 && dk.hourly_extra_eur_kwh < dk.import_markup_eur_kwh
         );
     }
+
+    #[test]
+    fn older_config_without_grid_company_loads_with_default() {
+        // Configs written before the grid-company pick list have no
+        // grid_company key; the container-level serde default fills it with
+        // the empty string while the rest keeps its saved values.
+        let t: TariffConfig = serde_json::from_str(
+            r#"{"enabled":true,"preset":"dk","vat_rate":0.25,"import_markup_eur_kwh":0.05}"#,
+        )
+        .unwrap();
+        assert!(t.enabled);
+        assert_eq!(t.preset, "dk");
+        assert_eq!(t.grid_company, "");
+    }
 }
