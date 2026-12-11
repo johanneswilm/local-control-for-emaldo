@@ -774,24 +774,21 @@ impl Poller {
                 }
             }
             // Each inverter reports its own share: the battery power it
-            // moves (0x0FB6, + = charge), its grid frequency and its
-            // temperature value. Left at zero while the register map is not
-            // trusted, as the named fields above are.
+            // moves (0x0FB6, + = charge) and its grid frequency (0x0FBD),
+            // both confirmed on real hardware (docs/REGISTERS.md), so they
+            // are read like the line output above. The temperature value's
+            // scale is not confirmed and stays behind `map_unvalidated`.
             s.inverters = reads
                 .iter()
                 .enumerate()
                 .map(|(i, (slow_hex, _))| {
-                    let m = if map {
-                        parse_inverter_block(&hex_to_bytes(slow_hex))
-                    } else {
-                        ParsedBlock::default()
-                    };
+                    let m = parse_inverter_block(&hex_to_bytes(slow_hex));
                     crate::telemetry::InverterState {
                         index: i as u32,
                         running: true,
                         power_w: m.battery_w,
                         frequency_hz: m.grid_freq,
-                        dc_temp_c: m.dc_temp,
+                        dc_temp_c: if map { m.dc_temp } else { 0.0 },
                         ..Default::default()
                     }
                 })
@@ -835,7 +832,6 @@ fn hex(b: &[u8]) -> String {
         .join(" ")
 }
 
-#[derive(Default)]
 pub(crate) struct ParsedBlock {
     pub setpoint_w: f64,
     pub battery_w: f64,
