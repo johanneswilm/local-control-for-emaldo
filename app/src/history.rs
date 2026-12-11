@@ -547,6 +547,17 @@ fn current_price(t: &TelemStore) -> f64 {
         .unwrap_or(0.0)
 }
 
+/// Spot price of the quarter-hour that contains `t`, EUR/kWh (0 when the
+/// price list does not cover it).
+pub fn spot_now(st: &crate::telemetry::State, t: i64) -> f64 {
+    st.prices
+        .next_slots
+        .iter()
+        .find(|s| s.start as i64 <= t && t < s.start as i64 + 900)
+        .map(|s| s.eur_kwh)
+        .unwrap_or(0.0)
+}
+
 /// Background sampler thread. `retention` is re-read every sample so a
 /// settings change applies without a restart; housekeeping runs hourly.
 pub fn start(
