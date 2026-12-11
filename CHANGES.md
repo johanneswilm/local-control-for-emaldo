@@ -1,5 +1,24 @@
 ## Unreleased
 
+- **MQTT commands can require a token** — `mqtt.command_token`: when set,
+  every command on `<prefix>/cmd/#` must carry `"token": "<secret>"` in its
+  payload or it is refused on `resp/<cmd>` (and logged to Events) without
+  reaching the command handlers. Empty (the default) keeps the previous
+  open behaviour. Without it, on a broker without ACLs, anyone who can
+  publish can steer the battery — set a token or lock the broker down.
+- **Phase split follows a re-attached inverter** — the balancer's
+  `inverter_phases` is defined in `hardware.inverter_ports` order, but a
+  port re-attached by the 30 s re-probe lands at the end of the bus list,
+  so the split could drive the phases apart until a restart. The map is
+  now re-keyed by port path before every split write
+  (`phasebal::resolve_phase_map`); ports the configured list does not name
+  keep their attach index.
+- **Chunked HTTP bodies are de-chunked on bytes** — `https_get` converted
+  the response to UTF-8 before cutting the chunk framing by byte offsets;
+  an invalid byte inside the body shifted every later offset, so a slice
+  could land mid-character and panic the driver (seen as a flaky
+  grid-owner test against the live Energi Data Service). The framing is
+  now cut on the raw bytes and UTF-8 is decoded once, after.
 - **Grid energy per quarter-hour, and ending each one at zero** — where the
   bill nets bought against sold inside the settlement period (Finland: per
   quarter-hour), only the net of each quarter-hour costs anything. The
