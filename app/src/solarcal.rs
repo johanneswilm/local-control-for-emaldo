@@ -200,4 +200,89 @@ mod tests {
         };
         assert_eq!(cal.apply(1_000, 0.0), 0.0);
     }
+
+    #[test]
+    fn a_second_learn_pass_follows_changed_production() {
+        // Learning is never frozen: a second pass over changed production
+        // data must produce updated corrections, not repeat the first ones.
+        let base = 1_700_000_000i64 - (1_700_000_000 % 3600);
+        let pass = |pv: f64| {
+            let mut samples = Vec::new();
+            let mut hours = Vec::new();
+            let mut fw = Vec::new();
+            for h in 0..(24 * 5) {
+                let t = base + h as i64 * 3600;
+                samples.push(sample(t, pv));
+                hours.push(t);
+                fw.push(1000.0);
+            }
+            learn(&samples, &hours, &fw)
+        };
+        let first = pass(600.0); // actual 60 % of the forecast
+        let second = pass(1000.0); // production now matches the forecast
+        assert!(first.learned && second.learned);
+        let t = base + 3600;
+        assert!((first.apply(t, 1000.0) - 600.0).abs() < 120.0, "{first:?}");
+        assert!((second.apply(t, 1000.0) - 1000.0).abs() < 60.0, "{second:?}");
+        assert_ne!(first.hourly, second.hourly);
+    }
+
+    #[test]
+    fn learn_dir_ignores_a_stored_calibration_file() {
+        // The one-off calibration used to be stored here and then won over
+        // the learners for good (frozen learning). learn_dir must not read
+        // it: without a forecast the correction is the identity, and with
+        // history it is learned from the data, never from the stale file.
+        let dir =
+            std::env::temp_dir().join(format!("lce-solarcal-relearn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let stale = SolarCalibration {
+            global: 0.5,
+            hourly: [0.5; 24],
+            samples: 9_999,
+            learned: true,
+        };
+        std::fs::write(
+            dir.join("solar-calibration.json"),
+            serde_json::to_string(&stale).unwrap(),
+        )
+        .unwrap();
+        // No forecast cached yet: identity, not the stale 0.5 scale.
+        let cal = learn_dir(&dir);
+        assert!(!cal.learned);
+        assert_eq!(cal.apply(1_000, 500.0), 500.0);
+        // History + cached forecast: the correction is learned from the data.
+        let now = crate::telemetry::now_unix() as i64;
+        let base = now - now % 3600 - 4 * 86_400;
+        let mut lines = String::new();
+        let mut hours = Vec::new();
+        let mut power = Vec::new();
+        for h in 0..48 {
+            let t = base + h as i64 * 3600;
+            lines.push_str(&serde_json::to_string(&sample(t, 1000.0)).unwrap());
+            lines.push('\n');
+            hours.push(t);
+            power.push(1000.0);
+        }
+        std::fs::write(dir.join("history.jsonl"), lines).unwrap();
+        let f = crate::solar::Forecast {
+            latitude: 55.4,
+            longitude: 13.1,
+            kwp: 9.0,
+            fetched_at: now,
+            hours: hours.clone(),
+            power_w: power,
+            peak_w: 1000.0,
+            day_kwh: 48.0,
+        };
+        crate::solar::store_cached(&dir, &f);
+        let cal = learn_dir(&dir);
+        assert!(cal.learned, "learning must run despite the stale file");
+        assert!(
+            (cal.apply(hours[0], 1000.0) - 1000.0).abs() < 1.0,
+            "actual == forecast -> scale 1.0, not the stale 0.5"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

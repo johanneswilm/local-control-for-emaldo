@@ -936,4 +936,75 @@ mod tests {
         assert_eq!(line_out_w(&b), 230.0);
         assert_eq!(line_out_w(&b[..0x3F]), 0.0); // truncated block
     }
+
+    /// A Poller wired to a temp-dir config, without spawning the poll
+    /// thread (only the probe path is exercised, on a PTY, no hardware).
+    fn probe_poller(tag: &str) -> (Arc<ConfigStore>, Poller) {
+        let dir =
+            std::env::temp_dir().join(format!("emaldo-probe-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = ConfigStore::load(&dir.join("config.json")).unwrap();
+        let (tx, _rx) = channel();
+        let poller = Poller {
+            cfg: cfg.clone(),
+            telem: TelemStore::new(),
+            bus: Bus::new(),
+            cmd_tx: tx,
+            mcu: Mutex::new(None),
+            mcu_gate: Mutex::new(None),
+            mcu_started: std::sync::atomic::AtomicBool::new(false),
+            mcu_full_read: std::sync::atomic::AtomicBool::new(false),
+        };
+        (cfg, poller)
+    }
+
+    #[test]
+    fn silent_ports_are_reprobed_every_thirty_seconds() {
+        assert_eq!(REPROBE_INTERVAL, Duration::from_secs(30));
+    }
+
+    #[test]
+    fn the_probe_is_a_read_only_holding_request_on_0fd8() {
+        let (cfg, poller) = probe_poller("read");
+        let (master, slave_path) = crate::ptytest::open_pty();
+        let slave_id = cfg.get().hardware.inverter_slave_id;
+        // The fake slave returns the master so the caller keeps it open:
+        // closing it discards pending slave input (see ptytest.rs).
+        let server = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let mut m = master;
+            let mut req = [0u8; 8];
+            m.read_exact(&mut req).expect("probe request");
+            assert_eq!(crate::modbus::crc16(&req[..6]), [req[6], req[7]], "request crc");
+            assert_eq!(req[0], slave_id);
+            // Read-only: the probe must never write to a possibly foreign
+            // slave — only the read-holding window the controller itself
+            // uses for live verification.
+            assert_eq!(req[1], crate::modbus::FC_READ_HOLDING);
+            assert_eq!(u16::from_be_bytes([req[2], req[3]]), 0x0FD8);
+            assert_eq!(u16::from_be_bytes([req[4], req[5]]), 6);
+            let mut resp = vec![slave_id, crate::modbus::FC_READ_HOLDING, 12];
+            resp.extend_from_slice(&[0u8; 12]);
+            resp.extend_from_slice(&crate::modbus::crc16(&resp));
+            m.write_all(&resp).expect("probe answer");
+            m
+        });
+        // A slave that answers keeps the opened handle: it is attached and
+        // leaves the silent list (the retain in poll_loop drops it).
+        let _port = poller
+            .probe_port(&slave_path, &cfg.get())
+            .expect("answering slave is attached");
+        let master = server.join().unwrap();
+        drop(master); // now the master can close
+    }
+
+    #[test]
+    fn a_silent_port_stays_a_reprobe_candidate() {
+        let (cfg, poller) = probe_poller("silent");
+        let (_master, slave_path) = crate::ptytest::open_pty();
+        // Nobody answers on the master side: the port is closed again and
+        // stays in the silent list for the next 30 s re-probe round.
+        assert!(poller.probe_port(&slave_path, &cfg.get()).is_err());
+    }
 }

@@ -2533,6 +2533,32 @@ mod shared_doc_tests {
         assert_eq!(again.policy.reserve_percent, 27.0);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn tz_offset_now_honours_the_follow_system_zone_switch() {
+        let saved = crate::timectl::tests::saved_tz();
+        let _g = crate::timectl::tests::TZ_LOCK.lock().unwrap();
+        let mut p = PricesConfig {
+            tz_offset_secs: 7200,
+            ..Default::default()
+        };
+        // tz_auto off: the configured fixed offset, whatever the system zone.
+        p.tz_auto = false;
+        assert_eq!(p.tz_offset_now(), 7200);
+        // tz_auto on: the system's offset, so it follows summer time too.
+        p.tz_auto = true;
+        crate::timectl::tests::set_tz(Some("UTC"));
+        assert_eq!(p.tz_offset_now(), 0);
+        crate::timectl::tests::set_tz(Some("Europe/Stockholm"));
+        assert_eq!(
+            p.tz_offset_now(),
+            crate::timectl::local_offset_secs(crate::timectl::now_unix())
+        );
+        match saved {
+            Some(z) => crate::timectl::tests::set_tz(Some(&z)),
+            None => crate::timectl::tests::set_tz(None),
+        }
+    }
 }
 
 #[cfg(test)]

@@ -3020,4 +3020,24 @@ Connection: close
         assert!(base > 400.0 && base < 600.0, "base discharge {base}");
         assert!(more > base * 1.35, "margin did not raise the discharge: {base} -> {more}");
     }
+
+    #[test]
+    fn plugin_planner_gets_the_load_margin_on_the_current_load_too() {
+        // Like the built-ins, a registered plugin must see the current load
+        // scaled by `load_margin_percent` in `load_now_w` (it used to get the
+        // raw load while greedy/dp planned for the margined one).
+        let mut s = st_with(50.0);
+        s.load.net_w = 2000.0;
+        let ctx = PlannerContext::default();
+        let mut c = cfg_opt();
+        c.optimizer.load_margin_percent = 0.0;
+        preview_plan_with_inputs(&c, &s, "test-recorder", None, None, &ctx).expect("plan");
+        let rec = crate::planners::take_recorded_plugin_input().expect("plugin was called");
+        assert_eq!(rec.load_now_w, 2000.0);
+        assert!(rec.load.is_empty(), "no learned forecast: the current load is the load input");
+        c.optimizer.load_margin_percent = 20.0;
+        preview_plan_with_inputs(&c, &s, "test-recorder", None, None, &ctx).expect("plan");
+        let rec = crate::planners::take_recorded_plugin_input().expect("plugin was called");
+        assert_eq!(rec.load_now_w, 2400.0, "20 % load margin on the plugin's load_now_w");
+    }
 }

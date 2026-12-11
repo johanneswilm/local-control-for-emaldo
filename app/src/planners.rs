@@ -83,6 +83,13 @@ pub fn registry() -> Vec<Entry> {
         order: 99,
         make: || Arc::new(tests::SettingsPlanner),
     });
+    #[cfg(test)]
+    v.push(Entry {
+        id: "test-recorder",
+        label: "Test (recorder)",
+        order: 99,
+        make: || Arc::new(InputRecorderPlanner),
+    });
     v.sort_by_key(|e| e.order);
     v
 }
@@ -195,6 +202,44 @@ impl api::Planner for DpPlanner {
 // a Python optimizer) plug in without being compiled into this binary. Only
 // plain HTTP to a loopback/LAN address is supported — it is meant to run on
 // the same box, not over the internet.
+
+/// Test-only plugin that records the `PlannerInput` the host built for it,
+/// so the policy tests can assert what a registered plugin receives.
+#[cfg(test)]
+pub(crate) struct RecordedPluginInput {
+    pub(crate) load_now_w: f64,
+    pub(crate) load: Vec<(i64, f64)>,
+}
+
+#[cfg(test)]
+pub(crate) static PLUGIN_INPUT: std::sync::Mutex<Option<RecordedPluginInput>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(test)]
+pub(crate) struct InputRecorderPlanner;
+
+#[cfg(test)]
+impl api::Planner for InputRecorderPlanner {
+    fn id(&self) -> &'static str {
+        "test-recorder"
+    }
+    fn label(&self) -> &'static str {
+        "Test (recorder)"
+    }
+    fn plan(&self, input: &api::PlannerInput) -> Result<api::Plan, api::PlannerError> {
+        *PLUGIN_INPUT.lock().unwrap() = Some(RecordedPluginInput {
+            load_now_w: input.load_now_w,
+            load: input.load.clone(),
+        });
+        GreedyPlanner.plan(input)
+    }
+}
+
+/// Take the last recorded plugin input, if any.
+#[cfg(test)]
+pub(crate) fn take_recorded_plugin_input() -> Option<RecordedPluginInput> {
+    PLUGIN_INPUT.lock().unwrap().take()
+}
 
 pub struct SidecarPlanner {
     url: String,
