@@ -3150,24 +3150,13 @@ function wireDriverSettings() {
       await loadConfig();
     } else { msg("geo_msg", "failed: " + (j.error || r.status), "warn"); }
   });
-  if ($("solar-backfill")) $("solar-backfill").addEventListener("click", async () => {
-    msg("geo_msg", "fetching history…");
-    const r = await call("/api/v1/solar/backfill", { days: 14 });
-    const j = r.j || {};
-    if (r.ok && j.result) {
-      msg("geo_msg", j.result.learned
-        ? "calibrated from " + j.result.samples + " samples (scale " + (j.result.global || 1).toFixed(2) + ")"
-        : "too little data to calibrate yet");
-    } else if (r.status === 429) { msg("geo_msg", "rate limited — try again in a bit", "warn"); }
-    else { msg("geo_msg", "failed: " + (j.error || r.status), "warn"); }
-  });
   if ($("metno-check")) $("metno-check").addEventListener("click", async () => {
     msg("geo_msg", "checking…");
     const r = await call("/api/v1/weather/metno");
     const j = r.j || {};
     if (r.ok && j.points && j.points.length) {
       const p = j.points[0];
-      msg("geo_msg", "MET Norway: " + (p.air_temp_c != null ? p.air_temp_c.toFixed(1) + " °C" : "?") + ", cloud " + (p.cloud_pct != null ? Math.round(p.cloud_pct) + "%" : "?"));
+      msg("geo_msg", "yr.no at your address: " + (p.air_temp_c != null ? p.air_temp_c.toFixed(1) + " °C" : "?") + ", cloud " + (p.cloud_pct != null ? Math.round(p.cloud_pct) + "%" : "?"));
     } else if (r.status === 429) { msg("geo_msg", "rate limited — try again in a bit", "warn"); }
     else { msg("geo_msg", "failed: " + (j.error || r.status), "warn"); }
   });
