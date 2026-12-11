@@ -96,6 +96,33 @@ fn create_guest(server: &WebServer, admin: &str, access: &str) -> (u16, Value) {
     send(server, "POST", "/api/v1/users", admin, request)
 }
 
+/// A request without the bearer header, answered with the whole response:
+/// for routes where the content type or body is not a session's JSON.
+fn send_plain(server: &WebServer, request: String) -> (u16, String, String) {
+    let mut exchange = Exchange {
+        request: Cursor::new(request.into_bytes()),
+        response: Vec::new(),
+    };
+    server.serve(&mut exchange, false);
+    let response = String::from_utf8_lossy(&exchange.response).into_owned();
+    let status = response
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let (head, body) = response.split_once("\r\n\r\n").unwrap_or(("", ""));
+    let ctype = head
+        .lines()
+        .find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            k.trim()
+                .eq_ignore_ascii_case("content-type")
+                .then(|| v.trim().to_string())
+        })
+        .unwrap_or_default();
+    (status, ctype, body.to_string())
+}
+
 #[test]
 fn a_viewer_can_look_but_not_change() {
     let server = server("viewer");
@@ -234,4 +261,64 @@ fn the_savings_card_is_computed_only_when_switched_on() {
         send(&server, "GET", "/api/v1/savings/today", "", Value::Null).0,
         401
     );
+}
+
+#[test]
+fn the_grid_owner_list_is_for_admin_sessions_only() {
+    // GET /api/v1/tariff/dk/owners reaches Energi Data Service, so it sits
+    // behind the default-deny gate: nobody without a session, nobody viewing,
+    // only an admin gets past the auth stage. The upstream fetch itself is
+    // not made here (fetched, failed or rate limited are all "not refused").
+    let server = server("owners");
+    let admin = login(&server, "admin", ADMIN_PW);
+    create_guest(&server, &admin, "viewer");
+    let guest = login(&server, "guest", GUEST_PW);
+
+    assert_eq!(
+        send(&server, "GET", "/api/v1/tariff/dk/owners", "", Value::Null).0,
+        401
+    );
+    assert_eq!(
+        send(&server, "GET", "/api/v1/tariff/dk/owners", &guest, Value::Null).0,
+        403
+    );
+    let (status, reply) = send(&server, "GET", "/api/v1/tariff/dk/owners", &admin, Value::Null);
+    assert_ne!(status, 401, "{reply}");
+    assert_ne!(status, 403, "{reply}");
+}
+
+#[test]
+fn the_grid_company_list_is_served_without_a_login() {
+    // Public regulator data, served like the page's other static files: no
+    // session, before or after setup.
+    let server = server("grid-companies");
+    let request = "GET /grid_companies.json HTTP/1.1\r\n\r\n";
+    let (status, ctype, body) = send_plain(&server, request.to_string());
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(ctype, "application/json");
+    let list: Value = serde_json::from_str(&body).expect("grid_companies.json is JSON");
+    for country in ["se", "fi"] {
+        let companies = list[country]["companies"].as_array().expect(country);
+        assert!(!companies.is_empty(), "{country} has no companies");
+        let name = companies[0]["name"].as_str().expect(country);
+        assert!(!name.trim().is_empty(), "{country} company without a name");
+    }
+    assert_eq!(list["se"]["companies"][0]["name"], json!("AB Borlänge Energi Elnät"));
+    assert_eq!(list["fi"]["companies"][0]["name"], json!("Alajärven Sähkö Oy"));
+}
+
+#[test]
+fn the_solar_backfill_route_is_gone() {
+    // The forecast correction learns continuously; the manual calibration
+    // backfill (and its Open-Meteo history fetch) was removed.
+    let server = server("backfill");
+    let admin = login(&server, "admin", ADMIN_PW);
+    let (status, reply) = send(
+        &server,
+        "POST",
+        "/api/v1/solar/backfill",
+        &admin,
+        json!({"days": 30}),
+    );
+    assert_eq!(status, 404, "{reply}");
 }
