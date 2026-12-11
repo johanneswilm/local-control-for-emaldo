@@ -783,13 +783,24 @@ impl Poller {
                     }
                 }
             }
+            // Each inverter reports its own share: the battery power it
+            // moves (0x0FB6, + = charge) and its grid frequency (0x0FBD),
+            // both confirmed on real hardware (docs/REGISTERS.md), so they
+            // are read like the line output above. The temperature value's
+            // scale is not confirmed and stays behind `map_unvalidated`.
             s.inverters = reads
                 .iter()
                 .enumerate()
-                .map(|(i, _)| crate::telemetry::InverterState {
-                    index: i as u32,
-                    running: true,
-                    ..Default::default()
+                .map(|(i, (slow_hex, _))| {
+                    let m = parse_inverter_block(&hex_to_bytes(slow_hex));
+                    crate::telemetry::InverterState {
+                        index: i as u32,
+                        running: true,
+                        power_w: m.battery_w,
+                        frequency_hz: m.grid_freq,
+                        dc_temp_c: if map { m.dc_temp } else { 0.0 },
+                        ..Default::default()
+                    }
                 })
                 .collect();
         });
@@ -905,6 +916,18 @@ fn hex_to_bytes(h: &str) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inverter_block_gives_each_inverter_its_own_power() {
+        // Bytes as read from a discharging inverter: 0x2C = -1772 W,
+        // 0x3A = 49.95 Hz.
+        let mut b = vec![0u8; 0x56];
+        b[0x2C..0x2E].copy_from_slice(&(-1772i16).to_be_bytes());
+        b[0x3A..0x3C].copy_from_slice(&4995u16.to_be_bytes());
+        let m = parse_inverter_block(&b);
+        assert_eq!(m.battery_w, -1772.0);
+        assert!((m.grid_freq - 49.95).abs() < 1e-9);
+    }
 
     #[test]
     fn line_out_reads_register_0fbf() {

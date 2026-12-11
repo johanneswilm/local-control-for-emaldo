@@ -1377,6 +1377,10 @@ fn main() {
 
     // ---- MQTT bridge (re-created on config change) ----
     let mqtt_client: Arc<Mutex<Option<Arc<mqtt::Client>>>> = Arc::new(Mutex::new(None));
+    // The optional entity groups last announced to Home Assistant
+    // (`discovery::discovery_groups`), so they are announced again when the
+    // policy engine, meter or prices come up after the MQTT connect.
+    let discovery_groups = Arc::new(std::sync::atomic::AtomicU8::new(0));
     // The closure that (re)starts MQTT. A config change restarts it, and the
     // web handlers call `start_mqtt` inline, so the wrapped version below runs
     // it on its own thread: a slow broker (connect can block for seconds) must
@@ -1385,6 +1389,7 @@ fn main() {
         let store = store.clone();
         let telem = telem.clone();
         let mqtt_client = mqtt_client.clone();
+        let discovery_groups = discovery_groups.clone();
         let dev_id = dev_id.clone();
         let ctrl = ctrl.clone();
         let ev_hub = ev_hub.clone();
@@ -1484,12 +1489,15 @@ fn main() {
                 let discover = cfg.mqtt.ha_discovery;
                 let uniq = cfg.mqtt.unique_prefix.clone();
                 let weak = Arc::downgrade(&mc);
+                let groups = discovery_groups.clone();
                 mc.set_on_connect(Arc::new(move || {
                     let Some(c) = weak.upgrade() else { return };
                     discovery::publish_availability(&c, &base, "driver");
                     if discover {
+                        let st = telem3.current();
+                        groups.store(discovery::discovery_groups(&st), std::sync::atomic::Ordering::Relaxed);
                         let n = discovery::publish_discovery(
-                            &c, &dpfx, &dev2, &name, &telem3.current(), &base, &uniq,
+                            &c, &dpfx, &dev2, &name, &st, &base, &uniq,
                         );
                         telem3.add_event("info", "mqtt", format!("published {n} discovery configs"));
                     }
@@ -1517,6 +1525,9 @@ fn main() {
         let mqtt_client = mqtt_client.clone();
         let store = store.clone();
         let rx = telem.subscribe();
+        let pub_groups = discovery_groups.clone();
+        let pub_dev_id = dev_id.clone();
+        let pub_telem = telem.clone();
         std::thread::Builder::new()
             .name("mqtt-pub".into())
             .spawn(move || loop {
@@ -1534,6 +1545,26 @@ fn main() {
                             continue;
                         }
                         if let Some(mc) = mqtt_client.lock().unwrap().as_ref() {
+                            let groups = discovery::discovery_groups(&st);
+                            if cfg.mqtt.ha_discovery
+                                && pub_groups.swap(groups, std::sync::atomic::Ordering::Relaxed) != groups
+                            {
+                                let name = if cfg.device.name.is_empty() {
+                                    "Emaldo Power Core".to_string()
+                                } else {
+                                    cfg.device.name.clone()
+                                };
+                                let n = discovery::publish_discovery(
+                                    mc,
+                                    &cfg.mqtt.discovery_prefix,
+                                    &pub_dev_id,
+                                    &name,
+                                    &st,
+                                    &cfg.mqtt.topic_prefix,
+                                    &cfg.mqtt.unique_prefix,
+                                );
+                                pub_telem.add_event("info", "mqtt", format!("published {n} discovery configs (entities changed)"));
+                            }
                             discovery::publish_state(mc, &cfg.mqtt.topic_prefix, &st, &cfg.policy);
                         }
                     }
