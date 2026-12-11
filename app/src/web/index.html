@@ -126,7 +126,7 @@
   .flow .arc.active.rev { animation-direction: reverse; }
   .flow .spark { fill:#fff; }
   @keyframes flow { to { stroke-dashoffset: -22; } }
-  /* Illustrated diagram (Settings → App → Power flow picture). */
+  /* Illustrated diagram (Setup → App → Power flow picture). */
   .flow-ill { width:100%; height:auto; max-height:600px; display:block; margin:0 auto; }
   .flow-ill .plasma { fill:none; stroke-width:3px; stroke-linecap:round; stroke-dasharray:40 100; animation: plasma 2s linear infinite; }
   .hero .why { text-align:center; margin:6px 0 0; font-size:14px; color:var(--fg); }
@@ -134,6 +134,19 @@
   @media (prefers-reduced-motion: reduce) { .flow .arc.active, .flow-ill .plasma { animation: none; } .flow-ill .plasma { stroke-dasharray: none; } }
   .legend { display:flex; gap:18px; flex-wrap:wrap; justify-content:center; margin-top:6px; font-size:12px; color:var(--mut); }
   .legend i { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:6px; vertical-align:middle; }
+  /* Experimental: flow nodes are clickable and open a small detail popup. */
+  .flow .fnode, .flow-ill .fnode { cursor:pointer; }
+  .flow .fnode:focus-visible, .flow-ill .fnode:focus-visible { outline:none; }
+  .flow .fnode.sel { filter: drop-shadow(0 0 5px var(--acc2)); }
+  .flow-pop { position:absolute; z-index:40; width:max-content; max-width:min(300px, calc(100% - 12px));
+    background:var(--card2); color:var(--fg); border:1px solid var(--line); border-radius:12px;
+    padding:9px 12px 7px; box-shadow:0 14px 34px #00000059; font-size:12px; }
+  .flow-pop-h { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0 0 4px; }
+  .flow-pop-h span { font-size:12px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--acc2); }
+  #flow_pop_x { margin:0; padding:1px 6px; border:0; border-radius:6px; background:var(--glass2); color:var(--mut);
+    font-weight:400; font-size:13px; line-height:1.4; cursor:pointer; box-shadow:none; }
+  #flow_pop_x:hover { transform:none; box-shadow:none; color:var(--fg); }
+  .flow-pop .kv { padding:2px 0; font-size:12px; }
   .soc-bar { height:10px; border-radius:6px; background:var(--glass3); overflow:hidden; margin-top:8px; }
   .soc-bar > span { display:block; height:100%; background:linear-gradient(90deg,var(--battery),var(--acc)); transition:width .6s; }
   .cells { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); gap:4px; margin:8px 0; }
@@ -208,9 +221,22 @@ footer { max-width:860px; margin:0 auto; padding:24px 16px 40px; text-align:cent
 /* The script hides things with the `hidden` attribute, which any `display`
    rule here would otherwise override (tabs and the user field when signed out). */
 [hidden] { display:none !important; }
-header nav { display:flex; gap:6px; flex-wrap:wrap; }
+header nav { display:flex; gap:10px; flex-wrap:wrap; align-items:flex-start; }
 header nav button { background:var(--glass2); color:var(--fg); font-weight:500; }
 header nav button.on { background:var(--acc); color:var(--on-acc); font-weight:700; }
+/* Experimental: the nav pills are clustered into labelled groups. Groups are
+   flex sections of the same wrapping menu, so on a narrow screen each group
+   simply becomes a full-width section instead of a fixed column. */
+.nav-grp { display:flex; flex-direction:column; gap:4px; padding:4px 6px 6px;
+  border:1px solid var(--line-faint); border-radius:12px; }
+.nav-grp-t { font-size:10px; letter-spacing:.14em; text-transform:uppercase; color:var(--mut); padding:0 6px; }
+.nav-grp-i { display:flex; gap:6px; flex-wrap:wrap; }
+header nav button { display:inline-flex; align-items:center; gap:7px; }
+.ico { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.8;
+  stroke-linecap:round; stroke-linejoin:round; flex:none; }
+@media (max-width:640px) { .nav-grp { flex:1 1 100%; } }
+/* A group whose every button is advanced-only disappears with Advanced off. */
+body:not(.adv) .nav-grp:not(:has(.nav-grp-i button:not([data-adv]))) { display:none; }
 .badge { padding:4px 10px; border-radius:999px; font-size:12px; font-weight:700; background:var(--glass3); }
 .badge.ok { background:var(--ok-bg); color:var(--acc2); }
 .badge.warn { background:var(--bad-bg); color:var(--bad-fg); }
@@ -265,20 +291,54 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
 </style>
 </head>
 <body>
+<!-- Experimental: menu icons, 24px grid, stroke drawn with currentColor so
+     both themes colour them from the surrounding text. Shapes reused from
+     Hannes Westman's fork where they fit. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-overview" viewBox="0 0 24 24"><path d="M4 11l8-6.5 8 6.5M6 9.8V19h12V9.8"/><path d="M10 19v-4.5h4V19"/></symbol>
+  <symbol id="i-plan" viewBox="0 0 24 24"><path d="M4 19.5h16"/><path d="M6 15.5l4-4.5 3.2 3 4.8-6.5"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="i-schedule" viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14.5" rx="2"/><path d="M4 10h16M9 3.5v4M15 3.5v4"/></symbol>
+  <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0zM12 17v4"/></symbol>
+  <symbol id="i-battery" viewBox="0 0 24 24"><rect x="3" y="7" width="16" height="10" rx="2"/><path d="M21 10.5v3"/><path d="M7 10v4M10.5 10v4" stroke-width="2.4"/></symbol>
+  <symbol id="i-hardware" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9.5 3.5v3.5M14.5 3.5v3.5M9.5 17v3.5M14.5 17v3.5M3.5 9.5H7M3.5 14.5H7M17 9.5h3.5M17 14.5h3.5"/></symbol>
+  <symbol id="i-system" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.4"/><path d="M12 2.5v4.9M12 21.5v-4.9M2.5 12h4.9M21.5 12h-4.9M5.28 5.28l3.46 3.46M18.72 5.28l-3.46 3.46M5.28 18.72l3.46-3.46M18.72 18.72l-3.46-3.46"/></symbol>
+  <symbol id="i-logs" viewBox="0 0 24 24"><rect x="5" y="3.5" width="14" height="17" rx="2"/><path d="M9 8.5h6M9 12h6M9 15.5h4"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></symbol>
+  <symbol id="i-advanced" viewBox="0 0 24 24"><path d="M14.5 4.5a4.5 4.5 0 0 0-4.3 6L4.5 16a2 2 0 0 0 3 3l5.5-5.7a4.5 4.5 0 0 0 6-4.3l-2.6 1-2.2-.6-.6-2.2 1-2.6z"/></symbol>
+</defs></svg>
 <header>
   <h1 class="logo logo-sm" id="hdr-logo"><img src="/icon.svg" alt=""><span>Local Control for Emaldo</span></h1>
+  <!-- Experimental: the same tabs as before, clustered into labelled groups.
+       Every data-tab/data-pane/data-adv hook the app.js tab switching relies
+       on is unchanged; only the presentation is grouped. -->
   <nav id="nav">
-    <button data-tab="overview" class="on">Overview</button>
-    <button data-tab="history" data-pane="history">History</button>
-    <button data-tab="plan" data-pane="plan">Plan</button>
-    <button data-tab="ev" data-pane="ev">EV charging</button>
-    <button data-tab="batteries" data-pane="batteries" data-adv>Batteries</button>
-    <button data-tab="schedule" data-pane="schedule">Schedule</button>
-    <button data-tab="settings" data-pane="settings">Settings</button>
-    <button data-tab="hardware" data-pane="hardware" data-adv>Hardware</button>
-    <button data-tab="system" data-pane="system" data-adv>System</button>
-    <button data-tab="logs" data-pane="logs" data-adv>Logs</button>
-    <button id="adv-toggle" title="Show technical panes and options">Advanced</button>
+    <div class="nav-grp" role="group" aria-label="Energy">
+      <div class="nav-grp-t">Energy</div>
+      <div class="nav-grp-i">
+        <button data-tab="overview" class="on"><svg class="ico" aria-hidden="true"><use href="#i-overview"/></svg><span>Overview</span></button>
+        <button data-tab="plan" data-pane="plan"><svg class="ico" aria-hidden="true"><use href="#i-plan"/></svg><span>Plan</span></button>
+        <button data-tab="history" data-pane="history"><svg class="ico" aria-hidden="true"><use href="#i-history"/></svg><span>History</span></button>
+        <button data-tab="schedule" data-pane="schedule"><svg class="ico" aria-hidden="true"><use href="#i-schedule"/></svg><span>Schedule</span></button>
+        <button data-tab="ev" data-pane="ev"><svg class="ico" aria-hidden="true"><use href="#i-plug"/></svg><span>EV charging</span></button>
+      </div>
+    </div>
+    <div class="nav-grp" role="group" aria-label="System">
+      <div class="nav-grp-t">System</div>
+      <div class="nav-grp-i">
+        <button data-tab="batteries" data-pane="batteries" data-adv><svg class="ico" aria-hidden="true"><use href="#i-battery"/></svg><span>Batteries</span></button>
+        <button data-tab="hardware" data-pane="hardware" data-adv><svg class="ico" aria-hidden="true"><use href="#i-hardware"/></svg><span>Hardware</span></button>
+        <button data-tab="system" data-pane="system" data-adv><svg class="ico" aria-hidden="true"><use href="#i-system"/></svg><span>Updates &amp; Logs</span></button>
+        <button data-tab="logs" data-pane="logs" data-adv><svg class="ico" aria-hidden="true"><use href="#i-logs"/></svg><span>Logs</span></button>
+      </div>
+    </div>
+    <div class="nav-grp" role="group" aria-label="Settings">
+      <div class="nav-grp-t">Settings</div>
+      <div class="nav-grp-i">
+        <button data-tab="settings" data-pane="settings"><svg class="ico" aria-hidden="true"><use href="#i-settings"/></svg><span>Setup</span></button>
+        <button id="adv-toggle" title="Show technical panes and options"><svg class="ico" aria-hidden="true"><use href="#i-advanced"/></svg><span>Advanced</span></button>
+      </div>
+    </div>
   </nav>
   <div id="mode" class="badge" title="Role and connection status">connecting…</div>
   <div id="whoami" class="badge" hidden></div>
@@ -290,7 +350,7 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
   <div class="logo logo-lg" role="img" aria-label="Local Control for Emaldo"><img src="/icon.svg" alt=""><span>Local Control for Emaldo</span></div>
   <div class="card">
     <h2>First-run setup</h2>
-    <p class="muted">Set the operator password. Everything below stays editable in Settings.</p>
+    <p class="muted">Set the operator password. Everything below stays editable in Setup.</p>
     <label id="su-user-field">Operator name <input id="su_user" value="operator" autocomplete="username"></label>
     <label>Password (min 10 chars) <input id="su_pw" type="password" autocomplete="new-password"></label>
     <label>Device name <input id="su_name" value="Power Core"></label>
@@ -327,20 +387,20 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
         <path d="M322 160 l-14 24 h12 l-3 16 15-24 h-12 z" fill="var(--acc2)"/>
 
         <!-- PV (top-left) -->
-        <g id="n_pv">
+        <g id="n_pv" class="fnode" data-flow="pv" tabindex="0" role="button" aria-label="Solar details">
           <rect x="150" y="42" width="60" height="40" rx="5" style="fill:var(--node)" stroke="var(--solar)" stroke-width="1.5"/>
           <path d="M150 56 h60 M150 70 h60 M170 42 v40 M190 42 v40" stroke="var(--solar)" stroke-opacity=".6" stroke-width="1"/>
           <text x="180" y="24" class="node-label" text-anchor="middle">Solar</text>
           <text id="v_pv" x="180" y="102" class="node-val" text-anchor="middle">–</text>
         </g>
         <!-- Grid (top-right) -->
-        <g id="n_grid">
+        <g id="n_grid" class="fnode" data-flow="grid" tabindex="0" role="button" aria-label="Grid details">
           <path d="M445 40 v42 M475 40 v42 M436 50 h48 M436 66 h48 M460 82 l-10 -10 M460 82 l10 -10" stroke="var(--grid)" stroke-width="2" fill="none"/>
           <text x="460" y="24" class="node-label" text-anchor="middle">Grid</text>
           <text id="v_grid" x="460" y="102" class="node-val" text-anchor="middle">–</text>
         </g>
         <!-- Battery (left) -->
-        <g id="n_bat">
+        <g id="n_bat" class="fnode" data-flow="bat" tabindex="0" role="button" aria-label="Battery details">
           <rect x="55" y="150" width="44" height="60" rx="7" style="fill:var(--node)" stroke="var(--battery)" stroke-width="1.5"/>
           <rect x="68" y="142" width="18" height="9" rx="3" fill="var(--battery)"/>
           <rect id="bat_fill" x="58" y="152" width="38" height="0" rx="3" fill="var(--battery)" opacity=".55"/>
@@ -349,14 +409,14 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
           <text id="v_soc" x="77" y="250" class="node-label" text-anchor="middle">–</text>
         </g>
         <!-- Load (bottom) -->
-        <g id="n_load">
+        <g id="n_load" class="fnode" data-flow="load" tabindex="0" role="button" aria-label="Load details">
           <path d="M380 300 l20 -26 l20 26 z" style="fill:var(--node)" stroke="var(--load)" stroke-width="1.5"/>
           <rect x="390" y="300" width="20" height="14" rx="2" style="fill:var(--node)" stroke="var(--load)" stroke-width="1.5"/>
           <text x="400" y="332" class="node-label" text-anchor="middle">Load</text>
           <text id="v_load" x="400" y="352" class="node-val" text-anchor="middle">–</text>
         </g>
         <!-- EV charger (bottom-right); shown only when an EV charger is present -->
-        <g id="n_ev" hidden>
+        <g id="n_ev" class="fnode" data-flow="ev" tabindex="0" role="button" aria-label="EV charging details" hidden>
           <path id="a_ev" class="arc" style="stroke:var(--acc2)" d="M320 180 C 380 200, 470 210, 560 210"/>
           <rect x="510" y="250" width="52" height="60" rx="8" style="fill:var(--node)" stroke="var(--acc2)" stroke-width="1.5"/>
           <path d="M532 262 l-3 14 h8 l-3 16" fill="none" stroke="var(--acc2)" stroke-width="2"/>
@@ -365,6 +425,12 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
         </g>
       </svg>
     <svg class="flow-ill" id="flow_ill" viewBox="0 0 1000 660" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Energy flow" hidden></svg>
+    <!-- Experimental: clicking a node of either diagram opens this small
+         popup next to it; app.js fills it from the live state it holds. -->
+    <div id="flow_pop" class="flow-pop" hidden>
+      <div class="flow-pop-h"><span id="flow_pop_t"></span><button type="button" id="flow_pop_x" aria-label="Close details">✕</button></div>
+      <div id="flow_pop_b"></div>
+    </div>
     <div class="soc-bar"><span id="soc_bar" style="width:0%"></span></div>
     <div class="legend" id="flow_legend">
       <span><i style="background:var(--solar)"></i>Solar</span>
@@ -447,7 +513,7 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
       press “Show range” to see older data (only that range is loaded from the
       unit, and it stays in this browser tab until the next reload). Drag on the
       chart to zoom into a period; double-click (or “Fit selection”) to go back.
-      Raw 5-minute samples are kept for the window set in Settings → History
+      Raw 5-minute samples are kept for the window set in Setup → History
       (default 30 days); older days are rolled up into one line per day. Everything
       is local — nothing is uploaded.</p>
     <a id="hist-export" class="ghost" href="/api/v1/history/export" download="emaldo-history.jsonl">Download full history (JSONL)</a>
@@ -461,7 +527,7 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
       quarter-hour, only “Net” costs or earns anything. “Followed the house” is the share of the
       quarter-hour in which the battery was covering the house or storing the solar surplus,
       so the aim was zero at the meter; what such a quarter-hour still ends with is what
-      Settings → “End each quarter-hour at zero” works on.</p>
+      Setup → “End each quarter-hour at zero” works on.</p>
     <button id="gs-refresh" class="ghost">Refresh</button>
     <div style="max-height:420px; overflow:auto; margin-top:8px">
       <table id="gs_table"></table>
@@ -528,7 +594,7 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
       </div>
     </div>
     <p class="muted small" style="margin:8px 0 0">Main fuse, fuse safety margin and EV phases are in
-      <a href="#" onclick="return false" title="Settings → Battery / hardware">Settings</a>.</p>
+      <a href="#" onclick="return false" title="Setup → Battery / hardware">Setup</a>.</p>
     <p class="muted small" id="ev_msg" style="margin:12px 0 0"></p>
   </div>
 
@@ -828,7 +894,7 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
   </div>
 
   <div class="card" data-pane="driver" id="set_card">
-    <h2>Settings</h2>
+    <h2>Setup</h2>
     <p class="muted small">Changes are written to this installation's config when you press <b>Save settings</b>; a few
       hardware fields take effect after a restart. Secrets are never shown.</p>
     <div class="set-tabs" id="set_tabs">
@@ -1213,11 +1279,11 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
     <p><button id="mk-backup">Create backup</button></p>
     <table id="backups"><tr><th>name</th><th>bytes</th><th>when</th><th></th></tr></table>
   </div>
-  <div class="card">
+  <div class="card" data-pane="bridge">
     <h2>Configuration</h2>
     <div id="config"></div>
     <p><button id="save-config">Save</button> <span id="cfg-msg2" class="muted small"></span></p>
-    <p class="muted small" data-pane="bridge">Home Assistant connects to <code id="ha-info"></code> and must trust
+    <p class="muted small">Home Assistant connects to <code id="ha-info"></code> and must trust
       <a href="/ca.pem">/ca.pem</a> (set <code>ca_file</code> in the <code>emaldo_local</code> entry to that
       certificate).</p>
   </div>
