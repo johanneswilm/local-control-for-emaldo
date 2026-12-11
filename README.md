@@ -217,21 +217,5 @@ documentation address ranges only.
 
 ## Credits
 
-This project builds on the community's Home Assistant work — notably
-[pylenius/ha-emaldo](https://github.com/pylenius/ha-emaldo) and
-[wertigpar/ha-battery-optimizer](https://github.com/wertigpar/ha-battery-optimizer) —
-and the planners owe much of their accuracy to a year-long backtest by
-[@martinlykkeolesen](https://github.com/martinlykkeolesen), who contributed the
-DP/greedy fixes and the pluggable-planner contract.
-[@johanneswilm](https://github.com/johanneswilm) discovered how to gain access to 
-the device and built the initial app from scratch.
-EV charging was unblocked by [@joelagrell](https://github.com/joelagrell)'s
-fork, whose built-in EV-charger driver revealed that the EV-gun board is
-powered by the inverter **AC output** (Modbus `0x0FD3`); that step is now part
-of our driver.
-The main fuse guard, the "Simple" planner, the external-inverter reader
-(Growatt/SunSpec), the advanced Hardware and Batteries tabs, the Plan tab's
-recorded-history graph, the user accounts, the hard safety limits, the
-timed emergency charge and the in-app software update come from
-[Hannes Westman](https://github.com/klaparp/local-control-for-emaldo)'s fork.
-See [CREDITS.md](CREDITS.md).
+The people and projects behind this work are listed in
+[CREDITS.md](CREDITS.md).
