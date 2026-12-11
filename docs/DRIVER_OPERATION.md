@@ -44,6 +44,12 @@ Verify:
     pgrep -f "lce run"                     # nothing: bridge is down
     timeout 4 candump can0 | wc -l                  # >0 once can_poll is on
 
+No vendor app version blocks this switch: the driver runs on every version
+seen in the field (v2.31.1 through v2.36.8) and none of them prevent
+switching to the driver. The version constraint is on the **bridge** role,
+not here — see
+[`../app/BRIDGE.md`](../app/BRIDGE.md#vendor-app-version-compatibility).
+
 ## Switching back to the vendor stack
 
     emaldo-mode vendor
