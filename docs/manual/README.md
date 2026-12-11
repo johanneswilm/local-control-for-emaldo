@@ -274,11 +274,11 @@ The settings you are likely to touch:
   the optimizer plans with.
   - *Find address → set lat/long* looks the coordinates up from an address
     (no account needed).
-  - *Calibrate from past days* compares the forecast against what your panels
-    actually produced over recent days and corrects the model for your site
-    (orientation, shading, real efficiency) — the optimizer then plans with
-    the corrected forecast. Re-run it now and then.
-  - *Weather cross-check* fetches a second weather source (air temperature and
+  - The forecast corrects itself: every time the plan is recalculated, it
+    is compared against what your panels actually produced over recent days
+    (orientation, shading, real efficiency), and the optimizer plans with the
+    corrected forecast. Nothing to run by hand.
+  - *Check the weather at your address (yr.no)* fetches a second weather source (air temperature and
     cloud) for a sanity check on the forecast.
 - **Tariffs (buy / sell prices)** — how the price you pay and receive is built
   from the spot price.

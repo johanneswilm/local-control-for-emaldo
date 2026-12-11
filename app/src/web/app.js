@@ -142,8 +142,10 @@ let HERO_LAST = null;                               // last renderHero figures
 const FI = {};                                      // element refs once built
 
 const FI_HUB = { x: 500, y: 350 };
-const FI_AT = { solar: { x: 500, y: 190 }, grid: { x: 828, y: 274 }, battery: { x: 254, y: 290 },
-  ev: { x: 220, y: 550 }, load: { x: 780, y: 550 } };
+// Grid and house sit as far from the right edge as the battery from the left;
+// the EV lines up with the battery's left edge and the house's lower edge.
+const FI_AT = { solar: { x: 500, y: 190 }, grid: { x: 776, y: 274 }, battery: { x: 254, y: 290 },
+  ev: { x: 272, y: 516 }, load: { x: 728, y: 550 } };
 // [id, from, to, bend, colour]
 const FI_PATHS = [
   ["sol_in", "solar", "hub", 0, "#FACC15"],
@@ -245,14 +247,14 @@ function buildIllustrated(svg) {
       font-weight="800" fill="rgba(255,255,255,0.84)" filter="url(#fi-text-shadow)">SoC</text>
   </g>
   ${img("fi_img_solar", "solar", 360, 10, 280, 235)}
-  ${img("fi_img_grid", "grid", 780, 66, 260, 276)}
-  ${img("fi_img_ev", "ev_charger", -15, 440, 280, 229)}
-  ${img("fi_img_load", "house", 745, 415, 270, 228)}
-  ${val("fi_v_bat", 290, 330, 900)}${val("fi_v_grid", 740, 335, 800)}${val("fi_v_pv", 545, 235, 800)}
-  ${val("fi_v_ev", 310, 580, 900)}${val("fi_v_load", 690, 580, 900)}
-  <rect id="fi_pill" x="389" y="430" width="222" height="42" rx="21" stroke-opacity="0.45"/>
-  <text id="fi_state" x="500" y="457" text-anchor="middle" font-size="17" font-weight="800" letter-spacing="1.8"></text>
-  <text id="fi_copy" x="500" y="500" text-anchor="middle" font-size="19" fill="rgba(255,255,255,0.8)"
+  ${img("fi_img_grid", "grid", 728, 66, 260, 276)}
+  ${img("fi_img_ev", "ev_charger", 37, 406, 280, 229)}
+  ${img("fi_img_load", "house", 693, 415, 270, 228)}
+  ${val("fi_v_bat", 290, 330, 900)}${val("fi_v_grid", 688, 335, 800)}${val("fi_v_pv", 545, 235, 800)}
+  ${val("fi_v_ev", 362, 580, 900)}${val("fi_v_load", 638, 580, 900)}
+  <rect id="fi_pill" x="415" y="455" width="170" height="40" rx="20" stroke-opacity="0.45"/>
+  <text id="fi_state" x="500" y="481" text-anchor="middle" font-size="17" font-weight="800" letter-spacing="1.8"></text>
+  <text id="fi_copy" x="500" y="524" text-anchor="middle" font-size="19" fill="rgba(255,255,255,0.8)"
     filter="url(#fi-text-shadow)"></text>`;
   svg.querySelectorAll("[id]").forEach((e) => { FI[e.id] = e; });
 }
@@ -697,6 +699,7 @@ async function boot() {
   setFlowStyle(j.flow_style);
   setFlowUnit(j.flow_unit);
   applyRolePanes();
+  setShowSavings(j.show_savings === true);
   await loadCreds();
   if (j.setup_required) { show("setup"); return; }
   if (!j.authed) { show("login"); return; }
@@ -853,7 +856,8 @@ function startStream() {
 
 const MODE_NAME = { auto: "Auto", optimize: "Cost optimizer", idle: "Idle", charge: "Charge", discharge: "Discharge" };
 const MODE_HELP = {
-  "auto": "Auto — the battery just follows its own built-in behaviour; this software does not move energy based on electricity prices. Your charge/discharge limits, the reserve, and any schedule overrides still apply.",
+  "auto": "Auto — the battery just follows its own built-in behaviour; this software does not move energy based on electricity prices. Your charge/discharge limits and the reserve still apply.",
+  "schedule": "Manual schedule — the battery does what you set per quarter-hour on the Schedule tab; no planner runs. Quarter-hours you leave empty follow the battery's own behaviour.",
   "optimize": "Cost optimizer — the software watches the electricity price (and the solar forecast), charges the battery when energy is cheap and powers the home from it when energy is expensive, to lower your bill. Your reserve and limits are always respected.",
   "idle": "Idle — battery held at 0 W (no charge, no discharge).",
   "charge": "Charge — charge at the charge limit (up to the max SOC), regardless of price.",
@@ -865,6 +869,7 @@ const MODE_HELP = {
 // (advanced only). Labels are written for laypeople.
 const PLAN_OPTIONS_BASIC = [
   ["auto", "Auto"],
+  ["schedule", "Manual schedule"],
   ["optimize:greedy", "Quick"],
   ["optimize:dp", "Optimal"],
   ["optimize:simple", "Simple"],
@@ -877,8 +882,13 @@ const PLAN_OPTIONS_ADV = PLAN_OPTIONS_BASIC.concat([
 // The built-in options plus every other planner the host registers
 // (GET /api/v1/planners), so a plugin planner can be shown and applied too.
 let planOptsFetch = null;
-function planOptions(adv) {
-  const base = adv ? PLAN_OPTIONS_ADV : PLAN_OPTIONS_BASIC;
+// Idle / Charge / Discharge are not plans: they stay out of the list, which
+// shows one only while it is the applied mode (set over MQTT or the API), so
+// the list never claims a mode the battery is not in.
+function planOptions() {
+  const manual = PLAN_OPTIONS_ADV.slice(PLAN_OPTIONS_BASIC.length);
+  const current = typeof appliedMode === "function" ? appliedMode() : "";
+  const base = PLAN_OPTIONS_BASIC.concat(manual.filter(([v]) => v === current));
   if (!PLANNERS.length && !planOptsFetch) {
     planOptsFetch = call("/api/v1/planners").then((r) => {
       if (r.ok && r.j && Array.isArray(r.j.planners)) {
@@ -951,7 +961,7 @@ function setAdv(on) {
 function fillModeSelect(select) {
   const sel = $("p_mode");
   if (!sel) return;
-  const opts = planOptions(advOn());
+  const opts = planOptions();
   // Labels count too: "(recommended)" can move once /api/v1/planners answers.
   const have = Array.from(sel.options).map((o) => o.value + "|" + o.textContent);
   const want = opts.map(([v, label]) => v + "|" + label);
@@ -1124,6 +1134,7 @@ function renderDriverState(st) {
     ["updated", new Date((st.updated_at || 0) * 1000).toLocaleTimeString()],
   ]);
   refreshRate();
+  refreshSavings();
   renderBoost(pol);
   $("today").innerHTML = kv([
     ["mode", MODE_NAME[appliedMode()] || appliedMode() || "Auto"],
@@ -1427,8 +1438,54 @@ function updateKrHints() {
   }
 }
 
+// ---------------------------------------------------------------- saved today
+// Opt-in (web.show_savings): while off, the card stays hidden and the page
+// never asks the unit for it. The figures follow the 5-minute history
+// samples, so asking more often than that would only repeat them.
+
+const SAVINGS_POLL_MS = 5 * 60 * 1000;
+let SHOW_SAVINGS = false;
+let SAV = { day: null, at: 0 };
+
+function setShowSavings(on) {
+  SHOW_SAVINGS = !!on && ROLE === "driver";
+  const card = $("savings_card");
+  if (card) card.hidden = !SHOW_SAVINGS;
+  if (!SHOW_SAVINGS) SAV = { day: null, at: 0 };
+}
+
+async function refreshSavings(force) {
+  if (!SHOW_SAVINGS || (!force && Date.now() - SAV.at < SAVINGS_POLL_MS)) return;
+  SAV.at = Date.now();
+  const r = await call("/api/v1/savings/today");
+  if (!r.ok || !r.j || !r.j.day) return;
+  SAV.day = r.j.day;
+  renderSavings();
+}
+
+function renderSavings() {
+  const d = SAV.day;
+  if (!d || !$("sav_big")) return;
+  if (!d.samples) {
+    $("sav_big").textContent = "–";
+    $("sav_sub").innerHTML = kv([["", "no history recorded since midnight yet"]]);
+    return;
+  }
+  const hhmm = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  $("sav_big").textContent = fmtMoney(d.saved);
+  $("sav_sub").innerHTML = kv([
+    ["paid for grid power", fmtMoney(d.paid)],
+    ["without the battery", fmtMoney(d.without_battery)],
+    ["in the battery", Math.abs(d.stored_kwh) < 0.05 ? undefined
+      : (d.stored_kwh > 0 ? "+" : "−") + Math.abs(d.stored_kwh).toFixed(1) + " kWh at " + fmtPrice(d.stored_price)],
+    ["counted", (d.first_sample - d.from > 900 ? "from " + hhmm(d.first_sample) : "from midnight") + " to " + hhmm(d.last_sample)],
+    ["prices", d.tariff ? "with your tariff" : "spot only (tariff off)"],
+  ]);
+}
+
 function refreshPriceTexts() {
   updateKrHints();
+  renderSavings();
   if (window.LASTSTATE && ROLE === "driver") renderDriverState(window.LASTSTATE);
 }
 
@@ -1439,7 +1496,9 @@ function refreshPriceTexts() {
 
 function renderPolicy(o, bridgeSnap) {
   const pol = o.policy || {}, ctl = o.actuator || {};
-  $("c_mode").textContent = MODE_NAME[appliedMode()] || appliedMode() || "Auto";
+  const shownOpt = appliedPlanOption();
+  $("c_mode").textContent = shownOpt === "schedule" ? "Manual schedule" : (MODE_NAME[appliedMode()] || appliedMode() || "Auto");
+  if (Date.now() - SCHED.at > 60000) loadSchedState();
   $("c_setpoint").textContent = fmtW(pol.setpoint_w);
   // Plain language first; the technical strings live in the advanced
   // "Technical details" fold.
@@ -1457,7 +1516,7 @@ function renderPolicy(o, bridgeSnap) {
     $("c_writes").style.background = "#7a2e2e";
   }
   $("c_wcount").textContent = ctl.write_count ?? 0;
-  $("c_modehelp").textContent = MODE_HELP[pol.mode] || "";
+  $("c_modehelp").textContent = MODE_HELP[shownOpt === "schedule" ? "schedule" : pol.mode] || "";
   // Keep the option list in sync with the basic/advanced level, but do not
   // override the user's current selection on every status tick. The chart is
   // drawn by refreshPlanView(), which honours the selection (applied plan or
@@ -1484,7 +1543,7 @@ function renderPolicy(o, bridgeSnap) {
 // settings document being loaded. Falls back to the config copy.
 function appliedPlanner() {
   const fromStatus = snap && snap.policy && snap.policy.planner;
-  if (fromStatus && planOptions(false).some(([v]) => v === "optimize:" + fromStatus)) return fromStatus;
+  if (fromStatus && planOptions().some(([v]) => v === "optimize:" + fromStatus)) return fromStatus;
   if (lastAppliedPlanner) return lastAppliedPlanner;
   return (CFG && CFG.policy && CFG.policy.optimizer && CFG.policy.optimizer.planner) || "greedy";
 }
@@ -1505,6 +1564,9 @@ function appliedMode() {
 // "optimize:dp", or a manual mode).
 function appliedPlanOption() {
   const mode = appliedMode();
+  // Manual schedule runs as auto mode; the table (or the saved choice) tells
+  // the two apart.
+  if (mode === "auto" && (SCHED.manual || SCHED.active)) return "schedule";
   return mode === "optimize" ? "optimize:" + appliedPlanner() : mode;
 }
 
@@ -1914,6 +1976,16 @@ function renderPlanner(st) {
     }
   });
 
+  // Manual override / schedule quarter-hours: a band along the top.
+  let prevCode = null;
+  overrideTimes(from, to, now).forEach(({ t, code }) => {
+    g += '<rect x="' + x(t).toFixed(1) + '" y="' + padT + '" width="' + width(900).toFixed(1) + '" height="12" fill="#e0a030" opacity="0.85"/>';
+    if (code !== prevCode || !overrideAt(t - 900, now)) {
+      g += '<text x="' + (x(t) + 2).toFixed(1) + '" y="' + (padT + 9) + '" fill="#1d1d1d" font-size="8">' + esc(overrideText(code)) + "</text>";
+    }
+    prevCode = code;
+  });
+
   const pv = past.map((b) => ({ t: b.t, w: b.pv })).concat(planned.map((s) => ({ t: s.start, w: s.pv_w || 0 })));
   if (pv.length) {
     g += '<polygon points="' + x(pv[0].t).toFixed(1) + "," + bottom + " "
@@ -1974,7 +2046,9 @@ function renderPlanner(st) {
   svg.innerHTML = g;
   if (note) {
     note.textContent = "Buying price " + pmin.toFixed(2) + "–" + pmax.toFixed(2) + " " + priceUnit() + "/kWh · " + exchangeNote()
-      + (recordedOnly
+      + (recordedOnly && planOptMode($("p_mode") ? $("p_mode").value : "") === "schedule"
+        ? " · Manual schedule: no planner runs, so nothing right of “now” is predicted; the orange band is your schedule"
+        : recordedOnly
         ? " · recorded only: this mode makes no plan, so nothing right of “now” is predicted. Choose a Cost optimizer plan to see one"
         : " · left of “now” is recorded, right is planned · battery %: solid recorded, dashed projected")
       + (line.some((p) => p.estimated) ? " · dotted prices are ESTIMATED" : "")
@@ -2433,6 +2507,98 @@ function hhmm(slotIdx) {
   return String(Math.floor(i / 4)).padStart(2, "0") + ":" + String((i % 4) * 15).padStart(2, "0");
 }
 
+// The override table as the engine sees it, for the Plan tab, the chart and
+// the Schedule tab's look (Manual schedule vs one-time override).
+let SCHED = { at: 0, active: false, repeat: false, until: 0, slots: [], manual: false, set_by: "", set_at: 0 };
+async function loadSchedState() {
+  SCHED.at = Date.now();
+  const r = await call("/api/v1/schedule");
+  if (!r.ok || !r.j || ROLE === "bridge") return;
+  const j = r.j, now = Date.now() / 1000;
+  const slots = Array.isArray(j.slots) ? j.slots.slice(0, 96) : [];
+  const anySet = slots.some((c) => c !== 0x80);
+  SCHED = { at: Date.now(), active: !!j.enable && anySet && (!!j.repeat || !j.until || now < j.until),
+    repeat: !!j.repeat, until: j.until || 0, slots, manual: !!j.manual, set_by: j.set_by || "", set_at: j.set_at || 0 };
+  renderOverrideState();
+}
+function localSlot(t) { const d = new Date(t * 1000); return d.getHours() * 4 + Math.floor(d.getMinutes() / 15); }
+// The override byte in force in the quarter-hour starting at t, or null.
+function overrideAt(t, now) {
+  if (!SCHED.active) return null;
+  if (!SCHED.repeat && SCHED.until && t >= SCHED.until) return null;
+  // A one-shot table covers the 24 h after it was saved, not the past.
+  if (!SCHED.repeat && t + 900 <= Math.max(SCHED.set_at || 0, SCHED.until ? SCHED.until - 86400 : 0)) return null;
+  const c = SCHED.slots[localSlot(t)];
+  return c === undefined || c === 0x80 ? null : c;
+}
+function overrideTimes(from, to, now) {
+  const out = [];
+  if (!SCHED.active) return out;
+  for (let t = Math.floor(Math.max(from, now - 900) / 900) * 900; t < to; t += 900) {
+    const code = overrideAt(t, now);
+    if (code !== null) out.push({ t, code });
+  }
+  return out;
+}
+function overrideText(code) {
+  if (code === 0) return "idle";
+  if (code >= 1 && code <= 100) return "charge to " + code + " %";
+  if (code >= 129) return "discharge to " + (256 - code) + " %";
+  return "override";
+}
+function overrideSummary() {
+  const n = SCHED.slots.filter((c) => c !== 0x80).length;
+  const when = (t) => new Date(t * 1000).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" });
+  const who = SCHED.set_by === "mqtt/api" ? " Set over MQTT/API" + (SCHED.set_at ? " " + when(SCHED.set_at) : "") + "." : "";
+  return n + " quarter-hour" + (n === 1 ? "" : "s") + (SCHED.repeat ? ", repeating every day." : ", until " + when(SCHED.until) + ".") + who;
+}
+// Plan-tab line and the Schedule tab's look, from SCHED and the applied mode.
+function renderOverrideState() {
+  if (ROLE === "bridge") return;
+  const manual = appliedPlanOption() === "schedule";
+  const line = $("plan_override");
+  if (line) {
+    line.hidden = !SCHED.active;
+    $("plan_override_text").textContent = manual
+      ? "Manual schedule: " + overrideSummary()
+      : "Manual override active — replaces the plan in " + overrideSummary();
+    const cancel = $("plan_override_cancel");
+    if (cancel) cancel.hidden = manual;
+  }
+  const title = $("sched-title");
+  if (title) title.textContent = manual ? "Manual schedule (96 quarter-hours)" : "Manual override (one time)";
+  const im = $("sched-intro-manual"), io = $("sched-intro-override");
+  if (im) im.hidden = !manual;
+  if (io) io.hidden = manual;
+  const pn = $("sched-planner-name");
+  if (pn) pn.textContent = appliedMode() === "optimize" ? planLabel(appliedPlanner()) : (MODE_NAME[appliedMode()] || "The selected mode");
+  const adv = $("sched-advice");
+  if (adv) {
+    adv.hidden = manual || appliedMode() !== "optimize";
+    adv.querySelectorAll(".sched-planner-name2").forEach((e) => { e.textContent = "The " + planLabel(appliedPlanner()).replace(/ plan$/, "") + " planner"; });
+  }
+  const rw = $("ov-repeat-wrap");
+  // Repeating is the manual schedule's; an override runs once. A daily table
+  // written over MQTT/API stays visible (and stays daily) until cancelled.
+  if (rw) rw.hidden = !manual && !SCHED.repeat;
+  const st = $("sched-state");
+  if (st) {
+    st.hidden = !SCHED.active;
+    $("sched-state-text").textContent = (manual ? "Active: " : "Override active: ") + overrideSummary();
+    $("cancel-override").textContent = manual ? "Clear schedule" : "Cancel override";
+  }
+  if (typeof redrawPlan === "function" && PLANHIST.plan) redrawPlan();
+}
+async function cancelOverride() {
+  const manual = appliedPlanOption() === "schedule";
+  if (!confirm(manual ? "Clear the manual schedule?" : "Cancel the manual override? The planner takes those quarter-hours back.")) return;
+  const r = await call("/api/v1/schedule", { enable: 0, high: +$("ov-high").value || 72, low: +$("ov-low").value || 20, slots: [] });
+  const j = r.j || {};
+  msg("sched-msg", r.ok && j.ok ? (manual ? "schedule cleared" : "override cancelled") : "failed: " + (j.error || r.status), r.ok && j.ok ? "" : "warn");
+  await loadSchedState();
+  if (!$("schedule").hidden) loadSchedule();
+}
+
 async function loadSchedule() {
   const r = await call("/api/v1/schedule");
   const j = r.j || {};
@@ -2452,7 +2618,8 @@ async function loadSchedule() {
   const tomorrow = new Date(today.getTime() + 86400000);
   const dstr = (d) => d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
   const days = $("sched-days");
-  if (days) {
+  if (days && ROLE !== "bridge") days.textContent = "";
+  else if (days) {
     if (twoDays) {
       days.textContent = `Day 1 = ${dstr(today)}, day 2 = ${dstr(tomorrow)}.`;
     } else if (j.repeat) {
@@ -2479,13 +2646,23 @@ async function loadSchedule() {
     wrap.appendChild(cell);
   });
   msg("sched-msg", `${slots.length} slots · source ${j.source || "bridge"}${twoDays ? " (2 days)" : ""}`);
+  if (ROLE !== "bridge") {
+    await loadSchedState();
+    // A new manual schedule is usually meant for every day.
+    if (rep && !j.enable && appliedPlanOption() === "schedule") rep.checked = true;
+  }
 }
 
 async function saveSchedule() {
   const slots = slotSelects().map((s) => s.value);
   if (!slots.length) { msg("sched-msg", "no slots loaded", "warn"); return; }
   msg("sched-msg", "writing…");
-  const r = await call("/api/v1/schedule", { high: +$("ov-high").value, low: +$("ov-low").value, enable: $("ov-enable").checked ? 1 : 0, repeat: $("ov-repeat") && $("ov-repeat").checked ? 1 : 0, slots });
+  // Driver role: the table is on when any quarter-hour is set; an override
+  // with a planner runs once unless a daily table is already in place.
+  const manual = appliedPlanOption() === "schedule";
+  const enable = ROLE === "bridge" ? ($("ov-enable").checked ? 1 : 0) : (slots.some((v) => v !== "none") ? 1 : 0);
+  const daily = $("ov-repeat") && $("ov-repeat").checked && (ROLE === "bridge" || manual || SCHED.repeat);
+  const r = await call("/api/v1/schedule", { high: +$("ov-high").value, low: +$("ov-low").value, enable, repeat: daily ? 1 : 0, slots });
   const j = r.j || {};
   msg("sched-msg", r.ok && j.ok ? `written (${j.result.slots} slots)` : "failed: " + (j.error || r.status), r.ok && j.ok ? "" : "warn");
   if (r.ok && j.ok) loadSchedule();
@@ -2732,6 +2909,7 @@ function fillSettingsFields(CFG) {
   if ($("cfg_brand")) $("cfg_brand").value = (CFG.web && CFG.web.brand_name) || DEFAULT_BRAND;
   if ($("cfg_flow_style")) $("cfg_flow_style").value = (CFG.web && CFG.web.flow_style) === "simple" ? "simple" : "illustrated";
   if ($("cfg_flow_unit")) $("cfg_flow_unit").value = ["ampere", "cost"].includes(CFG.web && CFG.web.flow_unit) ? CFG.web.flow_unit : "watt";
+  if ($("cfg_show_savings")) $("cfg_show_savings").checked = !!(CFG.web && CFG.web.show_savings);
   if ($("cfg_live_open")) $("cfg_live_open").checked = !CFG.web || CFG.web.live_without_login !== false;
   $("cfg_display").value = String(hw.display_enabled !== false);
   $("cfg_ups").checked = !!hw.display_ups_installed;
@@ -3026,6 +3204,11 @@ async function saveSettings() {
     c.web = Object.assign(c.web || {}, { flow_unit: $("cfg_flow_unit").value });
     setFlowUnit(c.web.flow_unit);
   }
+  if ($("cfg_show_savings") && ROLE !== "bridge") {
+    c.web = Object.assign(c.web || {}, { show_savings: $("cfg_show_savings").checked });
+    setShowSavings(c.web.show_savings);
+    refreshSavings(true);
+  }
   if ($("cfg_live_open") && ROLE !== "bridge") {
     c.web = Object.assign(c.web || {}, { live_without_login: $("cfg_live_open").checked });
   }
@@ -3217,24 +3400,13 @@ function wireDriverSettings() {
       await loadConfig();
     } else { msg("geo_msg", "failed: " + (j.error || r.status), "warn"); }
   });
-  if ($("solar-backfill")) $("solar-backfill").addEventListener("click", async () => {
-    msg("geo_msg", "fetching history…");
-    const r = await call("/api/v1/solar/backfill", { days: 14 });
-    const j = r.j || {};
-    if (r.ok && j.result) {
-      msg("geo_msg", j.result.learned
-        ? "calibrated from " + j.result.samples + " samples (scale " + (j.result.global || 1).toFixed(2) + ")"
-        : "too little data to calibrate yet");
-    } else if (r.status === 429) { msg("geo_msg", "rate limited — try again in a bit", "warn"); }
-    else { msg("geo_msg", "failed: " + (j.error || r.status), "warn"); }
-  });
   if ($("metno-check")) $("metno-check").addEventListener("click", async () => {
     msg("geo_msg", "checking…");
     const r = await call("/api/v1/weather/metno");
     const j = r.j || {};
     if (r.ok && j.points && j.points.length) {
       const p = j.points[0];
-      msg("geo_msg", "MET Norway: " + (p.air_temp_c != null ? p.air_temp_c.toFixed(1) + " °C" : "?") + ", cloud " + (p.cloud_pct != null ? Math.round(p.cloud_pct) + "%" : "?"));
+      msg("geo_msg", "yr.no at your address: " + (p.air_temp_c != null ? p.air_temp_c.toFixed(1) + " °C" : "?") + ", cloud " + (p.cloud_pct != null ? Math.round(p.cloud_pct) + "%" : "?"));
     } else if (r.status === 429) { msg("geo_msg", "rate limited — try again in a bit", "warn"); }
     else { msg("geo_msg", "failed: " + (j.error || r.status), "warn"); }
   });
@@ -3275,7 +3447,9 @@ function wireDriverSettings() {
 
 async function applyPolicy() {
   const opt = $("p_mode").value;
-  const mode = planOptMode(opt);
+  // Manual schedule is auto mode with the table as the plan.
+  const manualSchedule = opt === "schedule";
+  const mode = manualSchedule ? "auto" : planOptMode(opt);
   const planner = planOptPlanner(opt);
   const p = { mode, charge: +$("p_charge").value || 0, discharge: +$("p_discharge").value || 0, reserve: +$("p_reserve").value || 0,
     absmin: $("p_absmin") ? (+$("p_absmin").value || 0) : null };
@@ -3325,6 +3499,16 @@ async function applyPolicy() {
   // the selectors' previous values were re-applied until the engine's next
   // tick). The whole document also carries reserve, absolute min and
   // selling-to-grid, so nothing is left behind after a reload.
+  // Who drives the battery is one choice: Auto drops a manual table, and a
+  // planner turns a daily table into nothing (an override runs once).
+  let clearTable = false;
+  if (SCHED.active && opt === "auto") {
+    if (!confirm("Auto hands the battery back to its own behaviour, so your manual schedule (" + overrideSummary() + ") will be cleared. Continue?")) { msg("p-msg", "not applied"); return; }
+    clearTable = true;
+  } else if (SCHED.active && SCHED.repeat && !manualSchedule) {
+    if (!confirm("With a planner, the Schedule tab is a one-time override. Your daily schedule will be cleared. Continue?")) { msg("p-msg", "not applied"); return; }
+    clearTable = true;
+  }
   planAppying = true;
   msg("p-msg", "applying…");
   // Load the current document fresh; CFG may be the copy loaded at page open.
@@ -3343,13 +3527,18 @@ async function applyPolicy() {
     discharge_limit_w: p.discharge,
   });
   if (mode === "optimize") c.policy.optimizer = Object.assign(c.policy.optimizer || {}, { planner });
+  c.policy.manual_schedule = manualSchedule;
+  if (clearTable) Object.assign(c.policy, { override_slots: [], override_repeat: false, override_until: 0, override_set_by: "", override_set_at: 0 });
   if (p.absmin !== null) c.policy.absolute_min_percent = p.absmin;
   if ($("p_sell_from_battery")) c.policy.optimizer = Object.assign(c.policy.optimizer || {}, { sell_from_battery: $("p_sell_from_battery").checked });
   const r = await call("/api/v1/config", { config: c });
   const j = r.j || {};
-  msg("p-msg", r.ok ? "applied — " + (mode === "optimize" ? appLabel : mode) : "failed: " + (j.error || r.status), r.ok ? "" : "warn");
+  msg("p-msg", r.ok ? "applied — " + (manualSchedule ? "Manual schedule" : mode === "optimize" ? appLabel : mode) : "failed: " + (j.error || r.status), r.ok ? "" : "warn");
   planAppying = false;
   if (r.ok) {
+    SCHED.manual = manualSchedule;
+    if (clearTable) SCHED.active = false;
+    loadSchedState().then(() => { if (manualSchedule && !SCHED.active) openTab("schedule", true); });
     CFG = j;
     fillSettingsFields(j);
     // What the page shows from now on is the applied policy, so a reload
@@ -3502,6 +3691,9 @@ $("do-login").addEventListener("click", doLogin);
 $("li_pw").addEventListener("keydown", (e) => { if (e.key === "Enter") doLogin(); });
 $("logout").addEventListener("click", doLogout);
 $("apply-policy").addEventListener("click", applyPolicy);
+if ($("cancel-override")) $("cancel-override").addEventListener("click", cancelOverride);
+if ($("plan_override_cancel")) $("plan_override_cancel").addEventListener("click", cancelOverride);
+if ($("plan_override_link")) $("plan_override_link").addEventListener("click", (e) => { e.preventDefault(); openTab("schedule", true); });
 // Selecting a different mode/model previews it (nothing is applied until the
 // user clicks Apply policy).
 if ($("p_mode")) $("p_mode").addEventListener("change", () => { refreshPlanView(); });

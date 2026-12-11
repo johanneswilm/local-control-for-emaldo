@@ -269,6 +269,22 @@ pub fn load_window(dir: &Path, raw_days: u64) -> Vec<Sample> {
     out
 }
 
+/// The raw samples with `from <= t < to`, oldest first. Reads only the day
+/// segments the span touches (two for a local day), never the whole window.
+pub fn load_span(dir: &Path, from: i64, to: i64) -> Vec<Sample> {
+    let mut out = Vec::new();
+    if to <= from {
+        return out;
+    }
+    for day in day_of(from)..=day_of(to - 1) {
+        read_samples(&seg_path(dir, day), &mut out);
+    }
+    out.retain(|s| s.t >= from && s.t < to);
+    out.sort_by_key(|s| s.t);
+    out.dedup_by_key(|s| s.t);
+    out
+}
+
 /// Every raw sample present (all segments + the legacy file), oldest first.
 fn load_existing(dir: &Path) -> Vec<Sample> {
     let mut out = Vec::new();
@@ -609,6 +625,22 @@ mod tests {
         assert_eq!(v.len(), 2);
         assert!((v[0].soc - 51.0).abs() < 1e-9);
         assert!((v[1].soc - 52.0).abs() < 1e-9);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_span_reads_only_its_own_samples_across_the_utc_day_edge() {
+        let dir = std::env::temp_dir().join(format!("hist-span-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let midnight = 20_000 * 86400; // a UTC day edge
+        for t in [midnight - 7200, midnight - 3600, midnight, midnight + 300] {
+            append(&dir, &sample(t, 50.0));
+        }
+        let v = load_span(&dir, midnight - 3600, midnight + 300);
+        let ts: Vec<i64> = v.iter().map(|s| s.t).collect();
+        assert_eq!(ts, vec![midnight - 3600, midnight]);
+        assert!(load_span(&dir, midnight, midnight).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -1048,6 +1048,16 @@ pub fn start(
                         Err(RecvTimeoutError::Disconnected) => return,
                     }
                 }
+                // Off in the settings: no polling, and the UI drops the car at
+                // once. A session still running when it was switched off keeps
+                // its watchdog and stop until it ends.
+                if !ctx.hw().ev_enabled && session.is_none() {
+                    ctx.telem.update(|st| {
+                        st.ev.enabled = false;
+                        st.vehicle_w = 0.0;
+                    });
+                    continue;
+                }
                 if Instant::now() >= settle_until {
                     tick(&ctx, &mut session, &mut error_streak);
                 }

@@ -182,6 +182,7 @@ header nav button.on { background:var(--acc); color:#04140f; font-weight:700; }
 .picklist div { padding:6px 10px; cursor:pointer; white-space:nowrap; }
 .picklist div.on, .picklist div:hover { background:#1f6feb33; }
 .picklist .none { color:var(--mut); cursor:default; }
+.advice { border-left:4px solid #f0b429; background:#f0b42914; padding:10px 14px; border-radius:6px; margin:8px 0 12px; font-size:13px; line-height:1.5; }
 
 /* Advanced mode: technical panes stay hidden until the operator opts in. */
 body:not(.adv) [data-adv] { display:none !important; }
@@ -309,6 +310,7 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
     <div class="card"><h2>Battery</h2><div class="big" id="soc">–</div><div id="soc-sub" class="muted small"></div></div>
     <div class="card"><h2>Power</h2><div id="power"></div></div>
     <div class="card"><h2>Today</h2><div id="today"></div></div>
+    <div class="card" id="savings_card" hidden><h2>Saved today</h2><div class="big" id="sav_big">–</div><div id="sav_sub" class="muted small"></div></div>
     <div class="card"><h2>Connectivity</h2><div id="conn"></div></div>
     <div class="card" data-pane="driver"><h2>Emergency charge</h2>
       <label for="boost_minutes" data-admin>Charge now for</label>
@@ -466,6 +468,9 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
     <p class="small" id="c_reason"></p>
     <p class="muted small" id="c_last"></p>
     <p class="muted small" id="c_modehelp"></p>
+    <p class="small" id="plan_override" hidden><span id="plan_override_text"></span>
+      <a href="/schedule/" id="plan_override_link">Schedule tab</a>
+      <button id="plan_override_cancel" class="ghost" data-admin>Cancel override</button></p>
     <details data-adv><summary class="muted small">Technical details</summary>
       <p class="muted small mono" id="c_reason_raw"></p>
       <p class="muted small mono" id="c_last_raw"></p>
@@ -478,6 +483,7 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
         <span><i style="background:var(--battery)"></i>Charge (up)</span>
         <span><i style="background:var(--load)"></i>Discharge (down)</span>
         <span><i style="background:#5a6acf"></i>Sleep (inverters off)</span>
+        <span><i style="background:#e0a030"></i>Manual override</span>
         <span><i style="background:#eaf6f1"></i>Battery %</span>
       </div>
       <p id="plan_span">
@@ -508,7 +514,8 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
       <div><label>Absolute min (%)</label><input id="p_absmin" type="number" value="10" title="Hard floor, always defended: at or below it the battery is held and the house is bought from the grid"></div>
     </div>
     <div class="muted small" id="p_mode_explain">
-      <p><b>Auto</b> — the battery follows its own built-in behaviour; this software does not plan around prices. Your limits, reserve and schedule still apply.</p>
+      <p><b>Auto</b> — the battery follows its own built-in behaviour; this software does not plan around prices. Your limits and reserve still apply.</p>
+      <p><b>Manual schedule</b> — you decide what the battery does in each quarter-hour, on the Schedule tab. No planner runs; quarter-hours you leave empty follow the battery's own behaviour.</p>
       <p><b>Quick</b><span class="rec" data-planner="greedy"></span> — the Cost optimizer charges in clearly cheap quarter-hours and discharges in clearly expensive ones. Fast and easy to follow; captures most of the savings.</p>
       <p><b>Optimal</b><span class="rec" data-planner="dp"></span> — the Cost optimizer plans the whole 48 hours at once for the lowest total bill, taking the buy/sell prices, solar and your usage into account. A little more work for the battery, usually saves a bit more.</p>
       <p><b>Simple</b><span class="rec" data-planner="simple"></span> — charges whenever the price is low (the cheapest hours needed to fill the battery, never more than the cheapest 30&nbsp;% of a day) and uses the battery only when the price is above that low price by the losses, wear and your minimum spread. Otherwise the charge is kept, for backup power. Raise <b>Reserve</b> to keep more at all times.</p>
@@ -548,22 +555,35 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
 <!-- ------------------------------------------------------------ schedule -->
 <section id="schedule" hidden>
   <div class="card">
-    <h2>Day schedule (96 quarter-hour slots)</h2>
+    <h2 id="sched-title">Day schedule (96 quarter-hour slots)</h2>
     <p class="muted small" data-pane="bridge">Written to the module as the vendor <code>set_override</code> command (0x1a) — the same
       command Home Assistant's optimizer uses. Slot 0 is 00:00 local; slot <i>n</i> is <i>n</i>·15 minutes after
       midnight. A second set of 96 covers the following day, which is what the vendor app does.</p>
-    <p class="muted small" data-pane="driver">A schedule enforced by the policy engine as <b>hard constraints</b>:
-      slot 0 is 00:00 local; slot <i>n</i> is <i>n</i>·15 minutes after midnight. By default the table is
-      <b>one-shot</b>: it is valid for 24 h from the moment it is saved — every slot runs exactly once — and is
-      then cleared automatically. Tick <i>Repeat daily</i> to keep it repeating every day instead. In
-      <b>optimize</b> mode the active slot beats the plan, and slots forced to <i>idle</i> are excluded from the
-      optimizer's charge/discharge planning entirely. Discharge slots respect the reserve and absolute-min floors.
-      Slots set to <i>none</i> leave the quarter-hour to the optimizer.</p>
+    <p class="small" data-pane="driver" id="sched-intro-manual" hidden><b>Manual schedule</b> is the Mode on the
+      Plan tab: you decide what the battery does in each quarter-hour. Quarter-hours left at <i>no override</i>
+      follow the battery's own behaviour. Tick <i>Repeat daily</i> to run the same day every day; unticked, the
+      table runs once (24 h from saving) and then clears itself.</p>
+    <div class="advice" data-pane="driver" id="sched-advice" hidden>
+      <b>You normally don't need this.</b> <span class="sched-planner-name2">The planner</span> already charges
+      when power is cheapest and uses the battery when it is dearest, from the prices, the solar forecast and your
+      house's usage, and it replans every quarter-hour. A quarter-hour you fix here takes that choice away and in
+      most cases makes the day more expensive. Use it only for something the planner cannot know: a power cut
+      expected (charge to full), work on the installation (idle), or a test.
+    </div>
+    <p class="small" data-pane="driver" id="sched-intro-override" hidden><b>Manual override.</b> <span id="sched-planner-name">A planner</span>
+      runs the battery (Mode on the Plan tab). Quarter-hours you set here replace the plan <b>once</b>: the
+      override runs for 24 h from saving and then ends by itself, and the planner plans around it. Quarter-hours
+      left at <i>no override</i> stay with the planner. To run the battery from this table every day, choose
+      <i>Manual schedule</i> as the Mode instead.</p>
+    <p class="small" data-pane="driver" id="sched-state" hidden><span id="sched-state-text"></span>
+      <button id="cancel-override" class="ghost" data-admin>Cancel override</button></p>
+    <p class="muted small" data-pane="driver">Slot 0 is 00:00 local; slot <i>n</i> is <i>n</i>·15 minutes after
+      midnight. Discharge slots respect the reserve and absolute-min floors.</p>
     <div class="row">
       <label>High marker % (charge target) <input id="ov-high" type="number" min="0" max="100" value="72"></label>
       <label>Low marker % (discharge target) <input id="ov-low" type="number" min="0" max="100" value="20"></label>
-      <label>Enabled <input id="ov-enable" type="checkbox"></label>
-      <label title="One-shot (unticked): valid 24 h from save, then cleared. Daily (ticked): repeats every day.">Repeat daily <input id="ov-repeat" type="checkbox"></label>
+      <label data-pane="bridge">Enabled <input id="ov-enable" type="checkbox"></label>
+      <label id="ov-repeat-wrap" title="One-shot (unticked): valid 24 h from save, then cleared. Daily (ticked): repeats every day.">Repeat daily <input id="ov-repeat" type="checkbox"></label>
     </div>
     <p class="small" id="sched-days"></p>
     <div class="row" data-admin>
@@ -632,6 +652,9 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
         <div><label>Power flow numbers</label><select id="cfg_flow_unit">
             <option value="watt">Watts</option><option value="ampere">Amperes (at 230 V)</option><option value="cost">Cost per hour</option></select>
           <span class="muted small">— amps at 230 V; cost uses the current price and its currency (€/h, kr/h)</span></div>
+        <div><label>Saved today</label>
+          <label><input id="cfg_show_savings" type="checkbox"> Show what the battery saved today</label>
+          <span class="muted small">— an Overview card: today's grid cost against the same day without the battery. Unticked: not computed at all</span></div>
         <div><label>Power figures before login</label>
           <label><input id="cfg_live_open" type="checkbox"> Show the diagram on the sign-in page</label>
           <span class="muted small">— unticked: the figures, and the API behind them, wait behind the login</span></div>
@@ -675,9 +698,9 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
     <div class="row">
       <div><label>Find address → set lat/long</label><input id="geo_addr" placeholder="Street, city"></div>
       <button id="geo-go" class="ghost">Look up</button>
-      <button id="solar-backfill" class="ghost">Calibrate from past days</button>
-      <button id="metno-check" class="ghost">Weather cross-check</button>
+      <button id="metno-check" class="ghost">Check the weather at your address (yr.no)</button>
     </div>
+    <p class="muted small">The solar forecast corrects itself from what your panels actually produce, every time the plan is recalculated.</p>
     <p class="muted small" id="geo_msg"></p>
     <h3>Tariffs (buy / sell prices)</h3>
     <p class="muted small">Denmark: pick your grid company (netselskab) below and fetch its real hourly tariff.

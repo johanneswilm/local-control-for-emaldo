@@ -212,3 +212,26 @@ fn everyone_changes_their_own_password_only() {
     login(&server, "guest", "another-password");
     login(&server, "admin", ADMIN_PW);
 }
+
+#[test]
+fn the_savings_card_is_computed_only_when_switched_on() {
+    let server = server("savings");
+    let admin = login(&server, "admin", ADMIN_PW);
+    let (_, role) = send(&server, "GET", "/api/v1/role", "", Value::Null);
+    assert_eq!(role["show_savings"], json!(false));
+    assert_eq!(
+        send(&server, "GET", "/api/v1/savings/today", &admin, Value::Null).0,
+        404
+    );
+    let on = json!({"web.show_savings": true});
+    assert_eq!(send(&server, "POST", "/api/v1/config", &admin, on).0, 200);
+    let (_, role) = send(&server, "GET", "/api/v1/role", "", Value::Null);
+    assert_eq!(role["show_savings"], json!(true));
+    let (status, reply) = send(&server, "GET", "/api/v1/savings/today", &admin, Value::Null);
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["day"]["samples"], json!(0));
+    assert_eq!(
+        send(&server, "GET", "/api/v1/savings/today", "", Value::Null).0,
+        401
+    );
+}
