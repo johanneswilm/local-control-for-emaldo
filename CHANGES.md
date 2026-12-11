@@ -1,3 +1,21 @@
+## Unreleased
+
+- **Load forecast follows the outdoor temperature** — new
+  `policy.optimizer.load_temp` (`enabled`, `w_per_degree`, `below_c`; off by
+  default, *Settings → Planner*). With it on, the driver keeps an hourly
+  outdoor temperature series for the configured location (Open-Meteo, past
+  days and forecast in one request, cached as `outdoor-temp.json`), removes
+  the heating share from the recorded load before learning the weekday
+  profile, and adds the heating share of the forecast temperature to each
+  planned quarter-hour. A cold snap raises tomorrow's planned load, a mild
+  spell lowers it. Samples without a known temperature are left out; with no
+  usable temperatures the plain profile is used.
+- **Plan tab: expected house consumption** — a line under the status shows
+  the kWh the plan counts on for the rest of today and for tomorrow
+  (`policy.load_forecast` in the telemetry), the forecast outdoor temperature
+  when the heating term is in use, and whether the figure is learned or the
+  current load held flat.
+
 ## v0.23.0 — 2026-12-10
 
 - **Flow diagram numbers: watts, amps or cost per hour** — `web.flow_unit`

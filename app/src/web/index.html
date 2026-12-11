@@ -498,6 +498,7 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
     </div>
     <p class="small" id="c_reason"></p>
     <p class="muted small" id="c_last"></p>
+    <p class="small" id="c_loadfc" hidden></p>
     <p class="muted small" id="c_modehelp"></p>
     <p class="small" id="plan_override" hidden><span id="plan_override_text"></span>
       <a href="/schedule/" id="plan_override_link">Schedule tab</a>
@@ -900,6 +901,12 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
           <div class="help">What a kWh through the battery costs in wear; the planner only cycles when it earns more.</div></div>
         <div class="srow"><label for="cfg_load_margin">Load margin (%)</label><div class="f"><input id="cfg_load_margin" type="number" step="1" min="0"></div>
           <div class="help">Plan for this much more house load than forecast.</div></div>
+        <div class="srow"><label for="cfg_load_temp_on">House load follows the outdoor temperature</label><div class="f"><input id="cfg_load_temp_on" type="checkbox"></div>
+          <div class="help">Heating: the plan counts on more consumption on cold days and less on mild ones, from the weather forecast for the location under PV array.</div></div>
+        <div class="srow"><label for="cfg_load_temp_w">Extra load per °C (W)</label><div class="f"><input id="cfg_load_temp_w" type="number" step="1" min="0"></div>
+          <div class="help">How many watts more the house uses, as a whole-day average, for every degree the outdoor temperature is below the limit below. 0 switches the term off.</div></div>
+        <div class="srow"><label for="cfg_load_temp_below">Below outdoor temperature (°C)</label><div class="f"><input id="cfg_load_temp_below" type="number" step="0.5"></div>
+          <div class="help">Above this outdoor temperature the house load no longer depends on it (no heating).</div></div>
       </div>
       <div class="sgrid" id="cfg_planner_settings" style="display:none"></div>
       <p><button id="backtest-run" class="ghost" data-admin>Run backtest (no battery vs greedy vs DP)</button></p>
@@ -1016,7 +1023,6 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
       </div>
       <details><summary class="muted small">Raw configuration (read-only)</summary><pre id="s_cfg" class="mono small">–</pre></details>
     </div>
-
     <!-- Safety limits -->
     <div class="set-sec" id="sec_limits" hidden>
       <p class="muted small">Kept in their own file, <code>hardlimits.json</code>. Settings, schedules, remote commands
