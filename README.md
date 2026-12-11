@@ -20,12 +20,16 @@ and what they give up.
 
 ## Documentation & screenshots
 
+How to gain access to and take control of your Emaldo battery: **[https://local-control-for-emaldo.github.io/local-control-for-emaldo/takeover/](https://local-control-for-emaldo.github.io/local-control-for-emaldo/takeover/)**
+
 Curious what this looks like before installing anything? The
-**[user manual](https://johanneswilm.github.io/local-control-for-emaldo/manual/)** walks
+**[user manual](https://local-control-for-emaldo.github.io/local-control-for-emaldo/manual/)** walks
 through the web app with screenshots — the live dashboard, the cost
-optimizer's plan, the day schedule and the settings. The full documentation
+optimizer's plan, the day schedule and the settings. 
+
+The full documentation
 (installation, access, protocol internals, recovery) is published at
-**[johanneswilm.github.io/local-control-for-emaldo](https://johanneswilm.github.io/local-control-for-emaldo/)**
+**[local-control-for-emaldo.github.io/local-control-for-emaldo](https://local-control-for-emaldo.github.io/local-control-for-emaldo/)**
 and lives in the [`docs/`](docs/) folder of this repository.
 
 ## One binary, two roles
