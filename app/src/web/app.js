@@ -2332,7 +2332,7 @@ function fullChargeText(now) {
   if (hardMaxSoc === null || !op) return "";
   if (hardMaxSoc < 99) {
     return "Periodic full charge: OFF. Your hard limit stops charging at " + hardMaxSoc +
-      " %, so the battery never reaches the top where cells balance (Settings → Hard safety limits).";
+      " %, so the battery never reaches the top where cells balance (Setup → Hard safety limits).";
   }
   if (!op.full_charge_interval_days) return "Periodic full charge: off in the configuration.";
   const due = (op.full_charge_last || 0) + op.full_charge_interval_days * 86400;

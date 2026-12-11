@@ -126,7 +126,7 @@
   .flow .arc.active.rev { animation-direction: reverse; }
   .flow .spark { fill:#fff; }
   @keyframes flow { to { stroke-dashoffset: -22; } }
-  /* Illustrated diagram (Settings → App → Power flow picture). */
+  /* Illustrated diagram (Setup → App → Power flow picture). */
   .flow-ill { width:100%; height:auto; max-height:600px; display:block; margin:0 auto; }
   .flow-ill .plasma { fill:none; stroke-width:3px; stroke-linecap:round; stroke-dasharray:40 100; animation: plasma 2s linear infinite; }
   .hero .why { text-align:center; margin:6px 0 0; font-size:14px; color:var(--fg); }
@@ -313,8 +313,8 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
        Every data-tab/data-pane/data-adv hook the app.js tab switching relies
        on is unchanged; only the presentation is grouped. -->
   <nav id="nav">
-    <div class="nav-grp" role="group" aria-label="Pages">
-      <div class="nav-grp-t">Pages</div>
+    <div class="nav-grp" role="group" aria-label="Energy">
+      <div class="nav-grp-t">Energy</div>
       <div class="nav-grp-i">
         <button data-tab="overview" class="on"><svg class="ico" aria-hidden="true"><use href="#i-overview"/></svg><span>Overview</span></button>
         <button data-tab="plan" data-pane="plan"><svg class="ico" aria-hidden="true"><use href="#i-plan"/></svg><span>Plan</span></button>
@@ -323,8 +323,8 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
         <button data-tab="ev" data-pane="ev"><svg class="ico" aria-hidden="true"><use href="#i-plug"/></svg><span>EV charging</span></button>
       </div>
     </div>
-    <div class="nav-grp" role="group" aria-label="System">
-      <div class="nav-grp-t">System</div>
+    <div class="nav-grp" role="group" aria-label="Updates &amp; Logs">
+      <div class="nav-grp-t">Updates &amp; Logs</div>
       <div class="nav-grp-i">
         <button data-tab="batteries" data-pane="batteries" data-adv><svg class="ico" aria-hidden="true"><use href="#i-battery"/></svg><span>Batteries</span></button>
         <button data-tab="hardware" data-pane="hardware" data-adv><svg class="ico" aria-hidden="true"><use href="#i-hardware"/></svg><span>Hardware</span></button>
@@ -332,10 +332,10 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
         <button data-tab="logs" data-pane="logs" data-adv><svg class="ico" aria-hidden="true"><use href="#i-logs"/></svg><span>Logs</span></button>
       </div>
     </div>
-    <div class="nav-grp" role="group" aria-label="Settings">
-      <div class="nav-grp-t">Settings</div>
+    <div class="nav-grp" role="group" aria-label="Setup">
+      <div class="nav-grp-t">Setup</div>
       <div class="nav-grp-i">
-        <button data-tab="settings" data-pane="settings"><svg class="ico" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></button>
+        <button data-tab="settings" data-pane="settings"><svg class="ico" aria-hidden="true"><use href="#i-settings"/></svg><span>Setup</span></button>
         <button id="adv-toggle" title="Show technical panes and options"><svg class="ico" aria-hidden="true"><use href="#i-advanced"/></svg><span>Advanced</span></button>
       </div>
     </div>
@@ -350,7 +350,7 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
   <div class="logo logo-lg" role="img" aria-label="Local Control for Emaldo"><img src="/icon.svg" alt=""><span>Local Control for Emaldo</span></div>
   <div class="card">
     <h2>First-run setup</h2>
-    <p class="muted">Set the operator password. Everything below stays editable in Settings.</p>
+    <p class="muted">Set the operator password. Everything below stays editable in Setup.</p>
     <label id="su-user-field">Operator name <input id="su_user" value="operator" autocomplete="username"></label>
     <label>Password (min 10 chars) <input id="su_pw" type="password" autocomplete="new-password"></label>
     <label>Device name <input id="su_name" value="Power Core"></label>
@@ -513,7 +513,7 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
       press “Show range” to see older data (only that range is loaded from the
       unit, and it stays in this browser tab until the next reload). Drag on the
       chart to zoom into a period; double-click (or “Fit selection”) to go back.
-      Raw 5-minute samples are kept for the window set in Settings → History
+      Raw 5-minute samples are kept for the window set in Setup → History
       (default 30 days); older days are rolled up into one line per day. Everything
       is local — nothing is uploaded.</p>
     <a id="hist-export" class="ghost" href="/api/v1/history/export" download="emaldo-history.jsonl">Download full history (JSONL)</a>
@@ -527,7 +527,7 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
       quarter-hour, only “Net” costs or earns anything. “Followed the house” is the share of the
       quarter-hour in which the battery was covering the house or storing the solar surplus,
       so the aim was zero at the meter; what such a quarter-hour still ends with is what
-      Settings → “End each quarter-hour at zero” works on.</p>
+      Setup → “End each quarter-hour at zero” works on.</p>
     <button id="gs-refresh" class="ghost">Refresh</button>
     <div style="max-height:420px; overflow:auto; margin-top:8px">
       <table id="gs_table"></table>
@@ -594,7 +594,7 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
       </div>
     </div>
     <p class="muted small" style="margin:8px 0 0">Main fuse, fuse safety margin and EV phases are in
-      <a href="#" onclick="return false" title="Settings → Battery / hardware">Settings</a>.</p>
+      <a href="#" onclick="return false" title="Setup → Battery / hardware">Setup</a>.</p>
     <p class="muted small" id="ev_msg" style="margin:12px 0 0"></p>
   </div>
 
@@ -894,7 +894,7 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
   </div>
 
   <div class="card" data-pane="driver" id="set_card">
-    <h2>Settings</h2>
+    <h2>Setup</h2>
     <p class="muted small">Changes are written to this installation's config when you press <b>Save settings</b>; a few
       hardware fields take effect after a restart. Secrets are never shown.</p>
     <div class="set-tabs" id="set_tabs">
@@ -1279,11 +1279,11 @@ body.viewer [data-admin], body.viewer #cfg_solar_strings button { display:none !
     <p><button id="mk-backup">Create backup</button></p>
     <table id="backups"><tr><th>name</th><th>bytes</th><th>when</th><th></th></tr></table>
   </div>
-  <div class="card">
+  <div class="card" data-pane="bridge">
     <h2>Configuration</h2>
     <div id="config"></div>
     <p><button id="save-config">Save</button> <span id="cfg-msg2" class="muted small"></span></p>
-    <p class="muted small" data-pane="bridge">Home Assistant connects to <code id="ha-info"></code> and must trust
+    <p class="muted small">Home Assistant connects to <code id="ha-info"></code> and must trust
       <a href="/ca.pem">/ca.pem</a> (set <code>ca_file</code> in the <code>emaldo_local</code> entry to that
       certificate).</p>
   </div>
