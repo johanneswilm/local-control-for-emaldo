@@ -127,6 +127,7 @@ function renderHero(pv, grid, bat, load, soc, meta) {
   const m = $("s_meta");
   if (m) m.textContent = meta || "";
   if (FLOW_STYLE === "illustrated") renderIllustrated(pv, grid, bat, load, soc);
+  flowPopRefresh();
 }
 
 // ---------------------------------------------------------------- illustrated hero
@@ -194,7 +195,8 @@ function buildIllustrated(svg) {
     return `<g id="fi_g_${id}"><path d="${d}" ${track}/><path id="fi_${id}" class="plasma" d="${d}" stroke="${col}"
       style="filter:drop-shadow(0 0 5px ${col}) drop-shadow(0 0 2px ${col})" display="none"/></g>`;
   }).join("");
-  const img = (id, file, x, y, w, h) => `<image id="${id}" href="/flow/${file}.webp" x="${x}" y="${y}" width="${w}" height="${h}"
+  const img = (id, file, x, y, w, h, flow) => `<image id="${id}" class="fnode" data-flow="${flow}" tabindex="0" role="button"
+    aria-label="${FLOW_POP_TITLES[flow] || flow} details" href="/flow/${file}.webp" x="${x}" y="${y}" width="${w}" height="${h}"
     preserveAspectRatio="xMidYMid meet" style="filter:drop-shadow(0 24px 34px rgba(0,0,0,0.38))"/>`;
   const val = (id, x, y, weight) => `<text id="${id}" x="${x}" y="${y}" text-anchor="middle" font-size="36"
     font-weight="${weight}" filter="url(#fi-text-shadow)" fill="rgba(255,255,255,0.35)">–</text>`;
@@ -223,7 +225,7 @@ function buildIllustrated(svg) {
     <circle id="fi_hub_core" cx="${hx}" cy="${hy}" r="34" opacity="0.12"/>
     <path id="fi_hub_bolt" d="M ${hx + 2} ${hy - 27} L ${hx - 20} ${hy + 5} L ${hx - 2} ${hy + 5} L ${hx - 9} ${hy + 29} L ${hx + 23} ${hy - 10} L ${hx + 3} ${hy - 10} Z" opacity="0.9"/>
   </g>
-  <g id="fi_battery">
+  <g id="fi_battery" class="fnode" data-flow="bat" tabindex="0" role="button" aria-label="Battery details">
     <ellipse cx="${FI_BAT.x + FI_BAT.w * 0.5}" cy="${FI_BAT.y + FI_BAT.h * 0.92}" rx="${FI_BAT.w * 0.29}" ry="${FI_BAT.h * 0.08}" fill="#020617" opacity="0.48"/>
     <image href="/flow/battery.webp" x="${FI_BAT.x}" y="${FI_BAT.y}" width="${FI_BAT.w}" height="${FI_BAT.h}"
       preserveAspectRatio="xMidYMid meet" style="filter:drop-shadow(0 24px 44px rgba(0,0,0,0.48))"/>
@@ -246,10 +248,10 @@ function buildIllustrated(svg) {
     <text x="${FI_BAT.x + FI_BAT.w * 0.5}" y="${FI_BAT.y + FI_BAT.h * 0.64}" text-anchor="middle" font-size="13"
       font-weight="800" fill="rgba(255,255,255,0.84)" filter="url(#fi-text-shadow)">SoC</text>
   </g>
-  ${img("fi_img_solar", "solar", 360, 10, 280, 235)}
-  ${img("fi_img_grid", "grid", 728, 66, 260, 276)}
-  ${img("fi_img_ev", "ev_charger", 37, 406, 280, 229)}
-  ${img("fi_img_load", "house", 693, 415, 270, 228)}
+  ${img("fi_img_solar", "solar", 360, 10, 280, 235, "pv")}
+  ${img("fi_img_grid", "grid", 728, 66, 260, 276, "grid")}
+  ${img("fi_img_ev", "ev_charger", 37, 406, 280, 229, "ev")}
+  ${img("fi_img_load", "house", 693, 415, 270, 228, "load")}
   ${val("fi_v_bat", 290, 330, 900)}${val("fi_v_grid", 688, 335, 800)}${val("fi_v_pv", 545, 235, 800)}
   ${val("fi_v_ev", 362, 580, 900)}${val("fi_v_load", 638, 580, 900)}
   <rect id="fi_pill" x="415" y="455" width="170" height="40" rx="20" stroke-opacity="0.45"/>
@@ -390,6 +392,207 @@ function renderIllustrated(pv, grid, bat, load, soc) {
   FI.fi_core.setAttribute("fill", `url(#fi-fluid-${theme})`);
   FI.fi_surface.setAttribute("fill", `url(#fi-surface-${theme})`);
   FI.fi_soc.textContent = soc === null || soc === undefined ? "–" : Math.round(pct) + "%";
+}
+
+// ---------------------------------------------------------------- flow popups
+// Experimental: clicking a node of either flow diagram (battery, grid, load,
+// solar, EV) opens a small popup anchored to it, filled from the live state
+// the page already holds. One popup at a time; it re-fills on every state
+// render while open (renderHero), and closes on ✕, a click outside, Escape,
+// or re-clicking the same node.
+
+let flowPopKey = null; // which node's popup is open: "pv" | "grid" | "bat" | "load" | "ev"
+let flowPopEl = null;  // the node element the popup is anchored to
+
+const FLOW_POP_TITLES = { pv: "Solar", grid: "Grid", bat: "Battery", load: "Load", ev: "EV charging" };
+
+function fpNum(v, unit, digits) {
+  if (v === undefined || v === null || v === "" || isNaN(v)) return "–";
+  return (+v).toFixed(digits === undefined ? 1 : digits) + " " + unit;
+}
+function fpMv(mv) { return !mv ? "–" : Math.round(mv) + " mV"; }
+function fpKwh(k) { return k === undefined || k === null || isNaN(k) ? "–" : (+k).toFixed(2) + " kWh"; }
+function fpWh(wh) { return wh === undefined || wh === null || isNaN(wh) ? "–" : Math.round(wh) + " Wh"; }
+function fpDir(w) { return w > 50 ? " charging" : w < -50 ? " discharging" : w === 0 ? " idle" : ""; }
+
+/// The popup's rows, from the same state the cards use (`snap`, kept by both
+/// role renderers; the driver role also mirrors it in window.LASTSTATE).
+/// Missing figures become "–".
+function flowPopRows(key) {
+  const s = snap || {};
+  return ROLE === "bridge" ? flowPopRowsBridge(key, s) : flowPopRowsDriver(key, s);
+}
+
+function flowPopRowsDriver(key, st) {
+  const B = st.battery || {};
+  if (key === "bat") {
+    const temps = (B.temp_c === undefined || B.temp_c === null || isNaN(B.temp_c)) ? "–"
+      : fpNum(B.temp_c, "°C") + ((B.temp_min_c || B.temp_max_c)
+        ? " (" + Math.round(B.temp_min_c) + "…" + Math.round(B.temp_max_c) + " °C)" : "");
+    return [
+      ["Power", fmtkW(B.power_w) + fpDir(B.power_w)],
+      ["Charge", fpNum(B.soc_percent, "%")],
+      ["Voltage", fpNum(B.voltage_v, "V", 2)],
+      ["Current", fpNum(B.current_a, "A")],
+      ["Temperature", temps],
+      ["Cells low / high", fpMv(B.cell_min_mv) + " / " + fpMv(B.cell_max_mv)],
+      ["Energy", B.remaining_wh === undefined ? "–" : Math.round(B.remaining_wh) + " / " + Math.round(B.capacity_wh || 0) + " Wh"],
+      ["Charge blocked", B.charge_blocked === true ? "yes" : B.charge_blocked === false ? "no" : "–"],
+    ];
+  }
+  if (key === "grid") {
+    const g = st.grid || {}, m = st.meter || {};
+    return [
+      ["Import now", fmtkW(g.import_w)],
+      ["Export now", fmtkW(g.export_w)],
+      ["Net now", fmtkW(g.net_w) + (g.net_w > 20 ? " import" : g.net_w < -20 ? " export" : "")],
+      ["Today imported", m.available ? fpKwh(m.import_kwh) : "–"],
+      ["Today exported", m.available ? fpKwh(m.export_kwh) : "–"],
+    ];
+  }
+  if (key === "load") {
+    const l = st.load || {};
+    return [
+      ["House load", fmtkW(l.net_w)],
+      ["Source", l.derived ? "derived (PV + grid − battery)" : "measured"],
+    ];
+  }
+  if (key === "pv") {
+    const sol = st.solar || {}, xp = st.external_pv || {};
+    const rows = [
+      ["Producing now", fmtkW((st.pv || {}).power_w)],
+      ["Forecast now", sol.enabled ? fmtkW(sol.current_w) : undefined],
+      ["Forecast peak", sol.enabled ? fmtkW(sol.peak_w) : undefined],
+      ["Forecast today", sol.enabled ? fpKwh(sol.today_kwh) : undefined],
+      ["Array size", sol.kwp ? (+sol.kwp).toFixed(2) + " kWp" : undefined],
+    ];
+    if (xp.enabled) rows.push(["External PV", xp.connected
+      ? fmtkW(xp.ac_power_w) + (xp.status ? " — " + xp.status : "") : "not connected"]);
+    return rows;
+  }
+  const ev = st.ev || {};
+  if (!ev.enabled) return [["EV charger", "off"]];
+  return [
+    ["Charging", (ev.charging_w || 0) > 50 ? fmtkW(ev.charging_w) : "–"],
+    ["State", !ev.online ? "offline"
+      : (ev.ready ? "ready" : "idle") + " · 0x" + (ev.state || 0).toString(16).padStart(2, "0")],
+    ["Current", (ev.target_current_a || 0) + " A set · " + (ev.max_current_a || 0) + " A max"],
+    ["Fuse headroom", ev.fuse_headroom_a ? ev.fuse_headroom_a + " A" : "–"],
+    ["Blocked", ev.blocked_reason || undefined],
+  ];
+}
+
+function flowPopRowsBridge(key, s) {
+  const tele = s.telemetry || {};
+  const pf = tele.power_flow && tele.power_flow.value;
+  const first = tele.battery && tele.battery.value && tele.battery.value.items && tele.battery.value.items[0];
+  const t = s.today || {};
+  if (key === "bat") {
+    if (!first) return [["Battery", "no read yet"]];
+    const w = pf ? pf.battery_w : null;
+    return [
+      ["Power", fmtkW(w) + fpDir(w)],
+      ["Charge", first.soc + " %"],
+      ["Voltage", fpNum(first.voltage_mv / 1000, "V", 2)],
+      ["Current", fpNum(first.current_ma / 1000, "A")],
+      ["Temperature", fpNum(first.bms_temp_c, "°C")],
+      ["Energy", Math.round(first.current_energy_wh) + " / " + first.full_energy_wh + " Wh"],
+      ["Health / cycles", (first.soh || 0) + " % · " + (first.cycle_count || 0)],
+    ];
+  }
+  if (key === "grid") return [
+    ["Net now", fmtkW(pf ? pf.grid_w : null) + (pf && pf.grid_w > 20 ? " import" : pf && pf.grid_w < -20 ? " export" : "")],
+    ["Today imported", fpWh(t.imported_wh)],
+    ["Today exported", fpWh(t.exported_wh)],
+  ];
+  if (key === "load") return [
+    ["House load", fmtkW(pf ? (pf.addition_load_w || 0) + (pf.other_load_w || 0) : null)],
+    ["Today", fpWh(t.load_wh)],
+  ];
+  if (key === "pv") return [
+    ["Producing now", fmtkW(pf ? pf.solar_w : null)],
+    ["Today", fpWh(t.solar_wh)],
+    ["Third-party PV", pf ? (pf.thirdparty_pv_on ? "on" : "off") : "–"],
+  ];
+  return [
+    ["Charging", pf && pf.ev_w ? fmtkW(pf.ev_w) : "–"],
+    ["Note", HERO_EV.on ? "the car is drawing now" : "no charging seen"],
+  ];
+}
+
+/// The node for `key` in whichever diagram is currently shown.
+function flowPopAnchor(key) {
+  const vis = [$("flow_simple"), $("flow_ill")].find((svg) => svg && !svg.hasAttribute("hidden"));
+  return vis ? vis.querySelector('[data-flow="' + key + '"]') : null;
+}
+
+function flowPopMark() {
+  document.querySelectorAll("#flow_simple .fnode, #flow_ill .fnode").forEach((el) => {
+    const on = el === flowPopEl;
+    el.classList.toggle("sel", on);
+    el.setAttribute("aria-pressed", on ? "true" : "false");
+    // The illustrated art carries an inline depth shadow; extend it while
+    // selected. The simple diagram's groups get the glow from the class.
+    if (!el.style.filter) return;
+    if (el.dataset.fiBase === undefined) el.dataset.fiBase = el.style.filter;
+    el.style.filter = on ? el.dataset.fiBase + " drop-shadow(0 0 7px var(--acc2))" : el.dataset.fiBase;
+  });
+}
+
+function flowPopPlace() {
+  const pop = $("flow_pop"), hero = $("hero");
+  if (!pop || pop.hidden || !hero || !flowPopEl) return;
+  const hr = hero.getBoundingClientRect(), nr = flowPopEl.getBoundingClientRect();
+  const cx = nr.left + nr.width / 2 - hr.left;
+  pop.style.left = "0px"; pop.style.top = "0px";
+  const pw = pop.offsetWidth, ph = pop.offsetHeight;
+  let left = Math.round(Math.min(Math.max(cx - pw / 2, 4), Math.max(4, hero.clientWidth - pw - 4)));
+  let top = nr.bottom - hr.top + 6;
+  if (top + ph > hero.clientHeight - 2) top = nr.top - hr.top - ph - 6;
+  top = Math.round(Math.min(Math.max(top, 2), Math.max(2, hero.clientHeight - ph - 2)));
+  pop.style.left = left + "px"; pop.style.top = top + "px";
+}
+
+function flowPopOpen(key, node) {
+  flowPopKey = key;
+  flowPopEl = node || flowPopAnchor(key);
+  if (!flowPopEl) { flowPopKey = null; return; }
+  $("flow_pop_t").textContent = FLOW_POP_TITLES[key] || key;
+  $("flow_pop_b").innerHTML = kv(flowPopRows(key));
+  $("flow_pop").hidden = false;
+  flowPopMark();
+  flowPopPlace();
+}
+
+function flowPopClose() {
+  if (!flowPopKey) return;
+  flowPopKey = null;
+  flowPopEl = null;
+  flowPopMark();
+  $("flow_pop").hidden = true;
+}
+
+function toggleFlowPop(key, node) {
+  if (flowPopKey === key) flowPopClose();
+  else flowPopOpen(key, node);
+}
+
+/// Re-fill the popup when new state arrives while it is open. Called from
+/// renderHero, which both roles run on every refresh.
+function flowPopRefresh() {
+  if (!flowPopKey) return;
+  const hero = $("hero");
+  if (!hero || hero.offsetParent === null) { flowPopClose(); return; }
+  // Re-anchor when the diagram the node was clicked in is no longer the shown
+  // one (or the node went away, e.g. the EV charger was turned off).
+  if (!flowPopEl || flowPopEl.getBoundingClientRect().width === 0) {
+    flowPopEl = flowPopAnchor(flowPopKey);
+    if (!flowPopEl || flowPopEl.getBoundingClientRect().width === 0) { flowPopClose(); return; }
+    flowPopMark();
+  }
+  $("flow_pop_t").textContent = FLOW_POP_TITLES[flowPopKey] || flowPopKey;
+  $("flow_pop_b").innerHTML = kv(flowPopRows(flowPopKey));
+  flowPopPlace();
 }
 
 /// "illustrated" (default) or "simple"; anything else counts as illustrated.
@@ -4240,6 +4443,35 @@ document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click
   if (b.id === "adv-toggle") { setAdv(!advOn()); return; }
   openTab(b.dataset.tab, true);
 }));
+
+// Experimental flow popups: event delegation on the hero card, so both
+// diagrams work — including the illustrated art, which is built later.
+(function wireFlowPopups() {
+  const hero = $("hero");
+  if (!hero || !$("flow_pop")) return;
+  hero.addEventListener("click", (e) => {
+    const n = e.target.closest(".fnode");
+    if (!n || !n.dataset.flow) return;
+    toggleFlowPop(n.dataset.flow, n);
+  });
+  hero.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && flowPopKey) { flowPopClose(); return; }
+    if (e.key !== "Enter" && e.key !== " ") return;
+    const n = e.target.closest(".fnode");
+    if (!n || !n.dataset.flow) return;
+    e.preventDefault();
+    toggleFlowPop(n.dataset.flow, n);
+  });
+  $("flow_pop_x").addEventListener("click", flowPopClose);
+  // A click anywhere else closes it; node clicks toggle above and the ✕ is
+  // inside the popup, so both are excluded here.
+  document.addEventListener("click", (e) => {
+    const t = e.target;
+    if (!(t instanceof Element)) return;
+    if (flowPopKey && !t.closest(".flow-pop") && !t.closest(".fnode")) flowPopClose();
+  });
+  window.addEventListener("resize", () => { if (flowPopKey) flowPopPlace(); });
+})();
 
 // Back/forward move between tabs, like the clicks that pushed the entries.
 window.addEventListener("popstate", () => openTab(tabOfPath(location.pathname)));
