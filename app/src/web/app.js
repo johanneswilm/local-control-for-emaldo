@@ -878,8 +878,13 @@ const PLAN_OPTIONS_ADV = PLAN_OPTIONS_BASIC.concat([
 // The built-in options plus every other planner the host registers
 // (GET /api/v1/planners), so a plugin planner can be shown and applied too.
 let planOptsFetch = null;
-function planOptions(adv) {
-  const base = adv ? PLAN_OPTIONS_ADV : PLAN_OPTIONS_BASIC;
+// Idle / Charge / Discharge are not plans: they stay out of the list, which
+// shows one only while it is the applied mode (set over MQTT or the API), so
+// the list never claims a mode the battery is not in.
+function planOptions() {
+  const manual = PLAN_OPTIONS_ADV.slice(PLAN_OPTIONS_BASIC.length);
+  const current = typeof appliedMode === "function" ? appliedMode() : "";
+  const base = PLAN_OPTIONS_BASIC.concat(manual.filter(([v]) => v === current));
   if (!PLANNERS.length && !planOptsFetch) {
     planOptsFetch = call("/api/v1/planners").then((r) => {
       if (r.ok && r.j && Array.isArray(r.j.planners)) {
@@ -952,7 +957,7 @@ function setAdv(on) {
 function fillModeSelect(select) {
   const sel = $("p_mode");
   if (!sel) return;
-  const opts = planOptions(advOn());
+  const opts = planOptions();
   // Labels count too: "(recommended)" can move once /api/v1/planners answers.
   const have = Array.from(sel.options).map((o) => o.value + "|" + o.textContent);
   const want = opts.map(([v, label]) => v + "|" + label);
@@ -1532,7 +1537,7 @@ function renderPolicy(o, bridgeSnap) {
 // settings document being loaded. Falls back to the config copy.
 function appliedPlanner() {
   const fromStatus = snap && snap.policy && snap.policy.planner;
-  if (fromStatus && planOptions(false).some(([v]) => v === "optimize:" + fromStatus)) return fromStatus;
+  if (fromStatus && planOptions().some(([v]) => v === "optimize:" + fromStatus)) return fromStatus;
   if (lastAppliedPlanner) return lastAppliedPlanner;
   return (CFG && CFG.policy && CFG.policy.optimizer && CFG.policy.optimizer.planner) || "greedy";
 }
