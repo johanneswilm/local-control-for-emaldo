@@ -1030,7 +1030,12 @@ pub struct PricesConfig {
     #[serde(default)]
     pub display_currency: String,
     /// Local UTC offset in seconds used to key delivery days (+3600 = CET/WET+1).
+    /// Only used with `tz_auto` off.
     pub tz_offset_secs: i64,
+    /// Follow the system time zone, summer time included (the same clock the
+    /// schedule's quarter-hours use) instead of the fixed `tz_offset_secs`.
+    #[serde(default = "default_true")]
+    pub tz_auto: bool,
     /// Background refresh interval (seconds); day-ahead changes once a day.
     pub refresh_secs: u64,
 }
@@ -1043,8 +1048,20 @@ impl PricesConfig {
         }
         match self.display_currency.as_str() {
             "SEK" => "SEK",
+            "DKK" => "DKK",
             "" if self.area.starts_with("SE") => "SEK",
+            "" if self.area.starts_with("DK") => "DKK",
             _ => "EUR",
+        }
+    }
+
+    /// The local UTC offset now: the system's (summer time included) unless
+    /// `tz_auto` is off.
+    pub fn tz_offset_now(&self) -> i64 {
+        if self.tz_auto {
+            crate::timectl::local_offset_secs(crate::timectl::now_unix())
+        } else {
+            self.tz_offset_secs
         }
     }
 }
@@ -1057,6 +1074,7 @@ impl Default for PricesConfig {
             currency: "EUR".into(),
             display_currency: String::new(),
             tz_offset_secs: 3600,
+            tz_auto: true,
             refresh_secs: 6 * 3600,
         }
     }

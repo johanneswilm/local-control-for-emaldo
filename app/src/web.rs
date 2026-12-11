@@ -933,7 +933,7 @@ impl WebServer {
                     );
                     return;
                 }
-                let today = crate::timectl::date_string(crate::telemetry::now_unix() as i64, 3600);
+                let today = crate::timectl::date_string(crate::telemetry::now_unix() as i64, self.cfg.get().prices.tz_offset_now());
                 match crate::eds::fetch(&owner, &today) {
                     Ok(Some(t)) => {
                         let mut cfg = self.cfg.get();

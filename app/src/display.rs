@@ -736,7 +736,7 @@ fn shown_price(cfg: &Config, cfg_store: &ConfigStore, st: &crate::telemetry::Sta
         } else {
             std::path::PathBuf::from(&cfg.paths.state_dir)
         };
-        let date = crate::timectl::date_string(now as i64, cfg.prices.tz_offset_secs);
+        let date = crate::timectl::date_string(now as i64, cfg.prices.tz_offset_now());
         let rates = crate::prices::day_rates(
             &dir,
             &cfg.prices.area,
