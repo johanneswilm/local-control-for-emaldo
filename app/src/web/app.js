@@ -885,7 +885,7 @@ let planOptsFetch = null;
 // Idle / Charge / Discharge are not plans: they stay out of the list, which
 // shows one only while it is the applied mode (set over MQTT or the API), so
 // the list never claims a mode the battery is not in.
-function planOptions(adv) {
+function planOptions() {
   const manual = PLAN_OPTIONS_ADV.slice(PLAN_OPTIONS_BASIC.length);
   const current = typeof appliedMode === "function" ? appliedMode() : "";
   const base = PLAN_OPTIONS_BASIC.concat(manual.filter(([v]) => v === current));
@@ -961,7 +961,7 @@ function setAdv(on) {
 function fillModeSelect(select) {
   const sel = $("p_mode");
   if (!sel) return;
-  const opts = planOptions(advOn());
+  const opts = planOptions();
   // Labels count too: "(recommended)" can move once /api/v1/planners answers.
   const have = Array.from(sel.options).map((o) => o.value + "|" + o.textContent);
   const want = opts.map(([v, label]) => v + "|" + label);
@@ -1495,6 +1495,8 @@ function renderSavings() {
   ]);
 }
 
+
+
 function refreshPriceTexts() {
   updateKrHints();
   renderSavings();
@@ -1555,7 +1557,7 @@ function renderPolicy(o, bridgeSnap) {
 // settings document being loaded. Falls back to the config copy.
 function appliedPlanner() {
   const fromStatus = snap && snap.policy && snap.policy.planner;
-  if (fromStatus && planOptions(false).some(([v]) => v === "optimize:" + fromStatus)) return fromStatus;
+  if (fromStatus && planOptions().some(([v]) => v === "optimize:" + fromStatus)) return fromStatus;
   if (lastAppliedPlanner) return lastAppliedPlanner;
   return (CFG && CFG.policy && CFG.policy.optimizer && CFG.policy.optimizer.planner) || "greedy";
 }
@@ -2882,6 +2884,7 @@ function fillSettingsFields(CFG) {
   $("cfg_tariff_hourly_extra").value = tf.hourly_extra_eur_kwh ?? 0;
   $("cfg_tariff_vat").value = tf.vat_rate ?? 0;
   $("cfg_tariff_vat_import").checked = tf.vat_on_import !== false;
+  if ($("cfg_grid_company")) $("cfg_grid_company").value = tf.grid_company || "";
   $("cfg_tariff_export_fee").value = tf.export_fee_eur_kwh ?? 0;
   $("cfg_tariff_export_floor").value = tf.export_floor_eur_kwh ?? 0;
   PLANNER_VALUES = JSON.parse(JSON.stringify(op.planner_settings || {}));
@@ -3170,6 +3173,8 @@ function showSeFee() {
     msg("eds_msg", "Import markup set from Ei's figures; check it against your bill and press Save settings.");
   });
 }
+
+
 
 function renderSolarStrings(list) {
   const t = $("cfg_solar_strings");
@@ -3761,7 +3766,10 @@ function updateDkRow() {
     : area.startsWith("SE") ? "Pick it from the list (Ei's list, with each area's transfer fee) or type the name on your bill."
     : area.startsWith("FI") ? "Pick it from the list (Energiavirasto's) or type the name on your bill. Its transfer fee goes in Import markup below."
     : "Type the name on your bill. Its per-kWh transfer fee goes in Import markup below.";
-  if ($("set_tabs") && !$("sec_prices").hidden) loadOwners(area);
+  if ($("set_tabs") && !$("sec_prices").hidden) loadOwners(area).then((l) => {
+    if (l === null) msg("eds_msg", "The list of grid companies could not be loaded now; type the name.", "warn");
+    else showSeFee();
+  });
   const extra = $("tariff_extra_row");
   if (extra) extra.style.display = dk ? "" : "none";
 }
@@ -3830,6 +3838,10 @@ function wireDriverSettings() {
     else if (OWNERS && !OWNERS.includes(owner)) { msg("eds_msg", "“" + owner + "” has no tariff in Energi Data Service (the names must match exactly). It is kept as typed; put its tariff in Import markup by hand.", "warn"); }
     else { msg("eds_msg", "failed: " + (j.error || r.status), "warn"); }
   });
+  if ($("cfg_grid_company")) {
+    $("cfg_grid_company").addEventListener("change", showSeFee);
+    attachPickList($("cfg_grid_company"), () => OWNER_NAMES);
+  }
   if ($("backtest-run")) $("backtest-run").addEventListener("click", async () => {
     msg("backtest_msg", "running…");
     const r = await call("/api/v1/backtest");

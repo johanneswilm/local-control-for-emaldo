@@ -181,4 +181,41 @@ mod tests {
         assert!(p.contains("D03"));
         assert!(p.contains("%22Radius%20Elnet%20A%2FS%22"));
     }
+
+    #[test]
+    fn build_path_strips_quotes_and_percent_encodes_the_rest() {
+        // The user types the owner name free-hand. Quotes are stripped;
+        // every other special byte — a stray `%` (which must not survive as
+        // an escape), `&`, `+`, `<>`, spaces and non-ASCII — is
+        // percent-encoded, so the request stays one path on the fixed host.
+        let p = build_path("Hej \"Møller\" & Co+<>%20", "2026-12-04");
+        assert_eq!(
+            p,
+            "/dataset/DatahubPricelist?limit=20&sort=ValidFrom%20desc&filter=%7B%22ChargeType%22%3A%5B%22D03%22%5D%2C%22ChargeOwner%22%3A%5B%22Hej%20M%C3%B8ller%20%26%20Co%2B%3C%3E%2520%22%5D%7D&start=2026-12-04&end=2026-12-04"
+        );
+    }
+
+    #[test]
+    fn owners_empty_or_malformed_body_is_an_error() {
+        assert!(parse_owners("").is_err());
+        assert!(parse_owners("   ").is_err());
+        assert!(parse_owners("not json").is_err());
+        assert!(parse_owners("{\"records\":[").is_err());
+    }
+
+    #[test]
+    fn owners_non_list_response_is_an_error_not_a_panic() {
+        // `records` as an object, a bare array and `null` are all type
+        // errors, returned as such.
+        assert!(parse_owners("{\"records\":{\"Cerius A/S\":1}}").is_err());
+        assert!(parse_owners("[{\"ChargeOwner\":\"Cerius A/S\"}]").is_err());
+        assert!(parse_owners("null").is_err());
+    }
+
+    #[test]
+    fn owners_missing_records_or_owner_fields_yield_empty_list() {
+        assert_eq!(parse_owners("{}").unwrap(), Vec::<String>::new());
+        assert_eq!(parse_owners("{\"total\":7}").unwrap(), Vec::<String>::new());
+        assert_eq!(parse_owners("{\"records\":[{}]}").unwrap(), Vec::<String>::new());
+    }
 }
