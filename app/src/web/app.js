@@ -1219,6 +1219,7 @@ function renderDriverState(st) {
   $("s_raw").innerHTML = keys.length ? html : "";
 
   renderPolicy({ policy: pol, actuator: st.control || {}, prices: st.prices, solar: st.solar }, null);
+  renderGridSlotNow(st);
   renderEv(st.ev);
   if (!$("batteries").hidden) renderBatteries(st);
 }
@@ -2094,6 +2095,68 @@ async function loadHistory() {
   renderHistory();
 }
 
+// Grid energy per quarter-hour (History page): what each settlement slot
+// bought, sold and ended at, and how the slots that aimed at zero came out.
+function gsMoney(v) {
+  const cur = converting() ? FX.currency : marketCurrency();
+  const x = converting() ? v * FX.rate : v;
+  return x.toFixed(2) + " " + cur;
+}
+function gsKwh(wh) { return (wh / 1000).toFixed(2) + " kWh"; }
+async function loadGridSlots() {
+  const table = $("gs_table");
+  if (!table) return;
+  const r = await call("/api/v1/grid/slots");
+  if (!r.ok || !r.j) { $("gs_summary").textContent = "No data from the unit."; return; }
+  const slots = r.j.slots || [];
+  const len = r.j.slot_secs || 900;
+  const nowSlot = Math.floor(Date.now() / 1000 / len) * len;
+  // Finished slots with nearly full meter coverage count in the totals.
+  const done = slots.filter((s) => s.start < nowSlot && s.secs >= 0.9 * len);
+  let netted = 0, aimed = 0, bought = 0, sold = 0, boughtCost = 0, soldValue = 0, priced = true;
+  for (const s of done) {
+    netted += Math.min(s.import_wh, s.export_wh);
+    if (s.aim_secs < 0.5 * s.secs) continue;
+    aimed++;
+    if (s.net_wh > 0) { bought += s.net_wh; boughtCost += s.net_wh / 1000 * s.buy_eur_kwh; }
+    else { sold += -s.net_wh; soldValue += -s.net_wh / 1000 * s.sell_eur_kwh; }
+    if (!s.buy_eur_kwh) priced = false;
+  }
+  let text;
+  if (!done.length) {
+    text = "No finished quarter-hour recorded yet. The table fills from now on.";
+  } else {
+    text = done.length + " finished quarter-hours recorded. Bought and sold inside the same quarter-hour: " + gsKwh(netted) + ". ";
+    text += aimed
+      ? "In " + aimed + " of them the battery followed the house; those ended with " + gsKwh(bought) + " bought"
+        + (priced && bought > 0 ? " (" + gsMoney(boughtCost) + ")" : "") + " and " + gsKwh(sold) + " sold"
+        + (priced && sold > 0 ? " (" + gsMoney(soldValue) + ")" : "") + "."
+      : "In none of them did the battery follow the house.";
+  }
+  $("gs_summary").textContent = text;
+  const rows = ["<tr><th>Quarter-hour</th><th>Bought (Wh)</th><th>Sold (Wh)</th><th>Net (Wh)</th><th>Followed the house</th><th>Measured</th></tr>"];
+  for (const s of slots.slice().reverse()) {
+    const pct = (a, b) => (b > 0 ? Math.round(100 * Math.min(1, a / b)) + " %" : "–");
+    rows.push("<tr><td>" + fmtTime(s.start) + (s.start === nowSlot ? " (running)" : "") + "</td><td>" + Math.round(s.import_wh)
+      + "</td><td>" + Math.round(s.export_wh) + "</td><td>" + (s.net_wh > 0 ? "+" : "") + Math.round(s.net_wh)
+      + "</td><td>" + pct(s.aim_secs, s.secs) + "</td><td>" + pct(s.secs, s.start === nowSlot ? Date.now() / 1000 - s.start : len) + "</td></tr>");
+  }
+  table.innerHTML = rows.join("");
+}
+// The running quarter-hour, from the live status.
+function renderGridSlotNow(st) {
+  const el = $("gs_now");
+  if (!el) return;
+  const m = (st && st.meter) || {}, pol = (st && st.policy) || {};
+  if (!m.slot_start) { el.textContent = ""; return; }
+  const left = Math.max(0, m.slot_start + 900 - Math.floor(Date.now() / 1000));
+  let text = "This quarter-hour so far: " + Math.round(m.slot_import_wh || 0) + " Wh bought, " + Math.round(m.slot_export_wh || 0)
+    + " Wh sold, net " + ((m.slot_net_wh || 0) > 0 ? "+" : "") + Math.round(m.slot_net_wh || 0) + " Wh, " + Math.floor(left / 60) + " min "
+    + (left % 60) + " s left.";
+  if (pol.slot_balance_w) text += " Balancing: " + (pol.slot_balance_w > 0 ? "+" : "") + pol.slot_balance_w + " W on the battery setpoint.";
+  el.textContent = text;
+}
+
 /// Load the daily roll-ups the first time older data is asked for; they are
 /// cheap (one line per finished day) and let a long range be shown when no raw
 /// samples exist for it any more.
@@ -2398,6 +2461,7 @@ function wireHistoryChart() {
   });
 
   if ($("hist-48h")) $("hist-48h").addEventListener("click", backTo48h);
+  if ($("gs-refresh")) $("gs-refresh").addEventListener("click", loadGridSlots);
   if ($("hist-zoomout")) $("hist-zoomout").addEventListener("click", () => { histState().view = null; renderHistory(); });
   clearHistRange();
   if ($("hist-from")) $("hist-from").addEventListener("change", () => hintHistRange("from"));
@@ -2713,6 +2777,13 @@ function fillSettingsFields(CFG) {
   if ($("cfg_fuse_reserve")) $("cfg_fuse_reserve").value = hw.ev_fuse_reserve_a ?? 2;
   if ($("cfg_ev_phases")) $("cfg_ev_phases").value = String(hw.ev_phases || 1);
   if ($("cfg_ev_present")) $("cfg_ev_present").checked = hw.ev_enabled !== false;
+  const sb = po.slot_balance || {};
+  if ($("cfg_slotbal_on")) {
+    $("cfg_slotbal_on").checked = !!sb.enabled;
+    $("cfg_slotbal_start").value = sb.start_after_secs ?? 300;
+    $("cfg_slotbal_stop").value = sb.stop_before_secs ?? 30;
+    $("cfg_slotbal_max").value = sb.max_correction_w ?? 1000;
+  }
   const fg = po.fuse_guard || {};
   if ($("cfg_fuseguard_on")) $("cfg_fuseguard_on").checked = fg.enabled !== false;
   if ($("cfg_fuseguard_a")) $("cfg_fuseguard_a").value = fg.main_fuse_a ?? 16;
@@ -2925,6 +2996,14 @@ async function saveSettings() {
   }
   if ($("cfg_hist_raw")) {
     c.history = { raw_days: Math.max(1, n("cfg_hist_raw", 30)), rollup_days: Math.max(0, n("cfg_hist_rollup", 0)) };
+  }
+  if ($("cfg_slotbal_on")) {
+    pol.slot_balance = {
+      enabled: $("cfg_slotbal_on").checked,
+      start_after_secs: Math.min(840, Math.max(0, Math.round(n("cfg_slotbal_start", 300)))),
+      stop_before_secs: Math.min(300, Math.max(10, Math.round(n("cfg_slotbal_stop", 30)))),
+      max_correction_w: Math.min(5000, Math.max(100, Math.round(n("cfg_slotbal_max", 1000)))),
+    };
   }
   if ($("cfg_fuseguard_on")) {
     pol.fuse_guard = {
@@ -3352,6 +3431,7 @@ function openTab(tab, pushUrl) {
   if (tab === "hardware") startHardware();
   else stopHardware();
   if (tab === "plan") loadStatus();
+  if (tab === "history") loadGridSlots();
   if (tab === "ev") { loadStatus(); loadEvConfig(); }
   if (tab === "batteries") openBatteries();
 }

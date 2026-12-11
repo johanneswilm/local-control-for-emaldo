@@ -114,6 +114,14 @@ pub struct PolicyInfo {
     /// End of a running manual charge (unix seconds), 0 when none.
     #[serde(default)]
     pub boost_until: u64,
+    /// The policy is steering the grid toward zero right now (covering the
+    /// house or storing the PV surplus). The slot table counts these seconds.
+    #[serde(default)]
+    pub zero_aim: bool,
+    /// Within-slot balancing offset in the current setpoint, W (+ = charge
+    /// more / discharge less). 0 when off or outside its window.
+    #[serde(default)]
+    pub slot_balance_w: i32,
     pub mode: String,
     /// Current computed setpoint in watts (+ = charge).
     pub setpoint_w: i32,
@@ -299,6 +307,17 @@ pub struct MeterState {
     pub day: String,
     pub import_kwh: f64,
     pub export_kwh: f64,
+    /// The running settlement slot (quarter-hour): start (unix seconds, 0
+    /// while unknown) and the energy so far.
+    #[serde(default)]
+    pub slot_start: i64,
+    #[serde(default)]
+    pub slot_import_wh: f64,
+    #[serde(default)]
+    pub slot_export_wh: f64,
+    /// import - export of the running slot: what it would settle as now.
+    #[serde(default)]
+    pub slot_net_wh: f64,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]

@@ -1,3 +1,24 @@
+## Unreleased
+
+- **Grid energy per quarter-hour, and ending each one at zero** — where the
+  bill nets bought against sold inside the settlement period (Finland: per
+  quarter-hour), only the net of each quarter-hour costs anything. The
+  5-minute history averages hide what happens inside one, so the driver now
+  keeps a 48-hour table from every meter sample (`grid-slots.json`,
+  `GET /api/v1/grid/slots`): energy bought, energy sold, the net, and the
+  share of the quarter-hour in which the battery was following the house.
+  History shows it with a summary of how the quarter-hours that aimed at
+  zero came out. New opt-in `policy.slot_balance` (Settings → "End each
+  quarter-hour at zero"): while the battery covers the house or stores the
+  PV surplus, the setpoint gets an offset of `-net so far / time left`, so
+  what a load step imported before the battery caught up is exported again
+  before the quarter-hour ends (and the other way round). It acts from
+  `start_after_secs` (300) into the quarter-hour until `stop_before_secs`
+  (30) before the end, limited to `max_correction_w` (1000). Charging,
+  selling, idle and sleep slots are left alone; the discharge and charge
+  limits, the reserve and the fuse guard still hold. Status carries
+  `meter.slot_*`, `policy.zero_aim` and `policy.slot_balance_w`.
+
 ## v0.23.0 — 2026-12-10
 
 - **Flow diagram numbers: watts, amps or cost per hour** — `web.flow_unit`

@@ -69,6 +69,7 @@ mod serial;
 mod simple;
 mod sim;
 mod sleep;
+mod slotnet;
 mod tariff;
 mod telemetry;
 mod tls;

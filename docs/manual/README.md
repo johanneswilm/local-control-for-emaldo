@@ -220,6 +220,31 @@ electricity price on one timeline. This is the place to verify that the
 night looked the way the plan said it would — e.g. charging during the
 cheap hours and the SOC rising accordingly.
 
+### Grid per quarter-hour
+
+Below the chart, a table lists the last 48 hours one quarter-hour at a
+time: the energy bought, the energy sold, the net of the two, and how much
+of the quarter-hour the battery spent following the house (covering the
+consumption, or storing the solar surplus). It is measured at the grid meter
+with the three phases added up.
+
+This matters where the electricity bill nets what you buy against what you
+sell inside each quarter-hour (Finland does): a kettle that pulls 100 Wh
+from the grid before the battery catches up costs nothing if the same
+quarter-hour sells 100 Wh back. The line above the table adds up how the
+quarter-hours that aimed at zero really ended.
+
+**Settings → End each quarter-hour at zero** makes the battery do that on
+purpose. While it follows the house, it also watches the net of the running
+quarter-hour and spreads it over the time left: 50 Wh bought with 7.5
+minutes to go becomes 400 W more discharge until the quarter-hour ends. It
+starts 5 minutes into the quarter-hour, because early differences often
+cancel by themselves, and stops 30 seconds before the end, because the grid
+company's meter clock is not exactly the unit's. The correction is limited
+(1000 W by default). Quarter-hours that charge from the grid, sell, idle or
+sleep are not touched. Leave it off if your bill does not net per
+quarter-hour: it would then only move energy around for nothing.
+
 ## 6. Schedule tab
 
 ![Schedule tab](images/schedule.png)
