@@ -1,5 +1,21 @@
 ## Unreleased
 
+- **Battery power shared by the load on each phase** — new opt-in
+  `policy.phase_balance` (Settings → "Battery power per phase"). The three
+  inverters are one per phase and until now always got the same third of
+  the setpoint, so with an uneven house load the battery exported on the
+  light phases what the house imported on the loaded one: the phase sum was
+  zero, but a meter that counts each phase by itself (the driver's own
+  daily counters among them) saw export and import at once. With it on,
+  the policy still decides the total, and a slow loop on the grid meter's
+  per-phase power moves it between the inverters until all three phases
+  read the same (`offset -= gain * (phase - mean)` per meter sample). No
+  inverter is run against the direction of the total, the per-phase
+  register limit holds, and without a fresh meter or with fewer than three
+  inverters attached the equal split is written as before.
+  `inverter_phases` tells which meter phase each inverter port feeds.
+  Status carries `policy.phase_setpoints_w`; the journal line of a split
+  write reads `(a / b / c W on the phases)`.
 - **Load forecast follows the outdoor temperature** — new
   `policy.optimizer.load_temp` (`enabled`, `w_per_degree`, `below_c`; off by
   default, *Settings → Planner*). With it on, the driver keeps an hourly

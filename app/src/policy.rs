@@ -179,6 +179,10 @@ impl Engine {
         // (Ported from Hannes Westman's fork.) Hysteresis around the reserve:
         // let the pack sink a little, then bring it back at higher power.
         let mut reserve_recharge = crate::reserve::ReserveRecharge::default();
+        // Per-phase split of the setpoint (phasebal.rs) and the split last
+        // written.
+        let mut phases = crate::phasebal::PhaseBalancer::default();
+        let mut last_split: Option<[i32; 3]> = None;
         loop {
             std::thread::sleep(Duration::from_secs(5));
             ticks_since_send = ticks_since_send.saturating_add(1);
@@ -641,10 +645,35 @@ impl Engine {
             let verified = cs.confirmed_w == Some(reg);
             let retry = control.writes_enabled && !verified && ticks_since_send >= 2;
             let keepalive_ticks = (control.keepalive_secs / 5).max(1) as u32;
-            if last_sent != Some(reg) || ticks_since_send >= keepalive_ticks || retry {
+            // How the total is shared over the phases; None = equal thirds.
+            let split = phases.step(&cfg.phase_balance, &st.meter, reg, now);
+            let split_moved = match (split, last_split) {
+                (Some(a), Some(b)) => (0..3).any(|i| (a[i] - b[i]).abs() >= SPLIT_STEP_W),
+                (None, None) => false,
+                _ => true,
+            };
+            self.telem.update(|s| {
+                s.policy.phase_setpoints_w = match split {
+                    Some(o) => o.iter().map(|o| reg / 3 + o).collect(),
+                    None => Vec::new(),
+                };
+            });
+            if last_sent != Some(reg) || ticks_since_send >= keepalive_ticks || retry || split_moved {
                 last_sent = Some(reg);
+                last_split = split;
                 ticks_since_send = 0;
-                self.act.apply(reg, &reason);
+                match split {
+                    Some(offsets) => {
+                        self.act.apply_split(reg, offsets, &reason);
+                        // Only a changed share needs time to show at the
+                        // meter: a new total moves all phases alike, which
+                        // the balancer does not look at.
+                        if split_moved {
+                            phases.wrote(now);
+                        }
+                    }
+                    None => self.act.apply(reg, &reason),
+                }
             }
         }
     }
@@ -1125,6 +1154,9 @@ fn follow_house(
         _ => w,
     }
 }
+
+/// A per-phase split is rewritten when a phase moved at least this far, W.
+const SPLIT_STEP_W: i32 = 25;
 
 /// What a tick knows about the world, for the daylight gate.
 #[derive(Debug, Clone, Copy)]

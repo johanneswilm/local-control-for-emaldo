@@ -54,6 +54,7 @@ mod mqtt;
 mod optimizer;
 mod outtemp;
 mod panel;
+mod phasebal;
 mod poll;
 mod prices;
 mod solar;
