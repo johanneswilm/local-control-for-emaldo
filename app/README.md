@@ -206,7 +206,7 @@ example:
 ### Tariffs (buy/sell prices, keyless)
 
 - **Denmark** is the only country with an open hourly grid-tariff feed
-  (Energi Data Service). With a DK price area, the Settings → Tariffs card can
+  (Energi Data Service). With a DK price area, the Setup → Tariffs card can
   fetch it by netselskab name; it is stored as the hourly `hourly_grid_eur`
   overlay and only applies while the area stays `DK*` (it is cleared when you
   switch to another area).

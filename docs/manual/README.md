@@ -24,17 +24,18 @@ browser shows a one-time warning there.
 
 The web app keeps day-to-day operation simple: the tabs and fields you need
 to choose between cost optimization and automatic mode, and to override
-individual quarter-hours, are always visible. Everything technical —
-diagnostics, raw registers, tuning knobs, the System and Logs tabs — sits
-behind the **Advanced** toggle in the navigation bar (the choice is
-remembered by the browser).
+individual quarter-hours, are always visible. The navigation groups the
+pages into **Energy**, **System** and **Settings**, each entry with a small
+icon. Everything technical — diagnostics, raw registers, tuning knobs, the
+Updates & Logs and Logs tabs — sits behind the **Advanced** toggle in the
+navigation bar (the choice is remembered by the browser).
 
 ## 1. Logging in
 
 Enter the admin username and password on the login screen. The first time
 the system runs, the same screen offers **first-run setup** to create the
 admin account. Sessions last 24 hours; the password can be changed later
-under *Settings → Password*.
+under *Setup → Password*.
 
 ## 2. Overview tab
 
@@ -54,6 +55,10 @@ The landing page after login.
 - **Device tree / battery registers** — the low-level view: per-pack cell
   voltages, temperatures and state, for when you want to look under the
   hood.
+
+**Flow detail popups** — click a node in the diagram (battery, grid, load,
+solar or EV) and a small card opens with that component's live readings; it
+updates while open and closes on ✕, on clicking outside, or on Escape.
 
 ## 3. Operating modes
 
@@ -128,7 +133,7 @@ You do not have to manage it:
   are off while sleeping — leave sleep mode off in that case).
 
 Sleep mode is on by default; the checkbox *Sleep when idle* under
-**Settings → Battery / hardware** turns it off.
+**Setup → Battery / hardware** turns it off.
 
 ## 4. The Plan tab — what the optimizer is doing and why
 
@@ -173,7 +178,7 @@ days are recorded it is the current load held flat, and the line says so.
 **Heating and the outdoor temperature.** A house with electric heating or a
 heat pump uses more the colder it is, and a weekday profile cannot know that
 tomorrow is ten degrees colder than the weeks it learned from. Under
-*Settings → Planner*, switch on **House load follows the outdoor temperature**
+*Setup → Planner*, switch on **House load follows the outdoor temperature**
 and give two numbers: the **extra load per °C** (watts, as a whole-day
 average) and the outdoor temperature **below** which it applies. The driver
 then fetches hourly temperatures for the location under *PV array* (past and
@@ -219,7 +224,7 @@ Things worth knowing:
   means the setpoints you see are really being applied.
 - **Selling to the grid** — by default the battery only powers your home; any
   surplus stays in the battery. Tick *Allow selling battery energy to the
-  grid* on the Plan tab (or in *Settings → Planner*) and the optimizer may
+  grid* on the Plan tab (or in *Setup → Planner*) and the optimizer may
   also discharge the battery into the grid when the sell price makes it worth
   it. Toggling it redraws the current model's plan so you can see the
   difference. Only enable this if your electricity contract pays you for
@@ -228,7 +233,7 @@ Things worth knowing:
   plans a discharge below the reserve + margin. If the battery sits at or
   below that floor, or the coming prices are flat, there is little or nothing
   worth doing and the plan will be mostly empty — that is correct, not a bug.
-  Lower the reserve in *Settings → Battery / hardware* to give it headroom,
+  Lower the reserve in *Setup → Battery / hardware* to give it headroom,
   or try the **Optimal** model on flat-price days.
 - **Backtest** — the *Run backtest* button replays your recorded history
   through *no battery*, *Quick* and *Optimal* and reports the cost of each,
@@ -257,7 +262,7 @@ from the grid before the battery catches up costs nothing if the same
 quarter-hour sells 100 Wh back. The line above the table adds up how the
 quarter-hours that aimed at zero really ended.
 
-**Settings → End each quarter-hour at zero** makes the battery do that on
+**Setup → End each quarter-hour at zero** makes the battery do that on
 purpose. While it follows the house, it also watches the net of the running
 quarter-hour and spreads it over the time left: 50 Wh bought with 7.5
 minutes to go becomes 400 W more discharge until the quarter-hour ends. It
@@ -311,9 +316,9 @@ house* instead of *idle*. External controllers can do the same with the
 *cover the house* into every quarter. *Cover the house* always respects the
 reserve and the limits, and never discharges into a charging car.
 
-## 7. Settings tab
+## 7. Setup tab
 
-![Settings tab](images/settings.png)
+![Setup tab](images/settings.png)
 
 The settings you are likely to touch:
 
@@ -363,9 +368,9 @@ The settings you are likely to touch:
 - **MQTT / Home Assistant** — broker address and credentials (§9).
 - **Password** — change the admin password.
 
-## 8. System tab (advanced)
+## 8. Updates & Logs tab (advanced)
 
-![System tab](images/system.png)
+![Updates & Logs tab](images/system.png)
 
 Visible with the **Advanced** toggle on. Which role the box runs (driver =
 this software owns the hardware; bridge = the vendor app owns it), the raw
@@ -439,7 +444,7 @@ within about a minute — watch `battery/charge_blocked` (MQTT) or the
 Events log. Details: [Charge path: the BAK charge MOS](../DRIVER_OPERATION.md).
 
 **Where are the logs?**
-The **Events** card on the System tab shows price fetches, plan changes,
+The **Events** card on the Updates & Logs tab shows price fetches, plan changes,
 writes to the hardware and warnings. On the box itself:
 `/root/emaldo-local/driver-stderr.log`.
 
@@ -473,7 +478,7 @@ press **Apply policy** on the one you prefer.
 
 **The DK grid tariff fetch says it is not allowed / does nothing.**
 The Danish hourly grid tariff is only available for a Danish price area. Set
-the area to `DK1` or `DK2` in *Settings → Prices* first. If you switch to a
+the area to `DK1` or `DK2` in *Setup → Prices* first. If you switch to a
 non-Danish area the tariff is cleared automatically.
 
 **Can the battery sell to the grid?**

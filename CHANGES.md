@@ -1,8 +1,16 @@
 ## Unreleased
 
+- **Grouped navigation, icons and flow detail popups** — the nav is grouped
+  into **Energy**, **System** and **Settings**, each entry with an icon, and
+  clicking a node in the flow diagram (illustrated or simple) opens a live
+  detail card for that component: battery, grid, load, solar or EV. The
+  System page is renamed **Updates & Logs** and the Settings page **Setup**,
+  so no group repeats one of its page names; the bridge-only Configuration
+  card on the Updates & Logs page stays out of the driver view. Adapted
+  from the klaparp fork's UI.
 - **Dark and light themes for the web UI** — the page now follows the OS
   (`prefers-color-scheme`) by default and can be forced dark or light with the
-  new `web.theme` config key (`"system"` is the default; Settings → General →
+  new `web.theme` config key (`"system"` is the default; Setup → General →
   Theme). The stylesheet's colours are CSS custom properties with a light
   palette override keyed on `data-theme` on the root element, so the sign-in
   page follows the theme too (ported from Hannes Westman's fork).

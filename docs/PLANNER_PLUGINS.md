@@ -123,7 +123,7 @@ Notes:
 - Models are **pure** (`input → Plan`): easy to unit-test, safe to run.
 - **Model settings.** A model may declare settings (`SettingSpec`: key, label,
   help, kind `number`/`bool`/`choice`, default, unit, min/max/step, options,
-  `advanced`). `GET /api/v1/planners` lists them with the model; Settings →
+  `advanced`). `GET /api/v1/planners` lists them with the model; Setup →
   Planner shows them when that model is selected (`advanced` ones only with the
   Advanced switch on); the values are stored under
   `policy.optimizer.planner_settings.<id>` and passed back in

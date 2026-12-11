@@ -239,7 +239,7 @@ outside their safe envelope. The two roles split that differently:
   floor and may sit below them.
 
   Every field of `policy.derate` and `control.deadman_secs` is editable in
-  **Settings → Battery / hardware** (the derating and proactive-current
+  **Setup → Battery / hardware** (the derating and proactive-current
   rows; the band fields are under the advanced toggle), and there is a
   master checkbox for the whole derating block. A pack-local current cap
   runs alongside (see "Proactive current limiting" below).
@@ -267,7 +267,7 @@ counts on a cautious figure from the recent headroom, so a house load
 that has been leaving little room shortens the planned charge power
 rather than missing the target SOC. It is a software aid that reacts
 within seconds — not a replacement for the fuses or a certified load
-balancer. Settings → **Main fuse guard**. (The separate
+balancer. Setup → **Main fuse guard**. (The separate
 `hardware.ev_grid_fuse_a` setting is the EV-side limiter and is
 unchanged.)
 
@@ -278,7 +278,7 @@ show a second, external PV inverter on the Overview — make, status, AC
 power and lifetime energy. Only read function codes (FC03/FC04) are ever
 sent. **Growatt** (input registers; the standard and TL-X maps are
 auto-detected) and **SunSpec / SolarEdge** are supported today; further
-brands plug in behind `ExternalPvKind`. Settings → **External solar
+brands plug in behind `ExternalPvKind`. Setup → **External solar
 inverter** (`external_pv`: enabled, kind, host, port, unit id).
 
 ## Hard safety limits
@@ -294,18 +294,18 @@ to the setpoint registers (a violating setpoint is lowered, never refused,
 so nothing unsafe stays latched; every other register is locked, and a
 broken limits file blocks all charging/discharging rather than falling
 back to looser defaults). Changing a limit takes the admin password twice
-plus a confirmation code (Settings → *Hard safety limits*); saves that
+plus a confirmation code (Setup → *Hard safety limits*); saves that
 would loosen a limit are refused with the reason.
 
 ## Software update and accounts
 
-Settings → *Software update* (`app/src/update.rs`) installs newer releases
+Setup → *Software update* (`app/src/update.rs`) installs newer releases
 of this repository's `lce` binary from GitHub: checksum-verified, test-run
 before the swap, and a systemd timer rolls back to the kept previous
 version after 3 minutes unless the new program reports itself healthy
 (60 s uptime with live telemetry). A read-only GitHub token
 (`update-token`, 0600) is stored on the device; the repository name is
-fixed in the code. Settings → *User accounts* (`app/src/accounts.rs`)
+fixed in the code. Setup → *User accounts* (`app/src/accounts.rs`)
 adds admin/viewer accounts in their own `users.json`; viewers can look at
 everything but change nothing except their own password, and removing or
 demoting a user takes effect at once. Both, like the hard limits, re-ask

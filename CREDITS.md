@@ -54,8 +54,10 @@ disappears.
   publishes, TLS session tickets). His install reports drove the SSH
   watchdog (`net-helper.service`) and the MQTT credential fields in the web
   UI. Today's ports from his fork: the full-state MQTT snapshot published
-  once a minute with auto-generated diagnostic entities, and the dark/light
-  theme system with its light palette.
+  once a minute with auto-generated diagnostic entities, the dark/light
+  theme system with its light palette, and the grouped navigation with
+  icons and clickable flow-node detail popups (adapted from his fork's web
+  UI).
 
 - **[Joel Agrell](https://github.com/joelagrell)** — EV charging. His fork's
   built-in EV-charger driver revealed that the gun board is powered from the
