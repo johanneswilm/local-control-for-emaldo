@@ -200,7 +200,8 @@ impl Engine {
             charge_room.note(now, crate::fuse::headroom_w(&cfg.fuse_guard, &st, now));
             // A setpoint stays latched in the inverters, so this runs even
             // when the policy is off, asleep or hands-off.
-            if limits.is_some_and(|l| l.current().breached(&st, now)) {
+            let latched_w = self.act.status().confirmed_w;
+            if limits.is_some_and(|l| l.current().breached(&st, now, latched_w)) {
                 self.act.apply_safety(0, "hard limit: battery level limit reached");
                 last_sent = None;
             }
