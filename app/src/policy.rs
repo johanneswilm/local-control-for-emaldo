@@ -610,6 +610,10 @@ impl Engine {
             if want_sleep {
                 // No setpoint writes against powered-down inverters; the
                 // cleared last_sent makes the first awake tick re-send.
+                // Sleep is a decision too: beat the dead-man, or it zeroes
+                // the setpoint latched before the sleep against inverters
+                // that are off (a failing write every 2 s, all night).
+                self.act.poke();
                 last_sent = None;
                 continue;
             }
