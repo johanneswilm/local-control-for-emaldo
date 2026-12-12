@@ -334,6 +334,7 @@ impl Controller {
             st.battery.charge_blocked,
             &crate::derate::DerateSource::User,
         );
+        let v = crate::derate::apply_current_caps(&cfg.policy.derate, v, &st, crate::telemetry::now_unix());
         let _ = self.tx.send(WriteRequest {
             register: SETPOINT_REG,
             value: v.watts,

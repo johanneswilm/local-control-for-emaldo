@@ -3175,6 +3175,8 @@ function fillSettingsFields(CFG) {
   dnum("cfg_d_climit_trip", dr.current_limit_trip_a, 45);
   dnum("cfg_d_climit_rel", dr.current_limit_release_a, 25);
   dnum("cfg_d_climit_hold", dr.current_limit_holdoff_s, 60);
+  dnum("cfg_d_max_bank_a", dr.max_bank_current_a, 0);
+  dnum("cfg_d_max_pack_a", dr.max_pack_current_a, 0);
   const ct = CFG.control || {};
   if ($("cfg_deadman")) $("cfg_deadman").value = ct.deadman_secs ?? 120;
   $("cfg_opt_spread").value = op.min_spread_eur_kwh ?? 0.03;
@@ -3617,6 +3619,8 @@ async function saveSettings() {
     current_limit_trip_a: n("cfg_d_climit_trip", 45),
     current_limit_release_a: n("cfg_d_climit_rel", 25),
     current_limit_holdoff_s: Math.max(0, Math.round(n("cfg_d_climit_hold", 60))),
+    max_bank_current_a: Math.max(0, n("cfg_d_max_bank_a", 0)),
+    max_pack_current_a: Math.max(0, n("cfg_d_max_pack_a", 0)),
   });
   pol.derate = der;
   if ($("cfg_deadman")) c.control = Object.assign(c.control || {}, { deadman_secs: Math.max(0, Math.round(n("cfg_deadman", 120))) });

@@ -627,6 +627,7 @@ impl Engine {
                 st.battery.charge_blocked,
                 &crate::derate::DerateSource::Policy,
             );
+            let verdict = crate::derate::apply_current_caps(&cfg.derate, verdict, &st, now);
             let applied = verdict.watts;
             self.telem.update(|s| {
                 s.derate.enabled = cfg.derate.enabled;
